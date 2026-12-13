@@ -23,6 +23,12 @@ Web app (PWA no futuro) em português do Brasil, com público global. Fluxo:
   o que a IA leu na referência e o que a pessoa pediu no `brief` (src/brief.ts).
 - Leitura da referência sem IA (src/analysis/reference.ts): zoom in/out (escalas), tremor (deslocamento que troca
   de direção), slowed (quadros repetidos num corte com movimento), preto e branco (saturação), flash (brilho).
+- Sincronia: cada clipe tem 4 "decks" (<video>) no engine; os próximos cortes ficam parados no quadro certo.
+  Se o quadro do corte não estiver pronto, o relógio e a música seguram (no export a gravação pausa): a imagem
+  nunca sai do ritmo da referência.
+- Textos da referência: OCR no navegador (src/analysis/text.ts, tesseract.js, motor e idiomas por/eng em
+  public/tesseract). Roda depois que o editor abre e copia texto, posição, tamanho e cor pro mesmo corte.
+  "sem texto"/"sem legenda" no brief desliga.
 - Varredura de vídeo (`scanVideo`): toca acelerado (até 16x) com requestVideoFrameCallback e lê os quadros;
   cai pra busca quadro a quadro se o navegador não deixar.
 - Velocidade estilo CapCut (src/render/speed.ts): Normal (0,1x–4x) ou Curva (slowed suave, montagem, herói, bala,

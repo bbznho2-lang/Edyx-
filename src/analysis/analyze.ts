@@ -15,7 +15,7 @@ export function loadVideo(url: string): Promise<HTMLVideoElement> {
   });
 }
 
-function seek(v: HTMLVideoElement, t: number): Promise<void> {
+export function seek(v: HTMLVideoElement, t: number): Promise<void> {
   return new Promise((resolve) => {
     const done = () => { v.removeEventListener('seeked', done); resolve(); };
     v.addEventListener('seeked', done);

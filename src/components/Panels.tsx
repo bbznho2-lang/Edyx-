@@ -323,8 +323,8 @@ export function TextPanel() {
   const slot = useStore((s) => s.recipe.slots.find((x) => x.id === s.selectedSlotId));
   const [draft, setDraft] = useState('');
   useEffect(() => setDraft(slot?.text?.content ?? ''), [sel]);
-  const anims: { id: TextAnim; name: string }[] = [{ id: 'pop', name: 'Pop' }, { id: 'fade', name: 'Suave' }, { id: 'type', name: 'Digitando' }];
-  const save = (content: string, anim?: TextAnim) => sel && useStore.getState().updateSlot(sel, { text: content ? { content, anim: anim ?? slot?.text?.anim ?? 'pop' } : undefined });
+  const anims: { id: TextAnim; name: string }[] = [{ id: 'none', name: 'Parado' }, { id: 'pop', name: 'Pop' }, { id: 'fade', name: 'Suave' }, { id: 'type', name: 'Digitando' }];
+  const save = (content: string, anim?: TextAnim) => sel && useStore.getState().updateSlot(sel, { text: content ? { ...slot?.text, content, anim: anim ?? slot?.text?.anim ?? 'pop' } : undefined });
   return (
     <>
       <Head title="Texto" />

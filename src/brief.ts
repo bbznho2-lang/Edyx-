@@ -20,7 +20,7 @@ export const PROMPT_SUGGESTIONS: { label: string; text: string; needsAI?: boolea
 /** O que dá pra entender do pedido sem IA. */
 export function readBrief(brief: string) {
   const b = brief.toLowerCase();
-  const speed = /slowed|c[aâ]mera lenta|slow ?mo|lentinh|bem lento|devagar/.test(b) ? 0.5 : /acelerad|r[aá]pido|speed ?up/.test(b) ? 1.5 : undefined;
+  const speed = /slow|c[aâ]mera lenta|\blent[oa]s?\b|lentinh|devagar|c[aâ]mera lenta/.test(b) ? 0.5 : /acelerad|r[aá]pido|speed ?up/.test(b) ? 1.5 : undefined;
   const grade: ColorGrade | undefined = /preto e branco|p&b|p\/b|black and white/.test(b) ? 'bw'
     : /vintage|antig|retr[oô]/.test(b) ? 'vintage' : /cinema|cinematogr/.test(b) ? 'teal_orange' : undefined;
   const plain = /igual [aà] refer|sem efeito/.test(b);

@@ -4,6 +4,7 @@ import { assignScenes, buildRecipe, cutsWithin, detectBeats, detectScenes, readC
 import { hasAI } from '../ai';
 import { readReferenceLocal } from '../analysis/reference';
 import { applyBrief } from '../brief';
+import { readReferenceTexts } from '../analysis/text';
 import { AiModal, BriefBox } from './Brief';
 import { ASPECTS, type Aspect, type Clip, type Scene } from '../types';
 import { Logo } from './Logo';
@@ -110,9 +111,36 @@ export function StartScreen() {
       s.setAudio(beats.length ? { kind: 'reference' } : { kind: 'none' });
       s.setLeftTab('scenes');
       s.setScreen('editor');
+      copyTexts(refUrl);
     } catch (e: any) {
       setError(e?.message ?? 'Não consegui analisar os vídeos.');
       s.setScreen('start');
+    }
+  }
+
+  /** Depois que o editor abre: lê os textos escritos na referência e copia pro mesmo corte, mesmo lugar e tamanho. */
+  async function copyTexts(refUrl: string) {
+    if (/sem (texto|legenda|escrita)/i.test(useStore.getState().brief)) return;
+    const base = useStore.getState().notice;
+    const show = (line: string) => useStore.getState().setNotice([...base, line]);
+    try {
+      show('Lendo os textos escritos na referência…');
+      const slotsAtStart = useStore.getState().recipe.slots;
+      const found = await readReferenceTexts(refUrl, slotsAtStart, (d, n) => show(`Lendo os textos escritos na referência… ${d} de ${n} cortes`));
+      const count = found.filter(Boolean).length;
+      if (count) {
+        useStore.getState().commit((rec) => ({
+          ...rec,
+          slots: rec.slots.map((sl) => {
+            const i = slotsAtStart.findIndex((o) => o.id === sl.id);
+            const t = i >= 0 ? found[i] : undefined;
+            return t && !sl.text ? { ...sl, text: t } : sl;
+          }),
+        }));
+      }
+      show(count ? `Textos copiados da referência em ${count} cortes. Clique no corte e abra a aba Texto pra mudar.` : 'A referência não tem texto escrito (ou as letras são pequenas demais pra ler).');
+    } catch (e: any) {
+      show(`Não consegui ler os textos da referência (${e?.message ?? 'erro'}).`);
     }
   }
 

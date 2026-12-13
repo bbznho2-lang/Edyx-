@@ -35,6 +35,14 @@ export function sourceTime(slot: Slot, clip: Clip, local: number) {
   return { src: clamp(src, 0, limit), rate: clamp(instRate, 0.0625, 4), slowmo: rate < 0.98 || !!curve, rateValue: rate, avail, instRate };
 }
 
+/**
+ * Cada clipe tem 4 "decks" (4 <video> do mesmo arquivo). O corte i usa o deck i % 4, e os três cortes seguintes
+ * ficam esperando já parados no quadro certo. Assim, na hora do corte a imagem troca na hora, sem esperar o
+ * vídeo pular de um ponto do episódio pro outro (era isso que deixava o edit fora do ritmo).
+ */
+const DECKS = 4;
+const deckKey = (clipId: string, i: number) => `${clipId}#${i % DECKS}`;
+
 export const slotAt = (r: Recipe, t: number) => {
   const i = r.slots.findIndex((s) => t >= s.start && t < s.end);
   return i < 0 ? r.slots.length - 1 : i;
@@ -69,14 +77,16 @@ export class Engine {
   sync() {
     const { clips, audio, referenceUrl } = this.get();
     for (const c of clips) {
-      if (!this.videos.has(c.id)) {
+      for (let d = 0; d < DECKS; d++) {
+        const key = deckKey(c.id, d);
+        if (this.videos.has(key)) continue;
         const v = document.createElement('video');
         v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = c.url;
         v.addEventListener('loadeddata', () => !this.playing && this.drawStill(this.lastT));
-        this.videos.set(c.id, v);
+        this.videos.set(key, v);
       }
     }
-    for (const id of [...this.videos.keys()]) if (!clips.find((c) => c.id === id)) { this.videos.get(id)!.src = ''; this.videos.delete(id); }
+    for (const key of [...this.videos.keys()]) if (!clips.find((c) => key.startsWith(c.id + '#'))) { this.videos.get(key)!.src = ''; this.videos.delete(key); }
     const url = audio.kind === 'reference' ? referenceUrl : audio.kind === 'file' ? audio.url : undefined;
     const key = url ?? '';
     if (key !== this.audioKey) {
@@ -98,18 +108,54 @@ export class Engine {
 
   private lastT = 0;
 
+  /**
+   * Segurando: o vídeo do corte ainda não chegou no quadro certo. O relógio (e a música) param até ele chegar,
+   * pra imagem nunca sair do ritmo. No export, a gravação também pausa, então o arquivo final sai sem pausa.
+   */
+  private holding = false;
+  private resuming = false;
+  onHold?: (holding: boolean) => void;
+
+  private now() {
+    if (this.holding || this.resuming) return this.startAt;
+    if (this.audioEl && !this.audioEl.paused) return this.audioEl.currentTime;
+    return this.startAt + (performance.now() - this.t0) / 1000;
+  }
+
   play(from: number) {
     this.sync();
     if (from >= this.duration - 0.05) from = 0;
     this.playing = true;
+    this.holding = false;
+    this.resuming = false;
     this.startAt = from;
     this.t0 = performance.now();
     if (this.audioEl) { this.audioEl.currentTime = from; this.audioEl.play().catch(() => {}); }
     const loop = () => {
       if (!this.playing) return;
-      const t = this.audioEl && !this.audioEl.paused ? this.audioEl.currentTime : this.startAt + (performance.now() - this.t0) / 1000;
+      const t = this.now();
       if (t >= this.duration) { this.stop(); this.lastT = this.duration; this.onTime?.(this.duration); this.onEnd?.(); return; }
-      this.syncVideos(t, true);
+      const ready = this.syncVideos(t, !this.holding);
+      if (!ready) {
+        if (!this.holding) {
+          this.holding = true;
+          this.startAt = t;
+          this.audioEl?.pause();
+          this.onHold?.(true);
+        }
+        this.raf = requestAnimationFrame(loop);
+        return;
+      }
+      if (this.holding) {
+        this.holding = false;
+        const go = () => { this.resuming = false; this.t0 = performance.now(); this.onHold?.(false); };
+        if (this.audioEl) {
+          this.resuming = true;
+          this.audioEl.currentTime = this.startAt;
+          this.audioEl.play().then(go, go);
+        } else go();
+        this.syncVideos(this.startAt, true);
+      }
       this.draw(t);
       this.lastT = t;
       this.onTime?.(t);
@@ -120,6 +166,8 @@ export class Engine {
 
   stop() {
     this.playing = false;
+    this.holding = false;
+    this.resuming = false;
     cancelAnimationFrame(this.raf);
     this.audioEl?.pause();
     this.videos.forEach((v) => v.pause());
@@ -130,9 +178,10 @@ export class Engine {
     this.sync();
     this.lastT = t;
     const { recipe, clips } = this.get();
-    const slot = recipe.slots[slotAt(recipe, t)];
+    const i = slotAt(recipe, t);
+    const slot = recipe.slots[i];
     const clip = slot && clips.find((c) => c.id === slot.clipId);
-    const v = clip && this.videos.get(clip.id);
+    const v = clip && this.videos.get(deckKey(clip.id, i));
     if (slot && clip && v) {
       const { src } = sourceTime(slot, clip, t - slot.start);
       if (Math.abs(v.currentTime - src) > 0.02) {
@@ -143,19 +192,44 @@ export class Engine {
     this.draw(t);
   }
 
-  private syncVideos(t: number, playing: boolean) {
+  /** Prepara os vídeos pro tempo t e diz se o quadro do corte atual já está pronto pra desenhar. */
+  private syncVideos(t: number, playing: boolean): boolean {
     const { recipe, clips } = this.get();
-    const slot = recipe.slots[slotAt(recipe, t)];
-    const active = slot?.clipId;
-    this.videos.forEach((v, id) => { if (id !== active && !v.paused) v.pause(); });
-    if (!slot || !active) return;
-    const clip = clips.find((c) => c.id === active);
+    const i = slotAt(recipe, t);
+    const slot = recipe.slots[i];
+    const active = slot?.clipId ? deckKey(slot.clipId, i) : '';
+    // os próximos cortes já ficam parados no primeiro quadro deles
+    const waiting = new Set<string>();
+    for (let j = i + 1; j <= i + DECKS - 1 && j < recipe.slots.length; j++) {
+      const next = recipe.slots[j];
+      const clip = next.clipId && clips.find((c) => c.id === next.clipId);
+      if (!clip) continue;
+      const key = deckKey(clip.id, j);
+      if (key === active) continue;
+      waiting.add(key);
+      const nv = this.videos.get(key);
+      if (!nv || nv.readyState < 1) continue;
+      if (!nv.paused) nv.pause();
+      const at = sourceTime(next, clip, 0).src;
+      if (!nv.seeking && Math.abs(nv.currentTime - at) > 0.04) nv.currentTime = at;
+    }
+    this.videos.forEach((v, key) => { if (key !== active && !waiting.has(key) && !v.paused) v.pause(); });
+    if (!slot || !active) return true;
+    const clip = clips.find((c) => c.id === slot.clipId);
     const v = this.videos.get(active);
-    if (!clip || !v) return;
+    if (!clip || !v) return true;
     const { src, rate } = sourceTime(slot, clip, t - slot.start);
-    v.playbackRate = rate;
-    if (Math.abs(v.currentTime - src) > 0.2) v.currentTime = src;
+    const drift = src - v.currentTime;
+    if (Math.abs(drift) > 0.25 || (!playing && Math.abs(drift) > 0.02)) {
+      if (!v.seeking) v.currentTime = src;
+      v.playbackRate = rate;
+    } else {
+      // corrige pequenos atrasos sem pular: acelera ou freia um pouco o vídeo
+      v.playbackRate = clamp(rate * (1 + clamp(drift * 3, -0.35, 0.35)), 0.0625, 8);
+    }
     if (playing && v.paused) v.play().catch(() => {});
+    if (!playing && !v.paused) v.pause();
+    return v.readyState >= 2 && !v.seeking && Math.abs(src - v.currentTime) < (playing ? 0.22 : 0.06);
   }
 
   draw(t: number) {
@@ -174,7 +248,13 @@ export class Engine {
     const p = clamp(local / dur, 0, 1);
     const I = slot.intensity;
     const clip = clips.find((c) => c.id === slot.clipId);
-    const v = clip && this.videos.get(clip.id);
+    const v = clip && this.videos.get(deckKey(clip.id, i));
+    // tocando: se o vídeo do corte ainda está pulando pro ponto certo, segura o quadro anterior
+    // em vez de mostrar uma imagem velha ou uma tela preta
+    if (this.playing && v && clip && (v.seeking || v.readyState < 2 || Math.abs(v.currentTime - sourceTime(slot, clip, local).src) > 0.3)) {
+      ctx.restore();
+      return;
+    }
 
     // filtro: cor + desfoques de entrada/saída
     let blur = 0;
@@ -272,18 +352,24 @@ export class Engine {
       if (txt.anim === 'pop') { const q = clamp(local / 0.18, 0, 1); sc = 0.6 + 0.4 * ease(q) + 0.08 * Math.sin(q * Math.PI); }
       if (txt.anim === 'fade') alpha = clamp(local / 0.25, 0, 1) * clamp((dur - local) / 0.2, 0, 1);
       if (txt.anim === 'type') shown = txt.content.slice(0, Math.ceil(txt.content.length * clamp(local / (dur * 0.6), 0, 1)));
+      const size = txt.size ? txt.size * H : 46 * k;
+      const lines = shown.split('\n');
       ctx.save();
       ctx.globalAlpha = alpha;
-      ctx.translate(W / 2, H * 0.72);
+      ctx.translate(W / 2, H * (txt.y ?? 0.72));
       ctx.scale(sc, sc);
-      ctx.font = `800 ${Math.round(46 * k)}px Sora, sans-serif`;
+      ctx.font = `800 ${Math.round(size)}px Sora, sans-serif`;
       ctx.textAlign = 'center';
-      ctx.lineWidth = 8 * k;
+      ctx.textBaseline = 'middle';
+      ctx.lineWidth = size * 0.17;
       ctx.strokeStyle = 'rgba(0,0,0,0.85)';
       ctx.lineJoin = 'round';
-      ctx.strokeText(shown, 0, 0);
-      ctx.fillStyle = '#fff';
-      ctx.fillText(shown, 0, 0);
+      ctx.fillStyle = txt.color ?? '#fff';
+      lines.forEach((ln, n) => {
+        const y = (n - (lines.length - 1) / 2) * size * 1.2;
+        ctx.strokeText(ln, 0, y);
+        ctx.fillText(ln, 0, y);
+      });
       ctx.restore();
     }
 
@@ -360,6 +446,7 @@ export async function exportVideo(
   eng.drawStill(0);
   await new Promise((r) => setTimeout(r, 300));
   rec.start(250);
+  eng.onHold = (h) => { try { h ? rec.pause() : rec.resume(); } catch { /* gravação já parou */ } };
   eng.onTime = (t) => { onProgress(t / eng.duration); if (signal.cancelled) eng.stop(), rec.stop(); };
   eng.onEnd = () => setTimeout(() => rec.stop(), 150);
   eng.play(0);

@@ -6,7 +6,7 @@ export type TransitionId = 'cut' | 'flash_white' | 'flash_black' | 'blur' | 'gli
 
 export type ColorGrade = 'none' | 'teal_orange' | 'bw' | 'vintage' | 'high_contrast';
 
-export type TextAnim = 'pop' | 'fade' | 'type';
+export type TextAnim = 'none' | 'pop' | 'fade' | 'type';
 
 export type Aspect = '9:16' | '4:5' | '1:1' | '16:9';
 
@@ -30,7 +30,8 @@ export type Slot = {
   intensity: number;        // 0 a 2
   speed: 'auto' | number;   // auto = câmera lenta se a cena for curta
   transitionOut: TransitionId;
-  text?: { content: string; anim: TextAnim };
+  /** y = centro do texto (0 topo, 1 base); size = altura da letra em fração da altura do quadro */
+  text?: { content: string; anim: TextAnim; y?: number; size?: number; color?: string; fromReference?: boolean };
   frame?: Frame;
   curve?: import('./render/speed').CurveId; // curva de velocidade (slowed suave, montagem…)
   smooth?: boolean;                          // câmera lenta suave: mistura quadros pra não travar

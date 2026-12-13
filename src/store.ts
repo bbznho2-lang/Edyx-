@@ -137,3 +137,6 @@ export const useStore = create<State>((set, get) => ({
   notice: [],
   setNotice: (notice) => set({ notice }),
 }));
+
+// acesso pra testes automáticos no navegador
+if (typeof window !== 'undefined') (window as any).__edyx = useStore;
