@@ -4,19 +4,12 @@
 // - slowed: câmera lenta repete quadros (ou quase não muda de um quadro pro outro)
 // - preto e branco: saturação média muito baixa no vídeo todo
 import type { EffectId, Slot, TransitionId } from '../types';
-import { loadVideo } from './analyze';
+import { loadVideo, seek } from './analyze';
 
 const W = 54, H = 96; // pequeno e em pé: rápido e suficiente pra medir movimento
 
 type Gray = Float32Array;
 
-function seek(v: HTMLVideoElement, t: number): Promise<void> {
-  return new Promise((resolve) => {
-    const done = () => { v.removeEventListener('seeked', done); resolve(); };
-    v.addEventListener('seeked', done);
-    v.currentTime = Math.min(Math.max(0, t), Math.max(0, v.duration - 0.03));
-  });
-}
 
 /** Diferença média entre duas imagens, comparando só o miolo (sem as bordas). */
 function sad(a: Gray, b: Gray, dx = 0, dy = 0) {

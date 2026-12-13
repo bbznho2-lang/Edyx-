@@ -1,6 +1,7 @@
 import { frameSize, type AudioSource, type Clip, type ColorGrade, type Recipe, type Slot, type TransitionId } from '../types';
 import { overlayById } from './overlays';
 import { curveAt } from './speed';
+import { holder } from '../analysis/analyze';
 import { DIR, NEEDS_SNAP, TRANS_DUR, clamp, easeIn, easeInOut, easeOut } from './fx';
 
 
@@ -143,6 +144,10 @@ export class Engine {
     while (this.decks.length < DECKS) {
       const v = document.createElement('video');
       v.muted = true; v.playsInline = true; v.preload = 'auto';
+      v.setAttribute('playsinline', ''); v.setAttribute('muted', '');
+      v.style.cssText = 'width:2px;height:2px';
+      v.dataset.keep = '1';
+      holder().appendChild(v); // celular só decodifica direito vídeo que está na página
       v.addEventListener('loadeddata', () => !this.playing && this.drawStill(this.lastT));
       this.decks.push(v);
     }
@@ -694,7 +699,7 @@ export class Engine {
 
   destroy() {
     this.stop();
-    this.decks.forEach((v) => { v.removeAttribute('src'); v.load(); });
+    this.decks.forEach((v) => { v.removeAttribute('src'); v.load(); v.remove(); });
     this.decks = [];
   }
 }

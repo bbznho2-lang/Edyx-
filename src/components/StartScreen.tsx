@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useStore } from '../store';
 import { assignScenes, buildRecipe, cutsWithin, detectBeats, detectScenes, readClip, recipeFromBpm, refineCuts, scanVideo } from '../analysis/analyze';
 import { hasAI } from '../ai';
@@ -56,6 +56,25 @@ export function AiButton() {
   );
 }
 
+let runId = 0;
+
+/** Porcentagem, tempo e um aviso se a mesma etapa demorar (celular é bem mais lento que computador). */
+function Waiting({ value, label }: { value: number; label: string }) {
+  const [now, setNow] = useState(Date.now());
+  const [since, setSince] = useState(Date.now());
+  const [start] = useState(Date.now());
+  useEffect(() => { setSince(Date.now()); }, [Math.round(value * 100), label]);
+  useEffect(() => { const id = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(id); }, []);
+  const sec = Math.round((now - start) / 1000);
+  const stuck = now - since > 25000;
+  return (
+    <p className="hint" aria-live="polite">
+      {Math.round(value * 100)}% · {Math.floor(sec / 60)}:{String(sec % 60).padStart(2, '0')}
+      {stuck && <><br />Essa etapa está demorando. No celular, episódio inteiro leva alguns minutos: deixe a tela ligada e o Edyx aberto na frente.</>}
+    </p>
+  );
+}
+
 export function StartScreen() {
   const s = useStore();
   const [ref, setRef] = useState<File>();
@@ -69,6 +88,8 @@ export function StartScreen() {
     setError('');
     s.reset();
     s.setScreen('analyzing');
+    const my = ++runId;
+    const alive = () => { if (my !== runId) throw new Error('cancelado'); };
     try {
       // 1. a referência: onde corta e onde batem as batidas
       const refUrl = URL.createObjectURL(ref);
@@ -79,10 +100,13 @@ export function StartScreen() {
         // com IA, guarda quadros da referência pra ela ler os efeitos de cada corte
         keep: ai ? () => ({ w: 216, h: 384 }) : undefined,
       });
+      alive();
       if (duration > 180) throw new Error('O edit de referência pode ter até 3 minutos.');
       const exact = await refineCuts(refUrl, cutsWithin(refSamples), (p) => s.setProgress('Acertando cada corte no quadro exato…', 0.25 + p * 0.05));
       s.setProgress('Ouvindo as batidas da música…', 0.3);
+      alive();
       const { beats, bpm: foundBpm } = await detectBeats(ref);
+      alive();
 
       // 2. as cenas da série: corta cada vídeo nos pontos de troca de plano
       const clips: Clip[] = [];
@@ -94,6 +118,7 @@ export function StartScreen() {
         clips.push(clip);
         const found = await detectScenes(clip, (p) => s.setProgress(`Cortando as cenas de ${sources[i].name} (${i + 1}/${sources.length})…`, base + span * p));
         scenes.push(...found);
+        alive();
       }
       if (!scenes.length) throw new Error('Não encontrei cenas nos vídeos enviados. Tente vídeos mais longos.');
 
@@ -102,6 +127,7 @@ export function StartScreen() {
       const recipe = buildRecipe(refSamples, duration, beats, foundBpm, aspect, exact);
       // efeitos da referência medidos no próprio vídeo (sem IA, sem créditos): zoom, tremor, slowed, P&B
       const local = await readReferenceLocal(refUrl, recipe.slots, (p) => s.setProgress('Lendo zoom, tremor e slowed de cada corte…', 0.82 + p * 0.08));
+      alive();
       recipe.slots = recipe.slots.map((sl, i) => ({ ...sl, ...local.perSlot[i] }));
       if (local.bw) recipe.colorGrade = 'bw';
       recipe.slots = assignScenes(recipe.slots, scenes);
@@ -123,6 +149,7 @@ export function StartScreen() {
       void startProject(projectName(ref.name));
       copyTexts(refUrl);
     } catch (e: any) {
+      if (my !== runId) return; // cancelado: a tela já voltou
       setError(e?.message ?? 'Não consegui analisar os vídeos.');
       s.setScreen('start');
     }
@@ -171,6 +198,8 @@ export function StartScreen() {
           <div className="progress" role="progressbar" aria-valuenow={Math.round(s.progress.value * 100)} aria-valuemin={0} aria-valuemax={100}>
             <div style={{ width: `${s.progress.value * 100}%` }} />
           </div>
+          <Waiting value={s.progress.value} label={s.progress.label} />
+          <button className="btn ghost" onClick={() => { runId++; s.setScreen('start'); }}>Cancelar</button>
           <p className="hint">Os vídeos são lidos no seu aparelho. Com a IA ligada, só alguns quadros pequenos vão pra ela.</p>
         </div>
       </div>

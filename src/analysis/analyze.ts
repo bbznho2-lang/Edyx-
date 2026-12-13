@@ -2,24 +2,64 @@ import { keepFile } from '../projects';
 import type { Aspect, Clip, Recipe, Scene, Slot, TransitionId } from '../types';
 import { uid } from '../store';
 
-/** Carrega um vídeo local e espera os metadados. */
+/** Celular/tablet: decodifica vídeo mais devagar e tem regras próprias pra vídeo fora da tela. */
+export const isMobile = () => /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent));
+
+/**
+ * Os vídeos de leitura ficam num cantinho invisível da página: celular (principalmente iPhone) não
+ * decodifica direito vídeo que não está na página.
+ */
+export function holder() {
+  let h = document.getElementById('edyx-videos');
+  if (!h) {
+    h = document.createElement('div');
+    h.id = 'edyx-videos';
+    h.setAttribute('aria-hidden', 'true');
+    h.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;overflow:hidden;opacity:0.01;pointer-events:none;z-index:-1';
+    document.body.appendChild(h);
+  }
+  // tira os vídeos que já foram descartados (src vazio)
+  for (const el of Array.from(h.querySelectorAll('video'))) if (!el.getAttribute('src') && !el.dataset.keep) el.remove();
+  return h;
+}
+
+/** Carrega um vídeo local e espera os metadados (com limite de tempo: nunca fica esperando pra sempre). */
 export function loadVideo(url: string): Promise<HTMLVideoElement> {
   return new Promise((resolve, reject) => {
     const v = document.createElement('video');
     v.muted = true;
+    v.defaultMuted = true;
     v.playsInline = true;
+    v.setAttribute('playsinline', '');
+    v.setAttribute('muted', '');
     v.preload = 'auto';
     v.crossOrigin = 'anonymous';
+    v.style.cssText = 'width:2px;height:2px';
+    holder().appendChild(v);
+    const timer = setTimeout(() => reject(new Error('O vídeo demorou demais pra abrir. Tente um arquivo menor ou em MP4.')), 20000);
+    v.onloadedmetadata = async () => {
+      clearTimeout(timer);
+      // celular só decodifica o primeiro quadro depois de um "play": toca mudo um instante e pausa
+      if (v.readyState < 2) {
+        try { await Promise.race([v.play(), new Promise((r) => setTimeout(r, 1500))]); } catch { /* sem autoplay: segue */ }
+        v.pause();
+        await new Promise((r) => { if (v.readyState >= 2) r(null); else { v.addEventListener('loadeddata', () => r(null), { once: true }); setTimeout(r, 2000); } });
+      }
+      resolve(v);
+    };
+    v.onerror = () => { clearTimeout(timer); reject(new Error('Não consegui abrir esse vídeo. Tente MP4 ou MOV.')); };
     v.src = url;
-    v.onloadedmetadata = () => resolve(v);
-    v.onerror = () => reject(new Error('Não consegui abrir esse vídeo. Tente MP4 ou MOV.'));
+    v.load();
   });
 }
 
+/** Pula pro tempo t. Se o navegador não avisar que chegou (acontece no celular), segue depois de um tempo. */
 export function seek(v: HTMLVideoElement, t: number): Promise<void> {
   return new Promise((resolve) => {
-    const done = () => { v.removeEventListener('seeked', done); resolve(); };
-    v.addEventListener('seeked', done);
+    let done = false;
+    const finish = () => { if (done) return; done = true; v.removeEventListener('seeked', finish); clearTimeout(timer); resolve(); };
+    const timer = setTimeout(finish, 3000);
+    v.addEventListener('seeked', finish);
     v.currentTime = Math.min(t, Math.max(0, v.duration - 0.05));
   });
 }
@@ -105,23 +145,37 @@ export async function scanVideo(
   let fast = false;
   if (rvfc) {
     try {
-      v.playbackRate = duration > 20 ? 16 : 4;
-      await v.play();
+      // celular decodifica bem menos quadros por segundo: acelera menos
+      v.playbackRate = isMobile() ? (duration > 20 ? 6 : 2) : duration > 20 ? 16 : 4;
+      await Promise.race([v.play(), new Promise((_, rej) => setTimeout(() => rej(new Error('play')), 4000))]);
       fast = true;
-    } catch { fast = false; }
+    } catch { fast = false; v.pause(); }
   }
   if (fast) {
     await new Promise<void>((resolve) => {
+      let last = performance.now();
+      let finished = false;
+      const end = () => { if (finished) return; finished = true; clearInterval(watch); resolve(); };
       const onFrame = (_: number, meta: any) => {
+        if (finished) return;
+        last = performance.now();
         const t = meta.mediaTime ?? v.currentTime;
         if (t - lastT >= step * 0.9) { grab(t); lastT = t; }
         if (!v.ended) rvfc(onFrame);
       };
       rvfc(onFrame);
-      v.addEventListener('ended', () => resolve(), { once: true });
-      // segurança: se o navegador pausar a aba, termina pelo tempo
-      v.addEventListener('pause', () => { if (!v.ended) v.play().catch(() => resolve()); });
+      v.addEventListener('ended', end, { once: true });
+      // vigia: se o vídeo parar de mostrar quadros (celular economizando bateria, aba em segundo plano),
+      // termina essa parte e o resto é lido pulando de ponto em ponto
+      const watch = setInterval(() => {
+        if (v.ended) return end();
+        if (performance.now() - last > 2500) end();
+        else if (v.paused) v.play().catch(end);
+      }, 500);
     });
+    v.pause();
+    // o que faltou (se a leitura rápida parou no meio): pulando
+    for (let t = Math.max(0, lastT + step); t < duration - step / 2; t += step) { await seek(v, t); grab(t); }
   } else {
     for (let t = 0; t < duration; t += step) { await seek(v, t); grab(t); }
   }

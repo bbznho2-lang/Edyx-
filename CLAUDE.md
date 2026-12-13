@@ -35,8 +35,10 @@ Web app (PWA no futuro) em português do Brasil, com público global. Fluxo:
 - Textos da referência: OCR no navegador (src/analysis/text.ts, tesseract.js, motor e idiomas por/eng em
   public/tesseract). Roda depois que o editor abre e copia texto, posição, tamanho e cor pro mesmo corte.
   "sem texto"/"sem legenda" no brief desliga.
-- Varredura de vídeo (`scanVideo`): toca acelerado (até 16x) com requestVideoFrameCallback e lê os quadros;
-  cai pra busca quadro a quadro se o navegador não deixar.
+- Varredura de vídeo (`scanVideo`): toca acelerado (16x no computador, 6x no celular) com requestVideoFrameCallback;
+  um vigia termina a leitura rápida se os quadros pararem de chegar e o resto é lido pulando (seek com limite de 3 s).
+  Vídeos de leitura e os decks ficam num div invisível na página (`holder()`): celular não decodifica vídeo fora da página.
+  `loadVideo` tem limite de 20 s e dá um play mudo rápido pra decodificar o 1º quadro no celular.
 - Velocidade estilo CapCut (src/render/speed.ts): Normal (0,1x–4x) ou Curva (slowed suave, montagem, herói, bala,
   salto, flash in/out), normalizada pra média 1. `smooth` = câmera lenta suave: o engine guarda os 2 últimos quadros de cada deck (requestVideoFrameCallback) e mistura um no outro conforme o tempo avança (interpolação), em vez de repetir quadro.
 - Cortes da referência refinados quadro a quadro (`refineCuts`) depois da leitura acelerada.
