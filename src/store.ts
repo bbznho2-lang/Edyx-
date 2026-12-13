@@ -4,11 +4,14 @@ import type { AudioSource, Clip, Recipe, Reference, Scene, Slot } from './types'
 export const uid = () => Math.random().toString(36).slice(2, 10);
 
 type Theme = 'dark' | 'light';
-type Screen = 'start' | 'analyzing' | 'editor';
+type Screen = 'home' | 'start' | 'analyzing' | 'editor';
 export type LeftTab = 'scenes' | 'audio' | 'text' | 'overlays' | 'effects' | 'transitions' | 'filters';
 
 type State = {
   screen: Screen;
+  /** projeto salvo no aparelho (aba Projetos) */
+  projectId?: string;
+  projectName: string;
   theme: Theme;
   reference?: Reference;
   progress: { label: string; value: number };
@@ -71,7 +74,8 @@ const initialTheme = (): Theme => {
 export const totalDuration = (r: Recipe) => (r.slots.length ? r.slots[r.slots.length - 1].end : 0);
 
 export const useStore = create<State>((set, get) => ({
-  screen: 'start',
+  screen: 'home',
+  projectName: '',
   theme: initialTheme(),
   progress: { label: '', value: 0 },
   recipe: { beats: [], colorGrade: 'none', aspect: '9:16', slots: [], overlays: [] },
@@ -120,7 +124,7 @@ export const useStore = create<State>((set, get) => ({
   addScenes: (s) => set({ scenes: [...get().scenes, ...s] }),
   toggleScene: (id) => set({ scenes: get().scenes.map((s) => (s.id === id ? { ...s, enabled: !s.enabled } : s)) }),
   setBrief: (brief) => set({ brief }),
-  reset: () => set({ people: [], picking: false, pickSceneId: undefined, clips: [], scenes: [], reference: undefined, selectedSlotId: undefined, selectedOverlayId: undefined, time: 0, playing: false, past: [], future: [], audio: { kind: 'none' } }),
+  reset: () => set({ projectId: undefined, projectName: '', people: [], picking: false, pickSceneId: undefined, clips: [], scenes: [], reference: undefined, selectedSlotId: undefined, selectedOverlayId: undefined, time: 0, playing: false, past: [], future: [], audio: { kind: 'none' } }),
   setAudio: (audio) => set({ audio }),
   select: (selectedSlotId) => set({ selectedSlotId, selectedOverlayId: selectedSlotId ? undefined : get().selectedOverlayId }),
   setLeftTab: (leftTab) => set({ leftTab }),

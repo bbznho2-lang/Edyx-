@@ -50,6 +50,14 @@ Web app (PWA no futuro) em português do Brasil, com público global. Fluxo:
 - Servidor (próximas fases) = só Supabase (Auth, Postgres com RLS, Edge Functions) + Stripe (assinatura mensal,
   trimestral e anual). Chave da Claude API só em secret do Supabase.
 
+## Projetos e celular
+- Projetos salvos sozinhos (src/projects.ts): edit no IndexedDB ('edyx' → projects), vídeos no OPFS
+  (navigator.storage.getDirectory, pasta edyx/<projeto>) ou, sem createWritable (Safari), no IndexedDB ('files').
+  `keepFile(url, file)` liga cada blob: URL ao arquivo; autosave com debounce a cada mudança no editor.
+  Tela inicial = Projects.tsx (novo projeto, abrir, renomear, duplicar, apagar).
+- Celular (≤760px): MobileEditor.tsx no estilo CapCut mobile: player, timeline, barra de ferramentas embaixo;
+  cada ferramenta abre uma gaveta (bottom sheet) com o painel; com corte selecionado a barra vira ferramentas do corte.
+
 ## Publicação e celular
 - `base: './'` e `server.host: true` no vite.config.ts: abre de qualquer endereço e, no `npm run dev`, pelo Wi-Fi.
 - Demo publicada como artifact de vários arquivos (dist inteiro). Arquivos binários sem extensão servida ficam em
@@ -82,7 +90,6 @@ exatamente na dobra (top: 50%). Componente: src/components/Logo.tsx (`animate` =
 2. Login e assinatura (Supabase + Stripe), export 1080p e IA só no pago
 3. Export rápido com WebCodecs + Mediabunny
 4. PWA (vite-plugin-pwa) e depois TWA na Play Store
-5. Salvar projetos no IndexedDB
 
 ## Como trabalhar
 - Uma fase por vez; rodar `npm run build` antes de terminar e testar no Chrome.

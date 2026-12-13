@@ -3,6 +3,8 @@ import { createRoot } from 'react-dom/client';
 import { useStore } from './store';
 import { StartScreen } from './components/StartScreen';
 import { Editor } from './components/Editor';
+import { Projects } from './components/Projects';
+import { startAutosave } from './projects';
 import './styles.css';
 
 function App() {
@@ -12,7 +14,9 @@ function App() {
     document.documentElement.dataset.theme = theme;
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#000000' : '#FFFFFF');
   }, [theme]);
-  return screen === 'editor' ? <Editor /> : <StartScreen />;
+  return screen === 'editor' ? <Editor /> : screen === 'home' ? <Projects /> : <StartScreen />;
 }
+
+startAutosave();
 
 createRoot(document.getElementById('root')!).render(<App />);

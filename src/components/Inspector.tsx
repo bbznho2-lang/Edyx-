@@ -4,7 +4,7 @@ import { overlayById } from '../render/overlays';
 import { seekTo } from '../render/engineRef';
 import { EFFECTS, TRANSITIONS } from './Panels';
 import { IconFrame, IconSlow, IconTrash } from './Icons';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { CURVES, curvePath, type CurveId } from '../render/speed';
 
 const fmtT = (t: number) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`;
@@ -62,7 +62,7 @@ function OverlayInspector({ id }: { id: string }) {
   );
 }
 
-type Tab = 'video' | 'speed' | 'anim';
+export type Tab = 'video' | 'speed' | 'anim';
 
 /** Velocidade estilo CapCut: Normal (um valor) ou Curva (a velocidade muda ao longo do corte). */
 function SpeedTab({ slot, set }: { slot: Slot; set: (p: Partial<Slot>) => void }) {
@@ -133,13 +133,14 @@ function SpeedTab({ slot, set }: { slot: Slot; set: (p: Partial<Slot>) => void }
   );
 }
 
-export function Inspector() {
+export function Inspector({ initial = 'video' }: { initial?: Tab } = {}) {
   const slots = useStore((s) => s.recipe.slots);
   const selId = useStore((s) => s.selectedSlotId);
   const clips = useStore((s) => s.clips);
   const scenes = useStore((s) => s.scenes);
   const selOv = useStore((s) => s.selectedOverlayId);
-  const [tab, setTab] = useState<Tab>('video');
+  const [tab, setTab] = useState<Tab>(initial);
+  useEffect(() => setTab(initial), [initial]);
   const i = slots.findIndex((s) => s.id === selId);
   const slot = slots[i];
 

@@ -10,6 +10,8 @@ import { ExportModal } from './ExportModal';
 import { AudioPanel, EffectsPanel, ScenesPanel, OverlaysPanel, TextPanel, TransitionsPanel, FiltersPanel } from './Panels';
 import { IconAudio, IconExport, IconFx, IconMedia, IconOverlay, IconText, IconTransition, IconFilter } from './Icons';
 import { slotAt } from '../render/engine';
+import { flushSave } from '../projects';
+import { MobileEditor, useMobile } from './MobileEditor';
 
 const TABS: { id: LeftTab; name: string; Icon: (p: { size?: number }) => JSX.Element }[] = [
   { id: 'scenes', name: 'Cenas', Icon: IconMedia },
@@ -21,7 +23,7 @@ const TABS: { id: LeftTab; name: string; Icon: (p: { size?: number }) => JSX.Ele
   { id: 'filters', name: 'Filtros', Icon: IconFilter },
 ];
 
-function Notice() {
+export function Notice() {
   const notice = useStore((s) => s.notice);
   // some sozinho depois de um tempo (a não ser que ainda esteja lendo algo: "…")
   useEffect(() => {
@@ -38,11 +40,24 @@ function Notice() {
   );
 }
 
+/** Volta pra tela de projetos: salva antes. */
+export async function goHome() {
+  const st = useStore.getState();
+  st.setPlaying(false);
+  await flushSave();
+  useStore.getState().reset();
+  useStore.getState().setScreen('home');
+}
+
 export function Editor() {
+  return useMobile() ? <MobileEditor /> : <DesktopEditor />;
+}
+
+function DesktopEditor() {
   const tab = useStore((s) => s.leftTab);
   const reference = useStore((s) => s.reference);
   const [exporting, setExporting] = useState(false);
-  const [leaving, setLeaving] = useState(false);
+  const projectName = useStore((s) => s.projectName);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -67,10 +82,10 @@ export function Editor() {
   return (
     <div className="editor">
       <header className="topbar">
-        <button className="btn ghost small" style={{ padding: 0 }} onClick={() => setLeaving(true)} aria-label="Edyx, voltar ao início">
+        <button className="btn ghost small" style={{ padding: 0 }} onClick={goHome} aria-label="Edyx, voltar aos projetos">
           <Logo size={24} />
         </button>
-        <span className="proj">{reference ? `Referência: ${reference.name}` : 'Edit em branco'}</span>
+        <span className="proj">{projectName || (reference ? `Referência: ${reference.name}` : 'Edit em branco')} <span className="hint">· salvo no aparelho</span></span>
         <span className="spacer" />
         <AiButton />
         <ThemeToggle />
@@ -92,18 +107,7 @@ export function Editor() {
       {exporting && <ExportModal onClose={() => setExporting(false)} />}
       <AiModal />
       <Notice />
-      {leaving && (
-        <div className="modal-back" role="dialog" aria-modal="true" aria-labelledby="leave-title">
-          <div className="modal">
-            <h2 id="leave-title">Começar um novo edit?</h2>
-            <p className="hint">O edit atual será descartado. Seus arquivos continuam no seu aparelho.</p>
-            <div className="row" style={{ justifyContent: 'flex-end' }}>
-              <button className="btn ghost" onClick={() => setLeaving(false)}>Continuar editando</button>
-              <button className="btn primary" onClick={() => { const st = useStore.getState(); st.setPlaying(false); st.reset(); st.setScreen('start'); }}>Novo edit</button>
-            </div>
-          </div>
-        </div>
-      )}
+
     </div>
   );
 }

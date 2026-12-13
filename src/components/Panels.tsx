@@ -3,6 +3,7 @@ import { useStore, uid } from '../store';
 import { assignScenes, detectScenes, placeScene, readClip } from '../analysis/analyze';
 import { OVERLAYS, OVERLAY_CATEGORIES } from '../render/overlays';
 import { slotAt } from '../render/engine';
+import { keepFile } from '../projects';
 import { seekTo } from '../render/engineRef';
 import type { ColorGrade, EffectId, TextAnim, TransitionId } from '../types';
 import { BriefBox } from './Brief';
@@ -386,7 +387,7 @@ export function AudioPanel() {
           </div>
           <input ref={input} type="file" accept="audio/*,video/*" hidden onChange={(e) => {
             const f = e.target.files?.[0];
-            if (f) useStore.getState().setAudio({ kind: 'file', url: URL.createObjectURL(f), name: f.name });
+            if (f) { const url = URL.createObjectURL(f); keepFile(url, f); useStore.getState().setAudio({ kind: 'file', url, name: f.name }); }
             e.target.value = '';
           }} />
         </div>

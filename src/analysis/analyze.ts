@@ -1,3 +1,4 @@
+import { keepFile } from '../projects';
 import type { Aspect, Clip, Recipe, Scene, Slot, TransitionId } from '../types';
 import { uid } from '../store';
 
@@ -282,6 +283,7 @@ export function recipeFromBpm(bpm: number, seconds: number, aspect: Aspect): Rec
 /** Lê duração, tamanho e miniatura de um vídeo do usuário. */
 export async function readClip(file: File): Promise<Clip> {
   const url = URL.createObjectURL(file);
+  keepFile(url, file);
   const v = await loadVideo(url);
   await seek(v, Math.min(0.5, v.duration / 2));
   const c = document.createElement('canvas');

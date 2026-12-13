@@ -5,6 +5,7 @@ import { hasAI } from '../ai';
 import { readReferenceLocal } from '../analysis/reference';
 import { applyBrief } from '../brief';
 import { readReferenceTexts } from '../analysis/text';
+import { keepFile, startProject } from '../projects';
 import { AiModal, BriefBox } from './Brief';
 import { ASPECTS, type Aspect, type Clip, type Scene } from '../types';
 import { Logo } from './Logo';
@@ -36,6 +37,13 @@ function Drop({ multiple, onFiles, children }: { multiple?: boolean; onFiles: (f
   );
 }
 
+/** Nome do projeto: o nome do edit de referência sem a extensão, ou a data. */
+function projectName(file?: string) {
+  const base = file?.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
+  if (base && base.length <= 40 && !/^[a-z0-9]{20,}$/i.test(base.replace(/\s/g, ''))) return base;
+  return `Edit ${new Date().toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' })} ${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`;
+}
+
 const mb = (f: File) => `${(f.size / 1e6).toFixed(0)} MB`;
 
 export function AiButton() {
@@ -64,6 +72,7 @@ export function StartScreen() {
     try {
       // 1. a referência: onde corta e onde batem as batidas
       const refUrl = URL.createObjectURL(ref);
+      keepFile(refUrl, ref);
       const ai = hasAI();
       const { samples: refSamples, duration } = await scanVideo(refUrl, (p) => s.setProgress('Lendo os cortes do edit de referência…', p * 0.25), {
         step: 1 / 15,
@@ -111,6 +120,7 @@ export function StartScreen() {
       s.setAudio(beats.length ? { kind: 'reference' } : { kind: 'none' });
       s.setLeftTab('scenes');
       s.setScreen('editor');
+      void startProject(projectName(ref.name));
       copyTexts(refUrl);
     } catch (e: any) {
       setError(e?.message ?? 'Não consegui analisar os vídeos.');
@@ -149,6 +159,7 @@ export function StartScreen() {
     s.setRecipe(recipeFromBpm(bpm, 15, aspect));
     s.setLeftTab('scenes');
     s.setScreen('editor');
+    void startProject(projectName());
   }
 
   if (s.screen === 'analyzing') {
@@ -169,7 +180,7 @@ export function StartScreen() {
   return (
     <div className="start">
       <div className="start-top">
-        <Logo size={26} />
+        <button className="btn ghost small" onClick={() => s.setScreen('home')} aria-label="Voltar aos projetos">← Projetos</button>
         <div className="row"><AiButton /><ThemeToggle /></div>
       </div>
       <AiModal />
