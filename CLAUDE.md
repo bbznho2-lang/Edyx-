@@ -19,8 +19,10 @@ Web app (PWA no futuro) em português do Brasil, com público global. Fluxo:
 - Enquadramento por slot (`frame`: x/y de -1 a 1 e zoom), aplicado no render; formato do quadro em `recipe.aspect`.
 - Export atual: MediaRecorder em tempo real (MP4 no Chrome/Edge, WebM como alternativa).
   Próximo passo: WebCodecs + Mediabunny pra exportar mais rápido que tempo real.
-- Nada de efeito inventado: a receita começa com efeito "none" e corte seco; só entra o flash medido no vídeo,
+- Nada de efeito inventado: a receita começa com efeito "none" e corte seco; só entra o que foi medido no vídeo,
   o que a IA leu na referência e o que a pessoa pediu no `brief` (src/brief.ts).
+- Leitura da referência sem IA (src/analysis/reference.ts): zoom in/out (escalas), tremor (deslocamento que troca
+  de direção), slowed (quadros repetidos num corte com movimento), preto e branco (saturação), flash (brilho).
 - Varredura de vídeo (`scanVideo`): toca acelerado (até 16x) com requestVideoFrameCallback e lê os quadros;
   cai pra busca quadro a quadro se o navegador não deixar.
 - Velocidade estilo CapCut (src/render/speed.ts): Normal (0,1x–4x) ou Curva (slowed suave, montagem, herói, bala,

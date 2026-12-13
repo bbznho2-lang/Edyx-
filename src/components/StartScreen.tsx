@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { useStore } from '../store';
 import { assignScenes, buildRecipe, cutsWithin, detectBeats, detectScenes, readClip, recipeFromBpm, refineCuts, scanVideo } from '../analysis/analyze';
 import { hasAI } from '../ai';
+import { readReferenceLocal } from '../analysis/reference';
 import { applyBrief } from '../brief';
 import { AiModal, BriefBox } from './Brief';
 import { ASPECTS, type Aspect, type Clip, type Scene } from '../types';
@@ -89,17 +90,22 @@ export function StartScreen() {
       // 3. a receita copia o edit; só a imagem vem das suas cenas
       s.setProgress('Montando o edit com as suas cenas…', 0.82);
       const recipe = buildRecipe(refSamples, duration, beats, foundBpm, aspect, exact);
+      // efeitos da referência medidos no próprio vídeo (sem IA, sem créditos): zoom, tremor, slowed, P&B
+      const local = await readReferenceLocal(refUrl, recipe.slots, (p) => s.setProgress('Lendo zoom, tremor e slowed de cada corte…', 0.82 + p * 0.08));
+      recipe.slots = recipe.slots.map((sl, i) => ({ ...sl, ...local.perSlot[i] }));
+      if (local.bw) recipe.colorGrade = 'bw';
       recipe.slots = assignScenes(recipe.slots, scenes);
+      const localNote = `Referência lida no seu aparelho: ${recipe.slots.length} cortes, ${local.summary.zoom} com zoom, ${local.summary.shake} com tremor, ${local.summary.slow} em slowed${local.bw ? ', preto e branco' : ''}.`;
       s.setReference({ name: ref.name, url: refUrl, duration });
       s.addClips(clips);
       s.addScenes(scenes);
       s.setRecipe(recipe);
       // 4. o pedido: slowed, cor e, com IA, personagens e efeitos da referência
       try {
-        const report = await applyBrief({ refFrames: ai ? refSamples.filter((x) => x.frame) : undefined, onProgress: (label, p) => s.setProgress(label, 0.82 + p * 0.17) });
-        s.setNotice(report);
+        const report = await applyBrief({ refFrames: ai ? refSamples.filter((x) => x.frame) : undefined, onProgress: (label, p) => s.setProgress(label, 0.9 + p * 0.09) });
+        s.setNotice([localNote, ...report]);
       } catch (e: any) {
-        s.setNotice([`A IA não funcionou agora (${e?.message ?? 'erro'}). O edit foi montado sem ela.`]);
+        s.setNotice([localNote, `A IA não funcionou agora (${e?.message ?? 'erro'}). O edit foi montado sem ela.`]);
       }
       s.setAudio(beats.length ? { kind: 'reference' } : { kind: 'none' });
       s.setLeftTab('scenes');

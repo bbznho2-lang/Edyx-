@@ -137,7 +137,9 @@ export async function refineCuts(url: string, cuts: { t: number; before: number 
   const dist = (a: Float32Array, b: Float32Array) => { let d = 0; for (let i = 0; i < a.length; i++) d += Math.abs(a[i] - b[i]); return d / (64 * 36 * 3); };
   const out: number[] = [];
   for (let k = 0; k < cuts.length; k++) {
-    let lo = cuts[k].before, hi = cuts[k].t;
+    // começa um pouco antes da amostra antiga: a leitura acelerada às vezes só percebe o corte depois
+    const prevCut = k ? cuts[k - 1].t : 0;
+    let lo = Math.max(prevCut + 0.05, cuts[k].before - 0.3), hi = cuts[k].t;
     const old = await histAt(lo);
     while (hi - lo > 1 / 40) {
       const mid = (lo + hi) / 2;
