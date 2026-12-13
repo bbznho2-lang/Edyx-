@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '../store';
-import { autoAssign, readClip } from '../analysis/analyze';
+import { assignScenes, detectScenes, placeScene, readClip } from '../analysis/analyze';
 import { OVERLAYS, OVERLAY_CATEGORIES } from '../render/overlays';
 import type { ColorGrade, EffectId, TextAnim, TransitionId } from '../types';
-import { IconClose, IconMagic, IconSearch, IconUpload } from './Icons';
+import { IconCheck, IconClose, IconMagic, IconSearch, IconUpload } from './Icons';
 
 export const EFFECTS: { id: EffectId; name: string; desc: string }[] = [
   { id: 'none', name: 'Nenhum', desc: 'Clipe limpo' },
@@ -38,63 +38,99 @@ function Head({ title, children }: { title: string; children?: React.ReactNode }
   return <div className="panel-head"><h2>{title}</h2>{children}</div>;
 }
 
-/* ---------------- Mídia ---------------- */
-export function MediaPanel() {
+/* ---------------- Cenas ---------------- */
+export function ScenesPanel() {
+  const scenes = useStore((s) => s.scenes);
   const clips = useStore((s) => s.clips);
+  const slots = useStore((s) => s.recipe.slots);
   const sel = useStore((s) => s.selectedSlotId);
+  const brief = useStore((s) => s.brief);
   const input = useRef<HTMLInputElement>(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState('');
+  const inEdit = useMemo(() => new Set(slots.map((s) => s.sceneId)), [slots]);
+  const enabled = scenes.filter((s) => s.enabled).length;
 
   async function add(files: FileList | null) {
     if (!files?.length) return;
-    setBusy(true);
-    const out: import("../types").Clip[] = [];
     for (const f of Array.from(files)) {
       if (!f.type.startsWith('video/')) continue;
-      try { out.push(await readClip(f)); } catch {}
+      try {
+        setBusy(`Abrindo ${f.name}…`);
+        const clip = await readClip(f);
+        useStore.getState().addClips([clip]);
+        const found = await detectScenes(clip, (p) => setBusy(`Cortando ${f.name}… ${Math.round(p * 100)}%`));
+        useStore.getState().addScenes(found);
+      } catch {}
     }
+    setBusy('');
     const st = useStore.getState();
-    st.addClips(out);
-    // encaixa sozinho nos slots vazios
-    st.commit((r) => ({ ...r, slots: autoAssign(r.slots, [...st.clips, ...out]) }));
-    setBusy(false);
+    st.commit((r) => ({ ...r, slots: assignScenes(r.slots, st.scenes, true) }));
   }
 
-  function reshuffle() {
+  function redistribute() {
     const st = useStore.getState();
-    st.commit((r) => ({ ...r, slots: autoAssign(r.slots.map((s) => ({ ...s, clipId: undefined, clipOffset: 0 })), st.clips) }));
+    st.commit((r) => ({ ...r, slots: assignScenes(r.slots.map((x) => ({ ...x, sceneId: undefined })), st.scenes) }));
+  }
+
+  function place(sceneId: string) {
+    const st = useStore.getState();
+    const id = st.selectedSlotId;
+    const scene = st.scenes.find((x) => x.id === sceneId);
+    if (!id || !scene) return;
+    st.commit((r) => ({ ...r, slots: r.slots.map((x) => (x.id === id ? placeScene(x, scene) : x)) }));
   }
 
   return (
     <>
-      <Head title="Seus clipes">
-        <button className="btn primary" onClick={() => input.current?.click()} disabled={busy}>
-          <IconUpload size={18} /> {busy ? 'Lendo clipes…' : 'Adicionar clipes'}
+      <Head title="Cenas">
+        <button className="btn primary" onClick={() => input.current?.click()} disabled={!!busy}>
+          <IconUpload size={18} /> {busy || 'Adicionar vídeos da série'}
         </button>
         <input ref={input} type="file" accept="video/*" multiple hidden onChange={(e) => { add(e.target.files); e.target.value = ''; }} />
       </Head>
       <div className="panel-body"
         onDragOver={(e) => e.preventDefault()}
-        onDrop={(e) => { e.preventDefault(); add(e.dataTransfer.files); }}>
-        {clips.length === 0 ? (
-          <p className="hint">Adicione os vídeos que vão entrar no edit. Eles são encaixados sozinhos nos cortes, e você troca arrastando pra timeline.</p>
+        onDrop={(e) => { if (e.dataTransfer.files.length) { e.preventDefault(); add(e.dataTransfer.files); } }}>
+        <div className="field">
+          <label htmlFor="brief2">Seu pedido</label>
+          <textarea id="brief2" rows={2} value={brief} placeholder="Ex.: só cenas do Tom, clima triste"
+            onChange={(e) => useStore.getState().setBrief(e.target.value)} />
+        </div>
+        {scenes.length === 0 ? (
+          <p className="hint">Adicione episódios ou trechos da série. O Edyx corta em cenas e coloca uma diferente em cada corte do edit.</p>
         ) : (
           <>
-            <p className="hint">{sel ? 'Clique num clipe pra colocar no corte selecionado, ou arraste pra qualquer corte.' : 'Arraste um clipe pra um corte da timeline.'}</p>
+            <p className="hint"><b>{scenes.length} cenas</b> em {clips.length} vídeo(s) · {enabled} marcadas. Desmarque as que não combinam com o seu pedido e clique em Redistribuir. {sel ? 'Clique numa cena pra colocar no corte selecionado.' : 'Ou arraste uma cena até um corte.'}</p>
+            <div className="row" style={{ flexWrap: 'wrap' }}>
+              <button className="btn small primary" onClick={redistribute}><IconMagic size={16} /> Redistribuir cenas</button>
+              <button className="btn small" onClick={() => useStore.setState({ scenes: scenes.map((x) => ({ ...x, enabled: true })) })}>Marcar todas</button>
+            </div>
             <div className="grid3">
-              {clips.map((c) => (
-                <div key={c.id} className="card" draggable
-                  onDragStart={(e) => e.dataTransfer.setData('edyx/clip', c.id)}>
-                  <button style={{ all: 'unset', cursor: 'pointer' }} aria-label={`Colocar ${c.name} no corte selecionado`}
-                    onClick={() => { const id = useStore.getState().selectedSlotId; if (id) useStore.getState().updateSlot(id, { clipId: c.id, clipOffset: 0 }); }}>
-                    <img src={c.thumb} alt="" />
+              {scenes.map((sc, i) => (
+                <div key={sc.id} className={`card scene-card${sc.enabled ? '' : ' off'}${inEdit.has(sc.id) ? ' active' : ''}`} draggable
+                  onDragStart={(e) => e.dataTransfer.setData('edyx/scene', sc.id)}>
+                  <button style={{ all: 'unset', cursor: 'pointer', display: 'block' }} onClick={() => place(sc.id)}
+                    aria-label={`Cena ${i + 1}, ${(sc.end - sc.start).toFixed(1)} segundos${sel ? ', colocar no corte selecionado' : ''}`}>
+                    <img src={sc.thumb} alt="" />
                   </button>
-                  <span className="badge">{c.duration.toFixed(1)}s</span>
-                  <button className="x" aria-label={`Remover ${c.name}`} onClick={() => useStore.getState().removeClip(c.id)}><IconClose size={14} /></button>
+                  <span className={`badge${sc.enabled ? '' : ' off'}`}>{(sc.end - sc.start).toFixed(1)}s</span>
+                  <button className="toggle" onClick={() => useStore.getState().toggleScene(sc.id)}
+                    aria-label={sc.enabled ? `Tirar a cena ${i + 1}` : `Usar a cena ${i + 1}`} title={sc.enabled ? 'Tirar' : 'Usar'}>
+                    {sc.enabled ? <IconCheck size={14} /> : <IconClose size={14} />}
+                  </button>
                 </div>
               ))}
             </div>
-            <button className="btn" onClick={reshuffle}><IconMagic size={18} /> Redistribuir clipes</button>
+            <details>
+              <summary className="hint" style={{ cursor: 'pointer' }}>Vídeos enviados ({clips.length})</summary>
+              {clips.map((c) => (
+                <div key={c.id} className="file-row" style={{ marginTop: 6 }}>
+                  <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.name}</span>
+                  <span className="hint">{Math.round(c.duration)}s</span>
+                  <button className="btn small ghost" onClick={() => useStore.getState().removeClip(c.id)}>Tirar</button>
+                </div>
+              ))}
+            </details>
           </>
         )}
       </div>

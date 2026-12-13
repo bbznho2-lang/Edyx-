@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { useStore } from '../store';
-import { exportVideo } from '../render/engine';
+import { exportVideo, QUALITY_SHORT, type Quality } from '../render/engine';
+import { frameSize } from '../types';
 
 export function ExportModal({ onClose }: { onClose: () => void }) {
-  const [quality, setQuality] = useState<'720p' | '1080p'>('1080p');
+  const [quality, setQuality] = useState<Quality>('1080p');
+  const aspect = useStore((s) => s.recipe.aspect);
   const [state, setState] = useState<'idle' | 'running' | 'done' | 'error'>('idle');
   const [progress, setProgress] = useState(0);
   const [result, setResult] = useState<{ url: string; ext: string; blob: Blob }>();
@@ -50,11 +52,14 @@ export function ExportModal({ onClose }: { onClose: () => void }) {
         {state === 'idle' && (
           <>
             <div className="field">
-              <span className="lbl">Qualidade (vertical 9:16)</span>
+              <span className="lbl">Qualidade · formato {aspect}</span>
               <div className="seg">
-                <button aria-pressed={quality === '720p'} onClick={() => setQuality('720p')}>720p · mais rápido</button>
-                <button aria-pressed={quality === '1080p'} onClick={() => setQuality('1080p')}>1080p · melhor</button>
+                {(Object.keys(QUALITY_SHORT) as Quality[]).map((q) => {
+                  const sz = frameSize(aspect, QUALITY_SHORT[q]);
+                  return <button key={q} aria-pressed={quality === q} onClick={() => setQuality(q)}>{q} · {sz.w}×{sz.h}</button>;
+                })}
               </div>
+              {(quality === '2K' || quality === '4K') && <p className="hint">2K e 4K pedem um computador forte. Se o vídeo sair travado, use 1080p.</p>}
             </div>
             {empty > 0 && <div className="callout">{empty} corte(s) estão sem clipe e vão sair vazios.</div>}
             <p className="hint">O vídeo é montado no seu aparelho, em tempo real: um edit de 30 s leva uns 30 s. Deixe esta aba aberta até terminar.</p>

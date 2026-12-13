@@ -1,16 +1,22 @@
 # Edyx — copie qualquer edit
 
 ## O que é
-Web app (PWA no futuro) em português do Brasil, com público global. O usuário envia um vídeo de referência,
-o app detecta cortes e batidas, monta uma "receita" (slots com tempo, efeito, transição, overlay, texto)
-e encaixa os clipes do usuário. Depois ele lapida tudo numa timeline estilo CapCut e exporta em 9:16.
+Web app (PWA no futuro) em português do Brasil, com público global. Fluxo:
+1. Painel inicial: o usuário envia o edit de referência, os vídeos da série (episódios inteiros ou trechos),
+   descreve o edit que quer (campo `brief`) e escolhe o formato (9:16, 4:5, 1:1, 16:9).
+2. O app lê cortes e batidas da referência e monta a "receita" (slots com tempo, efeito, velocidade, transição, overlay, texto).
+3. Os vídeos da série são cortados em cenas (`detectScenes`) e cada slot recebe uma cena diferente (`assignScenes`):
+   o edit é o da referência, só a imagem muda. Sem repetir cena enquanto houver cena sobrando.
+4. O usuário lapida numa timeline estilo CapCut (trocar cena, enquadrar arrastando no preview, efeitos, overlays)
+   e exporta de 720p a 4K.
 
 ## Regras de arquitetura (não quebrar)
 - Vídeos e clipes do usuário NUNCA sobem pro servidor. Análise, preview e export rodam no navegador.
 - Render próprio em `<canvas>` (src/render/engine.ts). Sem Remotion e sem render em servidor.
 - Overlays são desenhados por código (src/render/overlays.ts): sem arquivo e sem licença. Overlays em arquivo
   (WebM com alfa) podem entrar depois, hospedados no Bunny ou R2.
-- Câmera lenta automática: `sourceTime()` reduz a velocidade quando o trecho do clipe é mais curto que o slot.
+- Câmera lenta automática: `sourceTime()` reduz a velocidade quando a cena (até `clipEnd`) é mais curta que o slot.
+- Enquadramento por slot (`frame`: x/y de -1 a 1 e zoom), aplicado no render; formato do quadro em `recipe.aspect`.
 - Export atual: MediaRecorder em tempo real (MP4 no Chrome/Edge, WebM como alternativa).
   Próximo passo: WebCodecs + Mediabunny pra exportar mais rápido que tempo real.
 - Servidor (próximas fases) = só Supabase (Auth, Postgres com RLS, Edge Functions) + Stripe (assinatura mensal,
@@ -31,13 +37,14 @@ exatamente na dobra (top: 50%). Componente: src/components/Logo.tsx (`animate` =
 ## Estrutura
 - src/types.ts: Slot, Recipe, Clip, AudioSource
 - src/store.ts: estado global + desfazer/refazer (commit)
-- src/analysis/analyze.ts: detectCuts, detectBeats, buildRecipe, recipeFromBpm, autoAssign, readClip
+- src/analysis/analyze.ts: detectCuts, detectBeats, buildRecipe, recipeFromBpm, readClip, detectScenes, assignScenes, placeScene
 - src/render/engine.ts: Engine (preview), sourceTime, exportVideo
 - src/render/overlays.ts: biblioteca de overlays com busca e categorias
-- src/components/: StartScreen, Editor, Preview, Panels (Mídia, Overlays, Efeitos, Texto, Áudio), Inspector, Timeline, ExportModal
+- src/components/: StartScreen (painel inicial), Editor, Preview (arrastar = enquadrar), Panels (Cenas, Overlays, Efeitos, Texto, Áudio), Inspector, Timeline, ExportModal
 
 ## Próximas fases
-1. Claude API (Haiku) pra identificar os efeitos da referência a partir de ~40 frames (edge function + cache por SHA-256)
+1. Claude API (Haiku) via edge function: identificar efeitos e câmera lenta de cada corte da referência (~40 frames)
+   e escolher as cenas que combinam com o `brief` (ex.: só um personagem). Cache por SHA-256.
 2. Login e assinatura (Supabase + Stripe), export 1080p e IA só no pago
 3. Export rápido com WebCodecs + Mediabunny
 4. PWA (vite-plugin-pwa) e depois TWA na Play Store

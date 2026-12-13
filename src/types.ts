@@ -8,26 +8,35 @@ export type ColorGrade = 'none' | 'teal_orange' | 'bw' | 'vintage' | 'high_contr
 
 export type TextAnim = 'pop' | 'fade' | 'type';
 
+export type Aspect = '9:16' | '4:5' | '1:1' | '16:9';
+
 export type SlotOverlay = { id: string; opacity: number };
+
+/** Enquadramento da cena dentro do quadro: x/y de -1 a 1 (posição), zoom a partir de 1. */
+export type Frame = { x: number; y: number; zoom: number };
 
 export type Slot = {
   id: string;
   start: number;            // segundos na timeline final
   end: number;
-  clipId?: string;          // clipe do usuário encaixado
-  clipOffset: number;       // segundo do clipe onde começa
+  clipId?: string;          // vídeo de origem (episódio ou clipe)
+  sceneId?: string;         // cena detectada que está nesse corte
+  clipOffset: number;       // segundo do vídeo de origem onde começa
+  clipEnd?: number;         // fim da cena no vídeo de origem (não invade a próxima cena)
   effect: EffectId;
   intensity: number;        // 0 a 2
-  speed: 'auto' | number;   // auto = câmera lenta se o clipe for curto
+  speed: 'auto' | number;   // auto = câmera lenta se a cena for curta
   transitionOut: TransitionId;
   overlay?: SlotOverlay;
   text?: { content: string; anim: TextAnim };
+  frame?: Frame;
 };
 
 export type Recipe = {
   bpm?: number;
   beats: number[];
   colorGrade: ColorGrade;
+  aspect: Aspect;
   slots: Slot[];
 };
 
@@ -41,6 +50,30 @@ export type Clip = {
   thumb: string;    // dataURL
 };
 
+/** Um trecho contínuo de um vídeo de origem, entre dois cortes. */
+export type Scene = {
+  id: string;
+  clipId: string;
+  start: number;
+  end: number;
+  thumb: string;
+  enabled: boolean;
+};
+
 export type AudioSource = { kind: 'none' } | { kind: 'reference' } | { kind: 'file'; url: string; name: string };
 
 export type Reference = { name: string; url: string; duration: number };
+
+export const ASPECTS: { id: Aspect; name: string; ratio: number }[] = [
+  { id: '9:16', name: 'TikTok / Reels', ratio: 9 / 16 },
+  { id: '4:5', name: 'Feed', ratio: 4 / 5 },
+  { id: '1:1', name: 'Quadrado', ratio: 1 },
+  { id: '16:9', name: 'YouTube', ratio: 16 / 9 },
+];
+
+/** Tamanho do quadro: `short` é o lado menor (540 no preview, 720 a 2160 no export). */
+export function frameSize(aspect: Aspect, short: number) {
+  const r = ASPECTS.find((a) => a.id === aspect)!.ratio;
+  const even = (n: number) => Math.round(n / 2) * 2;
+  return r <= 1 ? { w: even(short), h: even(short / r) } : { w: even(short * r), h: even(short) };
+}

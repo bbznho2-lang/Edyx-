@@ -1,4 +1,4 @@
-import type { AudioSource, Clip, ColorGrade, Recipe, Slot } from '../types';
+import { frameSize, type AudioSource, type Clip, type ColorGrade, type Recipe, type Slot } from '../types';
 import { overlayById } from './overlays';
 
 const ease = (p: number) => (p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2);
@@ -15,7 +15,8 @@ const GRADE: Record<ColorGrade, string> = {
 /** Mapeia o tempo do slot para o tempo do clipe. Câmera lenta automática quando o clipe é curto. */
 export function sourceTime(slot: Slot, clip: Clip, local: number) {
   const dur = slot.end - slot.start;
-  const avail = Math.max(0.05, clip.duration - slot.clipOffset - 0.05);
+  const limit = Math.min(clip.duration - 0.05, slot.clipEnd ?? clip.duration);
+  const avail = Math.max(0.05, limit - slot.clipOffset);
   let rate = slot.speed === 'auto' ? Math.min(1, avail / dur) : slot.speed;
   if (rate * dur > avail) rate = avail / dur; // nunca passa do fim do clipe
   const p = clamp(local / dur, 0, 1);
@@ -29,7 +30,7 @@ export function sourceTime(slot: Slot, clip: Clip, local: number) {
   } else {
     src = slot.clipOffset + local * rate;
   }
-  return { src: clamp(src, 0, clip.duration - 0.05), rate: clamp(instRate, 0.0625, 4), slowmo: rate < 0.98 };
+  return { src: clamp(src, 0, limit), rate: clamp(instRate, 0.0625, 4), slowmo: rate < 0.98, rateValue: rate, avail };
 }
 
 export const slotAt = (r: Recipe, t: number) => {
@@ -154,7 +155,7 @@ export class Engine {
   draw(t: number) {
     const { recipe, clips, previewOverlay } = this.get();
     const { ctx } = this;
-    const W = this.canvas.width, H = this.canvas.height, k = W / 540;
+    const W = this.canvas.width, H = this.canvas.height, k = Math.min(W, H) / 540;
     ctx.save();
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, W, H);
@@ -198,10 +199,13 @@ export class Engine {
         rot = (1 - q) * 0.4 * I;
         scale = 1 + 0.35 * I * (1 - q) + 0.05;
       }
-      const s = Math.max(W / clip.width, H / clip.height);
+      // enquadramento: zoom extra e posição da cena dentro do quadro
+      const fr = slot.frame ?? { x: 0, y: 0, zoom: 1 };
+      const s = Math.max(W / clip.width, H / clip.height) * fr.zoom;
       const dw = clip.width * s, dh = clip.height * s;
+      const panX = (-fr.x * Math.max(0, dw - W)) / 2, panY = (-fr.y * Math.max(0, dh - H)) / 2;
       ctx.save();
-      ctx.translate(W / 2 + dx, H / 2 + dy);
+      ctx.translate(W / 2 + dx + panX, H / 2 + dy + panY);
       if (rot) ctx.rotate(rot);
       ctx.scale(scale * flip, scale);
       ctx.drawImage(v, -dw / 2, -dh / 2, dw, dh);
@@ -286,15 +290,19 @@ export class Engine {
 }
 
 /** Exporta em tempo real: toca o edit num canvas escondido e grava com MediaRecorder. */
+export type Quality = '720p' | '1080p' | '2K' | '4K';
+export const QUALITY_SHORT: Record<Quality, number> = { '720p': 720, '1080p': 1080, '2K': 1440, '4K': 2160 };
+
 export async function exportVideo(
   snap: Snapshot,
-  quality: '720p' | '1080p',
+  quality: Quality,
   onProgress: (p: number) => void,
   signal: { cancelled: boolean },
 ): Promise<{ blob: Blob; ext: string }> {
   const canvas = document.createElement('canvas');
-  canvas.width = quality === '1080p' ? 1080 : 720;
-  canvas.height = quality === '1080p' ? 1920 : 1280;
+  const size = frameSize(snap.recipe.aspect, QUALITY_SHORT[quality]);
+  canvas.width = size.w;
+  canvas.height = size.h;
   const eng = new Engine(canvas, () => snap);
   eng.sync();
   await eng.waitReady();
@@ -309,7 +317,7 @@ export async function exportVideo(
   }
   const types = ['video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
   const mimeType = types.find((m) => MediaRecorder.isTypeSupported(m)) ?? '';
-  const rec = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: quality === '1080p' ? 12_000_000 : 6_000_000 });
+  const rec = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: { '720p': 6_000_000, '1080p': 12_000_000, '2K': 20_000_000, '4K': 40_000_000 }[quality] });
   const chunks: Blob[] = [];
   rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
   const done = new Promise<void>((resolve) => (rec.onstop = () => resolve()));

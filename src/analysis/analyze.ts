@@ -1,4 +1,4 @@
-import type { Clip, EffectId, Recipe, Slot, TransitionId } from '../types';
+import type { Aspect, Clip, EffectId, Recipe, Scene, Slot, TransitionId } from '../types';
 import { uid } from '../store';
 
 /** Carrega um vídeo local e espera os metadados. */
@@ -124,7 +124,7 @@ function autoStyle(i: number, dur: number): { effect: EffectId; transitionOut: T
   return { effect: cycle[i % cycle.length], transitionOut: i % 2 ? 'blur' : 'cut' };
 }
 
-export function buildRecipe(cuts: number[], duration: number, beats: number[], bpm?: number): Recipe {
+export function buildRecipe(cuts: number[], duration: number, beats: number[], bpm: number | undefined, aspect: Aspect): Recipe {
   let bounds = [0, ...cuts.filter((c) => c > 0.15 && c < duration - 0.15), duration];
   if (bounds.length < 3) {
     // sem cortes claros: fatia pelas batidas (a cada 2) ou a cada 0,6 s
@@ -136,11 +136,11 @@ export function buildRecipe(cuts: number[], duration: number, beats: number[], b
     const start = bounds[i], end = bounds[i + 1];
     slots.push({ id: uid(), start, end, clipOffset: 0, intensity: 1, speed: 'auto', ...autoStyle(i, end - start) });
   }
-  return { beats, bpm, colorGrade: 'none', slots };
+  return { beats, bpm, colorGrade: 'none', aspect, slots };
 }
 
 /** Receita sem referência: slots no ritmo de um BPM escolhido. */
-export function recipeFromBpm(bpm: number, seconds: number): Recipe {
+export function recipeFromBpm(bpm: number, seconds: number, aspect: Aspect): Recipe {
   const beat = 60 / bpm;
   const beats = Array.from({ length: Math.floor(seconds / beat) }, (_, i) => +(i * beat).toFixed(3));
   const bounds = beats.filter((_, i) => i % 2 === 0).concat(seconds);
@@ -149,7 +149,7 @@ export function recipeFromBpm(bpm: number, seconds: number): Recipe {
     const start = bounds[i], end = bounds[i + 1];
     slots.push({ id: uid(), start, end, clipOffset: 0, intensity: 1, speed: 'auto', ...autoStyle(i, end - start) });
   }
-  return { beats, bpm, colorGrade: 'none', slots };
+  return { beats, bpm, colorGrade: 'none', aspect, slots };
 }
 
 /** Encaixa os clipes nos slots vazios, em ordem, repetindo se faltar clipe. */
@@ -172,4 +172,69 @@ export async function readClip(file: File): Promise<Clip> {
   const clip: Clip = { id: uid(), name: file.name, url, duration: v.duration, width: v.videoWidth, height: v.videoHeight, thumb: c.toDataURL('image/jpeg', 0.7) };
   v.src = '';
   return clip;
+}
+
+function thumbOf(v: HTMLVideoElement) {
+  const c = document.createElement('canvas');
+  c.width = 96; c.height = 170;
+  const ctx = c.getContext('2d')!;
+  const k = Math.max(c.width / v.videoWidth, c.height / v.videoHeight);
+  ctx.drawImage(v, (c.width - v.videoWidth * k) / 2, (c.height - v.videoHeight * k) / 2, v.videoWidth * k, v.videoHeight * k);
+  return c.toDataURL('image/jpeg', 0.6);
+}
+
+/** Corta um vídeo da série (episódio ou clipe) em cenas, nos pontos onde a imagem muda de plano. */
+export async function detectScenes(clip: Clip, onProgress: (p: number) => void): Promise<Scene[]> {
+  // vídeos longos: amostra menos quadros por segundo pra não demorar
+  const fps = clip.duration > 600 ? 3 : clip.duration > 120 ? 4 : 8;
+  const { cuts } = await detectCuts(clip.url, (p) => onProgress(p * 0.85), { fps, threshold: 0.42, minGap: 0.6 });
+  const bounds = [0, ...cuts, clip.duration];
+  const raw: { start: number; end: number }[] = [];
+  for (let i = 0; i < bounds.length - 1; i++) {
+    // descarta um pedacinho de cada borda pra não pegar quadro de transição
+    const start = bounds[i] + (i ? 0.12 : 0), end = bounds[i + 1] - 0.12;
+    if (end - start >= 0.6) raw.push({ start, end });
+  }
+  const v = await loadVideo(clip.url);
+  const scenes: Scene[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const r = raw[i];
+    await seek(v, r.start + Math.min(0.6, (r.end - r.start) / 2));
+    scenes.push({ id: uid(), clipId: clip.id, start: +r.start.toFixed(3), end: +r.end.toFixed(3), thumb: thumbOf(v), enabled: true });
+    onProgress(0.85 + 0.15 * (i / raw.length));
+  }
+  v.src = '';
+  return scenes;
+}
+
+/**
+ * Coloca uma cena diferente em cada corte, sem repetir enquanto houver cena sobrando.
+ * Prefere cenas pelo menos tão longas quanto o corte; se faltar, usa a mais longa e a câmera lenta completa.
+ * Mantém tudo da referência (efeito, velocidade, transição, overlay, texto): só troca a imagem.
+ */
+export function assignScenes(slots: Slot[], scenes: Scene[], keepManual = false): Slot[] {
+  const pool = scenes.filter((s) => s.enabled);
+  if (!pool.length) return slots;
+  const used = new Set<string>(keepManual ? slots.map((s) => s.sceneId).filter(Boolean) as string[] : []);
+  let cursor = 0;
+  return slots.map((slot) => {
+    if (keepManual && slot.sceneId) return slot;
+    const need = slot.end - slot.start;
+    if (used.size >= pool.length) used.clear();
+    const order = [...pool.slice(cursor), ...pool.slice(0, cursor)].filter((s) => !used.has(s.id));
+    let pick = order.find((s) => s.end - s.start >= need * 0.95);
+    if (!pick) pick = order.reduce((a, b) => (b.end - b.start > a.end - a.start ? b : a), order[0]);
+    used.add(pick.id);
+    cursor = (pool.indexOf(pick) + 1) % pool.length;
+    const len = pick.end - pick.start;
+    const offset = len > need ? pick.start + (len - need) / 2 : pick.start;
+    return { ...slot, clipId: pick.clipId, sceneId: pick.id, clipOffset: +offset.toFixed(3), clipEnd: pick.end };
+  });
+}
+
+/** Põe uma cena específica num corte. */
+export function placeScene(slot: Slot, scene: Scene): Slot {
+  const need = slot.end - slot.start, len = scene.end - scene.start;
+  const offset = len > need ? scene.start + (len - need) / 2 : scene.start;
+  return { ...slot, clipId: scene.clipId, sceneId: scene.id, clipOffset: +offset.toFixed(3), clipEnd: scene.end };
 }

@@ -1,7 +1,8 @@
 import { useEffect, useRef } from 'react';
 import { totalDuration, useStore } from '../store';
-import { Engine } from '../render/engine';
+import { Engine, slotAt } from '../render/engine';
 import { engineRef, fmt, seekTo } from '../render/engineRef';
+import { frameSize, ASPECTS } from '../types';
 import { IconPause, IconPlay } from './Icons';
 
 export function Preview() {
@@ -10,9 +11,10 @@ export function Preview() {
   const clips = useStore((s) => s.clips);
   const audio = useStore((s) => s.audio);
   const time = useStore((s) => s.time);
-  const previewOverlay = useStore((s) => s.previewOverlay);
   const playing = useStore((s) => s.playing);
+  const previewOverlay = useStore((s) => s.previewOverlay);
   const dur = totalDuration(recipe);
+  const size = frameSize(recipe.aspect, 540);
 
   useEffect(() => {
     const e = new Engine(canvas.current!, () => {
@@ -27,7 +29,7 @@ export function Preview() {
   }, []);
 
   // redesenha quando algo muda com o vídeo parado
-  useEffect(() => { if (!playing) engineRef.current?.drawStill(useStore.getState().time); }, [recipe, clips, audio, playing, previewOverlay]);
+  useEffect(() => { if (!playing) engineRef.current?.drawStill(useStore.getState().time); }, [recipe, clips, audio, playing, previewOverlay, size.w, size.h]);
 
   useEffect(() => {
     const e = engineRef.current;
@@ -36,10 +38,42 @@ export function Preview() {
     else e.stop();
   }, [playing]);
 
+  /** Arrastar no preview move a cena dentro do quadro (enquadramento). */
+  function onPointerDown(e: React.PointerEvent<HTMLCanvasElement>) {
+    const st = useStore.getState();
+    const slot = st.recipe.slots[slotAt(st.recipe, st.time)];
+    if (!slot?.clipId) return;
+    if (st.playing) st.setPlaying(false);
+    st.select(slot.id);
+    const before = st.recipe;
+    const f0 = slot.frame ?? { x: 0, y: 0, zoom: 1 };
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x0 = e.clientX, y0 = e.clientY;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const clamp = (v: number) => Math.max(-1, Math.min(1, v));
+    const move = (ev: PointerEvent) => {
+      const fx = clamp(f0.x - ((ev.clientX - x0) / rect.width) * 2.2);
+      const fy = clamp(f0.y - ((ev.clientY - y0) / rect.height) * 2.2);
+      useStore.setState({ recipe: { ...before, slots: before.slots.map((s) => (s.id === slot.id ? { ...s, frame: { ...f0, x: fx, y: fy } } : s)) } });
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      const s = useStore.getState();
+      if (s.recipe !== before) useStore.setState({ past: [...s.past, before], future: [] });
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  }
+
   return (
     <section className="stage" aria-label="Preview">
-      <div className="stage-head"><span>Player</span><span className="hint">9:16 · {recipe.slots.length} cortes</span></div>
-      <canvas ref={canvas} width={540} height={960} />
+      <div className="stage-head">
+        <span>Player</span>
+        <span className="hint">{recipe.aspect} · {ASPECTS.find((a) => a.id === recipe.aspect)?.name} · arraste pra enquadrar</span>
+      </div>
+      <canvas ref={canvas} width={size.w} height={size.h} style={{ aspectRatio: `${size.w} / ${size.h}` }}
+        className={size.w > size.h ? 'wide' : ''} onPointerDown={onPointerDown} />
       <div className="transport">
         <span>{fmt(time)}</span>
         <button className="play" onClick={() => useStore.getState().setPlaying(!playing)} aria-label={playing ? 'Pausar' : 'Reproduzir'}>

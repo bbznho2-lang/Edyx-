@@ -3,7 +3,9 @@ import { sourceTime } from '../render/engine';
 import { overlayById } from '../render/overlays';
 import { seekTo } from '../render/engineRef';
 import { EFFECTS, TRANSITIONS } from './Panels';
-import { IconSlow, IconSplit, IconTrash } from './Icons';
+import { IconFrame, IconSlow, IconSplit, IconTrash } from './Icons';
+
+const fmtT = (t: number) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`;
 import type { Slot } from '../types';
 
 const SPEEDS: (Slot['speed'])[] = ['auto', 0.5, 0.75, 1, 1.5, 2];
@@ -35,6 +37,7 @@ export function Inspector() {
   const slots = useStore((s) => s.recipe.slots);
   const selId = useStore((s) => s.selectedSlotId);
   const clips = useStore((s) => s.clips);
+  const scenes = useStore((s) => s.scenes);
   const time = useStore((s) => s.time);
   const i = slots.findIndex((s) => s.id === selId);
   const slot = slots[i];
@@ -44,8 +47,8 @@ export function Inspector() {
       <aside className="inspector" aria-label="Ajustes">
         <div className="panel-head"><h2>Ajustes</h2></div>
         <div className="panel-body">
-          <p className="hint">Clique num corte da timeline pra lapidar: trocar o clipe, o trecho, a velocidade, o efeito, a transição e o overlay.</p>
-          <div className="callout"><b>{slots.length} cortes</b> no edit. Atalhos: <b>espaço</b> toca e pausa, <b>Ctrl+Z</b> desfaz, <b>S</b> divide o corte na agulha, <b>Delete</b> apaga o corte selecionado. Arraste um corte sobre outro pra trocar os clipes.</div>
+          <p className="hint">Clique num corte da timeline pra lapidar: trocar a cena, o enquadramento, a velocidade, o efeito, a transição e o overlay.</p>
+          <div className="callout"><b>{slots.length} cortes</b> no edit. Atalhos: <b>espaço</b> toca e pausa, <b>Ctrl+Z</b> desfaz, <b>S</b> divide o corte na agulha, <b>Delete</b> apaga o corte selecionado. Arraste um corte sobre outro pra trocar as cenas.</div>
         </div>
       </aside>
     );
@@ -53,17 +56,22 @@ export function Inspector() {
 
   const set = (patch: Partial<Slot>) => useStore.getState().updateSlot(slot.id, patch);
   const clip = clips.find((c) => c.id === slot.clipId);
+  const scene = scenes.find((x) => x.id === slot.sceneId);
   const dur = slot.end - slot.start;
   const info = clip ? sourceTime(slot, clip, 0) : null;
-  const avail = clip ? clip.duration - slot.clipOffset : 0;
-  const rateShown = clip ? (slot.speed === 'auto' ? Math.min(1, avail / dur) : Math.min(slot.speed, avail / dur)) : 1;
+  const avail = info?.avail ?? 0;
+  const rateShown = info?.rateValue ?? 1;
   const ov = overlayById(slot.overlay?.id);
+  const lo = scene ? scene.start : 0;
+  const hi = scene ? Math.max(scene.start, scene.end - 0.3) : clip ? Math.max(0, clip.duration - 0.2) : 0;
+  const fr = slot.frame ?? { x: 0, y: 0, zoom: 1 };
+  const setFrame = (p: Partial<typeof fr>) => set({ frame: { ...fr, ...p } });
 
   return (
     <aside className="inspector" aria-label="Ajustes do corte">
       <div className="panel-head">
         <div className="slot-head">
-          {clip ? <img src={clip.thumb} alt="" /> : <div style={{ width: 44, height: 78, borderRadius: 8, background: 'var(--surface-3)' }} />}
+          {clip ? <img src={scene?.thumb ?? clip.thumb} alt="" /> : <div style={{ width: 44, height: 78, borderRadius: 8, background: 'var(--surface-3)' }} />}
           <div>
             <h2>Corte {i + 1}</h2>
             <span className="hint">{dur.toFixed(2)} s · {slot.start.toFixed(2)}s → {slot.end.toFixed(2)}s</span>
@@ -72,17 +80,35 @@ export function Inspector() {
       </div>
       <div className="panel-body">
         <div className="field">
-          <label htmlFor="clipsel">Clipe</label>
-          <select id="clipsel" value={slot.clipId ?? ''} onChange={(e) => set({ clipId: e.target.value || undefined, clipOffset: 0 })}>
-            <option value="">Sem clipe</option>
-            {clips.map((c, k) => <option key={c.id} value={c.id}>{k + 1}. {c.name}</option>)}
-          </select>
+          <span className="lbl">Cena</span>
+          {clip ? (
+            <p className="hint" style={{ color: 'var(--text)' }}>
+              {clip.name}{scene ? ` · ${fmtT(scene.start)} a ${fmtT(scene.end)} (${(scene.end - scene.start).toFixed(1)}s)` : ''}
+            </p>
+          ) : <p className="hint">Sem cena. Escolha uma na aba Cenas.</p>}
+          <button className="btn small" onClick={() => useStore.getState().setLeftTab('scenes')}>Trocar cena</button>
+          {clip && hi > lo && (
+            <>
+              <label htmlFor="offset">Ponto de início: {fmtT(slot.clipOffset)}</label>
+              <input id="offset" type="range" min={lo} max={hi} step={0.05} value={Math.min(hi, Math.max(lo, slot.clipOffset))}
+                onChange={(e) => { set({ clipOffset: +e.target.value }); seekTo(slot.start + 0.01); }} />
+            </>
+          )}
         </div>
+
         {clip && (
           <div className="field">
-            <label htmlFor="offset">Trecho do clipe: começa em {slot.clipOffset.toFixed(1)}s</label>
-            <input id="offset" type="range" min={0} max={Math.max(0, clip.duration - 0.2)} step={0.05} value={slot.clipOffset}
-              onChange={(e) => { set({ clipOffset: +e.target.value }); seekTo(slot.start + 0.01); }} />
+            <span className="lbl row" style={{ justifyContent: 'space-between' }}>
+              <span className="row" style={{ gap: 6 }}><IconFrame size={16} /> Enquadramento</span>
+              <button className="btn small ghost" onClick={() => set({ frame: undefined })}>Centralizar</button>
+            </span>
+            <p className="hint">Arraste no preview pra mover a cena dentro do quadro.</p>
+            <label htmlFor="fz">Zoom: {Math.round(fr.zoom * 100)}%</label>
+            <input id="fz" type="range" min={1} max={3} step={0.01} value={fr.zoom} onChange={(e) => setFrame({ zoom: +e.target.value })} />
+            <label htmlFor="fx2">Horizontal</label>
+            <input id="fx2" type="range" min={-1} max={1} step={0.01} value={fr.x} onChange={(e) => setFrame({ x: +e.target.value })} />
+            <label htmlFor="fy">Vertical</label>
+            <input id="fy" type="range" min={-1} max={1} step={0.01} value={fr.y} onChange={(e) => setFrame({ y: +e.target.value })} />
           </div>
         )}
 
@@ -96,10 +122,10 @@ export function Inspector() {
           {clip && info?.slowmo && (
             <div className="callout row" style={{ alignItems: 'flex-start' }}>
               <IconSlow size={18} />
-              <span>O trecho tem {avail.toFixed(1)}s e o corte pede {dur.toFixed(1)}s. Câmera lenta de <b>{rateShown.toFixed(2)}x</b> aplicada pra completar sem repetir imagem.</span>
+              <span>A cena tem {avail.toFixed(1)}s a partir desse ponto e o corte pede {dur.toFixed(1)}s. Câmera lenta de <b>{rateShown.toFixed(2)}x</b> aplicada pra completar sem repetir imagem.</span>
             </div>
           )}
-          {clip && !info?.slowmo && slot.speed === 'auto' && <p className="hint">Auto: se o clipe for mais curto que o corte, o Edyx aplica câmera lenta sozinho.</p>}
+          {clip && !info?.slowmo && slot.speed === 'auto' && <p className="hint">Auto: se a cena for mais curta que o corte, o Edyx aplica câmera lenta sozinho.</p>}
         </div>
 
         <div className="field">

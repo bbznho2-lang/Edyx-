@@ -5,6 +5,7 @@ import { overlayById } from '../render/overlays';
 import { seekTo } from '../render/engineRef';
 import { effectName } from './Panels';
 import { splitAt } from './Inspector';
+import { placeScene } from '../analysis/analyze';
 import { IconRedo, IconSplit, IconUndo } from './Icons';
 import type { Recipe } from '../types';
 
@@ -13,6 +14,7 @@ const MIN = 0.15;
 export function Timeline() {
   const recipe = useStore((s) => s.recipe);
   const clips = useStore((s) => s.clips);
+  const scenes = useStore((s) => s.scenes);
   const selId = useStore((s) => s.selectedSlotId);
   const time = useStore((s) => s.time);
   const canUndo = useStore((s) => s.past.length > 0);
@@ -82,15 +84,19 @@ export function Timeline() {
     const ov = e.dataTransfer.getData('edyx/overlay');
     const fx = e.dataTransfer.getData('edyx/effect');
     const from = e.dataTransfer.getData('edyx/slot');
+    const sceneId = e.dataTransfer.getData('edyx/scene');
+    const scene = st.scenes.find((x) => x.id === sceneId);
+    if (scene) st.commit((r) => ({ ...r, slots: r.slots.map((x) => (x.id === id ? placeScene(x, scene) : x)) }));
     const slot = st.recipe.slots.find((s) => s.id === id);
     if (from && from !== id) {
       // arrastar um corte sobre outro troca os clipes entre eles
       st.commit((r) => {
         const a = r.slots.find((s) => s.id === from)!, b = r.slots.find((s) => s.id === id)!;
-        return { ...r, slots: r.slots.map((s) => s.id === from ? { ...s, clipId: b.clipId, clipOffset: b.clipOffset } : s.id === id ? { ...s, clipId: a.clipId, clipOffset: a.clipOffset } : s) };
+        const pick = (x: typeof a) => ({ clipId: x.clipId, clipOffset: x.clipOffset, clipEnd: x.clipEnd, sceneId: x.sceneId, frame: x.frame });
+        return { ...r, slots: r.slots.map((s) => s.id === from ? { ...s, ...pick(b) } : s.id === id ? { ...s, ...pick(a) } : s) };
       });
     }
-    if (clip) st.updateSlot(id, { clipId: clip, clipOffset: 0 });
+    if (clip) st.updateSlot(id, { clipId: clip, clipOffset: 0, clipEnd: undefined, sceneId: undefined });
     if (ov) st.updateSlot(id, { overlay: { id: ov, opacity: slot?.overlay?.opacity ?? 0.8 } });
     if (fx) st.updateSlot(id, { effect: fx as any });
     st.select(id);
@@ -159,7 +165,7 @@ export function Timeline() {
                   <button style={{ all: 'unset', position: 'absolute', inset: 0, cursor: 'pointer' }}
                     aria-label={`Corte ${idx + 1}, ${(s.end - s.start).toFixed(2)} segundos`}
                     onClick={() => { useStore.getState().select(s.id); seekTo(s.start + 0.01); }} />
-                  {clip ? <div className="film" style={{ backgroundImage: `url(${clip.thumb})` }} /> : <div className="empty">vazio</div>}
+                  {clip ? <div className="film" style={{ backgroundImage: `url(${scenes.find((x) => x.id === s.sceneId)?.thumb ?? clip.thumb})` }} /> : <div className="empty">vazio</div>}
                   <div className="meta">
                     {s.effect !== 'none' && <span className="tag">{effectName(s.effect)}</span>}
                     {slow && <span className="tag acc">lento</span>}

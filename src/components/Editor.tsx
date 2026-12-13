@@ -6,12 +6,13 @@ import { Preview } from './Preview';
 import { Timeline } from './Timeline';
 import { Inspector, splitAt, deleteSlot } from './Inspector';
 import { ExportModal } from './ExportModal';
-import { AudioPanel, EffectsPanel, MediaPanel, OverlaysPanel, TextPanel } from './Panels';
+import { AudioPanel, EffectsPanel, ScenesPanel, OverlaysPanel, TextPanel } from './Panels';
+import { ASPECTS, type Aspect } from '../types';
 import { IconAudio, IconExport, IconFx, IconMedia, IconOverlay, IconText } from './Icons';
 import { slotAt } from '../render/engine';
 
 const TABS: { id: LeftTab; name: string; Icon: (p: { size?: number }) => JSX.Element }[] = [
-  { id: 'media', name: 'Mídia', Icon: IconMedia },
+  { id: 'scenes', name: 'Cenas', Icon: IconMedia },
   { id: 'overlays', name: 'Overlays', Icon: IconOverlay },
   { id: 'effects', name: 'Efeitos', Icon: IconFx },
   { id: 'text', name: 'Texto', Icon: IconText },
@@ -21,6 +22,7 @@ const TABS: { id: LeftTab; name: string; Icon: (p: { size?: number }) => JSX.Ele
 export function Editor() {
   const tab = useStore((s) => s.leftTab);
   const reference = useStore((s) => s.reference);
+  const aspect = useStore((s) => s.recipe.aspect);
   const [exporting, setExporting] = useState(false);
   const [leaving, setLeaving] = useState(false);
 
@@ -41,7 +43,7 @@ export function Editor() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  const Panel = { media: MediaPanel, overlays: OverlaysPanel, effects: EffectsPanel, text: TextPanel, audio: AudioPanel }[tab];
+  const Panel = { scenes: ScenesPanel, overlays: OverlaysPanel, effects: EffectsPanel, text: TextPanel, audio: AudioPanel }[tab];
 
   return (
     <div className="editor">
@@ -51,6 +53,13 @@ export function Editor() {
         </button>
         <span className="proj">{reference ? `Referência: ${reference.name}` : 'Edit em branco'}</span>
         <span className="spacer" />
+        <label className="row" style={{ gap: 6 }}>
+          <span className="hint">Formato</span>
+          <select value={aspect} aria-label="Formato do quadro"
+            onChange={(e) => useStore.getState().commit((r) => ({ ...r, aspect: e.target.value as Aspect }))}>
+            {ASPECTS.map((a) => <option key={a.id} value={a.id}>{a.id} · {a.name}</option>)}
+          </select>
+        </label>
         <ThemeToggle />
         <button className="btn primary" onClick={() => setExporting(true)}><IconExport size={18} /> Exportar</button>
       </header>
@@ -76,7 +85,7 @@ export function Editor() {
             <p className="hint">O edit atual será descartado. Seus arquivos continuam no seu aparelho.</p>
             <div className="row" style={{ justifyContent: 'flex-end' }}>
               <button className="btn ghost" onClick={() => setLeaving(false)}>Continuar editando</button>
-              <button className="btn primary" onClick={() => { const st = useStore.getState(); st.setPlaying(false); st.select(undefined); st.setTime(0); st.setScreen('start'); }}>Novo edit</button>
+              <button className="btn primary" onClick={() => { const st = useStore.getState(); st.setPlaying(false); st.reset(); st.setScreen('start'); }}>Novo edit</button>
             </div>
           </div>
         </div>

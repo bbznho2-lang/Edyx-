@@ -1,11 +1,11 @@
 import { create } from 'zustand';
-import type { AudioSource, Clip, Recipe, Reference, Slot } from './types';
+import type { AudioSource, Clip, Recipe, Reference, Scene, Slot } from './types';
 
 export const uid = () => Math.random().toString(36).slice(2, 10);
 
 type Theme = 'dark' | 'light';
 type Screen = 'start' | 'analyzing' | 'editor';
-export type LeftTab = 'media' | 'overlays' | 'effects' | 'text' | 'audio';
+export type LeftTab = 'scenes' | 'overlays' | 'effects' | 'text' | 'audio';
 
 type State = {
   screen: Screen;
@@ -16,6 +16,8 @@ type State = {
   past: Recipe[];
   future: Recipe[];
   clips: Clip[];
+  scenes: Scene[];
+  brief: string;
   audio: AudioSource;
   selectedSlotId?: string;
   leftTab: LeftTab;
@@ -35,6 +37,10 @@ type State = {
   redo: () => void;
   addClips: (c: Clip[]) => void;
   removeClip: (id: string) => void;
+  addScenes: (s: Scene[]) => void;
+  toggleScene: (id: string) => void;
+  setBrief: (b: string) => void;
+  reset: () => void;
   setAudio: (a: AudioSource) => void;
   select: (id?: string) => void;
   setLeftTab: (t: LeftTab) => void;
@@ -58,12 +64,14 @@ export const useStore = create<State>((set, get) => ({
   screen: 'start',
   theme: initialTheme(),
   progress: { label: '', value: 0 },
-  recipe: { beats: [], colorGrade: 'none', slots: [] },
+  recipe: { beats: [], colorGrade: 'none', aspect: '9:16', slots: [] },
   past: [],
   future: [],
   clips: [],
+  scenes: [],
+  brief: '',
   audio: { kind: 'none' },
-  leftTab: 'media',
+  leftTab: 'scenes',
   time: 0,
   playing: false,
   exporting: false,
@@ -96,9 +104,13 @@ export const useStore = create<State>((set, get) => ({
   },
   addClips: (c) => set({ clips: [...get().clips, ...c] }),
   removeClip: (id) => {
-    set({ clips: get().clips.filter((c) => c.id !== id) });
-    get().commit((r) => ({ ...r, slots: r.slots.map((s) => (s.clipId === id ? { ...s, clipId: undefined } : s)) }));
+    set({ clips: get().clips.filter((c) => c.id !== id), scenes: get().scenes.filter((s) => s.clipId !== id) });
+    get().commit((r) => ({ ...r, slots: r.slots.map((s) => (s.clipId === id ? { ...s, clipId: undefined, sceneId: undefined, clipEnd: undefined } : s)) }));
   },
+  addScenes: (s) => set({ scenes: [...get().scenes, ...s] }),
+  toggleScene: (id) => set({ scenes: get().scenes.map((s) => (s.id === id ? { ...s, enabled: !s.enabled } : s)) }),
+  setBrief: (brief) => set({ brief }),
+  reset: () => set({ clips: [], scenes: [], reference: undefined, selectedSlotId: undefined, time: 0, playing: false, past: [], future: [], audio: { kind: 'none' } }),
   setAudio: (audio) => set({ audio }),
   select: (selectedSlotId) => set({ selectedSlotId }),
   setLeftTab: (leftTab) => set({ leftTab }),
