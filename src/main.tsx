@@ -4,6 +4,7 @@ import { useStore } from './store';
 import { StartScreen } from './components/StartScreen';
 import { Editor } from './components/Editor';
 import { Projects } from './components/Projects';
+import { Result } from './components/Result';
 import { startAutosave } from './projects';
 import './styles.css';
 
@@ -14,7 +15,7 @@ function App() {
     document.documentElement.dataset.theme = theme;
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#000000' : '#FFFFFF');
   }, [theme]);
-  return screen === 'editor' ? <Editor /> : screen === 'home' ? <Projects /> : <StartScreen />;
+  return screen === 'editor' ? <Editor /> : screen === 'review' ? <Result /> : screen === 'home' ? <Projects /> : <StartScreen />;
 }
 
 startAutosave();

@@ -95,9 +95,18 @@ export function scenesWith(people: Person[], scenes: Scene[], threshold: number,
 
 /** Tamanho do maior rosto (altura do rosto ÷ altura da imagem): 0 sem rosto, ~0,5 close, ~0,1 plano aberto. */
 export async function faceScale(img: HTMLImageElement | HTMLCanvasElement): Promise<number> {
+  return (await faceInfo(img)).size;
+}
+
+/** Maior rosto: tamanho (tipo de plano) e onde está no quadro (x, y de 0 a 1; -1 sem rosto). */
+export async function faceInfo(img: HTMLImageElement | HTMLCanvasElement): Promise<{ size: number; x: number; y: number }> {
   await loadFaceModels();
   const opts = new api.SsdMobilenetv1Options({ minConfidence: 0.45, maxResults: 4 });
   const found = await api.detectAllFaces(img, opts);
+  const w = (img as HTMLImageElement).naturalWidth || img.width;
   const h = (img as HTMLImageElement).naturalHeight || img.height;
-  return found.reduce((m: number, f: any) => Math.max(m, f.box.height / h), 0);
+  let best: any = null;
+  for (const f of found) if (!best || f.box.height > best.box.height) best = f;
+  if (!best) return { size: 0, x: -1, y: -1 };
+  return { size: best.box.height / h, x: (best.box.x + best.box.width / 2) / w, y: (best.box.y + best.box.height / 2) / h };
 }

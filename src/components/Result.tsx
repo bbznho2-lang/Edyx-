@@ -1,0 +1,119 @@
+// Tela de resultado: abre logo depois que o Edyx monta o edit. Mostra o edit pronto ao lado da referência
+// (no mesmo tempo), o que foi copiado, o que pede conferência e a linha do tempo lida da referência.
+// O editor é só pra ajuste fino: abre pelo botão "Ajustar".
+import { useEffect, useState } from 'react';
+import { totalDuration, useStore } from '../store';
+import { Preview } from './Preview';
+import { ExportModal } from './ExportModal';
+import { goHome } from './Editor';
+import { seekTo } from '../render/engineRef';
+import { TRANSITIONS, EFFECTS } from '../render/fx';
+import { IconExport } from './Icons';
+
+const ts = (t: number) => {
+  const m = Math.floor(t / 60), s = t - m * 60;
+  return `${String(m).padStart(2, '0')}:${s.toFixed(3).padStart(6, '0')}`;
+};
+
+export function Result() {
+  const recipe = useStore((s) => s.recipe);
+  const projectName = useStore((s) => s.projectName);
+  const reference = useStore((s) => s.reference);
+  const notice = useStore((s) => s.notice);
+  const [exporting, setExporting] = useState(false);
+  const [showTimeline, setShowTimeline] = useState(false);
+
+  // abre comparando lado a lado
+  useEffect(() => { if (reference && useStore.getState().compare === 'off') useStore.setState({ compare: 'side' }); }, [reference]);
+
+  const slots = recipe.slots;
+  const texts = recipe.texts ?? [];
+  const trans = slots.filter((s, i) => i < slots.length - 1 && s.transitionOut !== 'cut').length;
+  const slow = slots.filter((s) => s.speed !== 'auto' && (s.speed as number) < 0.95).length;
+  const fx = slots.filter((s) => s.effect !== 'none').length;
+  const mismatch = slots.map((s, i) => ({ s, i })).filter((x) => x.s.mismatch);
+  const review = texts.filter((t) => t.review);
+  const drafts = recipe.textDrafts?.length ?? 0;
+  const empty = slots.filter((s) => !s.clipId).length;
+
+  const tName = (id: string) => TRANSITIONS.find((t) => t.id === id)?.name ?? id;
+  const eName = (id: string) => EFFECTS.find((e) => e.id === id)?.name ?? id;
+  // linha do tempo da referência: tudo no mesmo relógio
+  const events = [
+    ...slots.map((s, i) => ({ t: s.start, what: `Corte ${i + 1} começa (${(s.end - s.start).toFixed(3)} s)${s.speed !== 'auto' && (s.speed as number) < 0.95 ? ` · slowed ${s.speed}x` : ''}${s.effect !== 'none' ? ` · ${eName(s.effect)}` : ''}` })),
+    ...slots.filter((s, i) => i < slots.length - 1 && s.transitionOut !== 'cut').map((s) => ({ t: s.end, what: `Transição: ${tName(s.transitionOut)}` })),
+    ...texts.map((t) => ({ t: t.start, what: `Texto “${t.content.replace(/\n/g, ' ')}” até ${ts(t.end)}` })),
+  ].sort((a, b) => a.t - b.t);
+
+  function adjust(slotId?: string) {
+    const st = useStore.getState();
+    st.setPlaying(false);
+    if (slotId) { st.select(slotId); const s = st.recipe.slots.find((x) => x.id === slotId); if (s) seekTo(s.start + 0.01); }
+    useStore.setState({ compare: 'off' });
+    st.setScreen('editor');
+  }
+
+  return (
+    <div className="result">
+      <header className="m-top result-top">
+        <button className="icon-btn" onClick={goHome} aria-label="Voltar aos projetos">←</button>
+        <span className="m-name">{projectName || 'Edit'}</span>
+        <button className="btn small" onClick={() => adjust()}>Ajustar</button>
+        <button className="btn primary small" onClick={() => { useStore.getState().setPlaying(false); setExporting(true); }}><IconExport size={16} /> Exportar</button>
+      </header>
+      <div className="result-main">
+        <Preview />
+        <aside className="result-side" aria-label="Resumo do edit">
+          <h2>Edit montado a partir da referência</h2>
+          <ul className="facts">
+            <li><b>{slots.length}</b> cortes no tempo da referência{recipe.fps ? ` (${+recipe.fps.toFixed(2)} qps)` : ''}</li>
+            <li><b>{trans}</b> transições copiadas</li>
+            <li><b>{slow}</b> trechos em slowed (liso)</li>
+            <li><b>{fx}</b> cortes com efeito</li>
+            <li><b>{texts.length}</b> textos com tempo e estilo</li>
+            <li><b>{totalDuration(recipe).toFixed(2)} s</b> com a música da referência</li>
+          </ul>
+          <label className="switch">
+            <input type="checkbox" checked={recipe.matchColor !== false} onChange={(e) => useStore.getState().commit((r) => ({ ...r, matchColor: e.target.checked }))} />
+            <span>Cor de cada corte igual à da referência</span>
+          </label>
+
+          {(mismatch.length > 0 || review.length > 0 || empty > 0 || drafts > 0) && (
+            <div className="checks">
+              <h3>Pra conferir</h3>
+              {empty > 0 && <p className="hint">{empty} corte(s) sem cena: adicione mais vídeos.</p>}
+              {mismatch.map(({ s, i }) => (
+                <button key={s.id} className="check-row" onClick={() => adjust(s.id)}>
+                  <span className="tag warn">!</span> Corte {i + 1}: {s.mismatch}
+                </button>
+              ))}
+              {review.map((t) => (
+                <button key={t.id} className="check-row" onClick={() => { const st = useStore.getState(); st.selectText(t.id); seekTo(t.start + 0.01); adjust(); st.setLeftTab('text'); }}>
+                  <span className="tag warn">!</span> Texto “{t.content.replace(/\n/g, ' ')}”: {t.review}
+                </button>
+              ))}
+              {drafts > 0 && <p className="hint">{drafts} leitura(s) não pareciam texto do edit e ficaram de fora (aba Texto, no editor).</p>}
+            </div>
+          )}
+
+          <button className="btn small ghost" aria-expanded={showTimeline} onClick={() => setShowTimeline(!showTimeline)}>
+            {showTimeline ? '▾' : '▸'} Linha do tempo lida da referência ({events.length})
+          </button>
+          {showTimeline && (
+            <ol className="ref-timeline">
+              {events.map((e, k) => (
+                <li key={k}><button onClick={() => seekTo(e.t + 0.001)}><code>{ts(e.t)}</code> {e.what}</button></li>
+              ))}
+            </ol>
+          )}
+          {notice.length > 0 && <div className="callout">{notice.map((n, k) => <p key={k} style={{ margin: 0 }}>{n}</p>)}</div>}
+        </aside>
+      </div>
+      <nav className="result-actions">
+        <button className="btn" onClick={() => adjust()}>Ajustar no editor</button>
+        <button className="btn primary" onClick={() => { useStore.getState().setPlaying(false); setExporting(true); }}>Exportar</button>
+      </nav>
+      {exporting && <ExportModal onClose={() => setExporting(false)} />}
+    </div>
+  );
+}

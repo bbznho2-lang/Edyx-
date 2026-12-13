@@ -4,6 +4,7 @@ import { assignScenes, buildRecipe, cutsWithin, detectBeats, detectScenes, readC
 import { hasAI } from '../ai';
 import { readReferenceLocal } from '../analysis/reference';
 import { distribute, referenceFeatures, sceneFeatures } from '../analysis/match';
+import { referenceFps } from '../analysis/fps';
 import { applyBrief } from '../brief';
 import { readReferenceTexts } from '../analysis/text';
 import { keepFile, startProject } from '../projects';
@@ -126,6 +127,14 @@ export function StartScreen() {
       // 3. a receita copia o edit; só a imagem vem das suas cenas
       s.setProgress('Montando o edit com as suas cenas…', 0.82);
       const recipe = buildRecipe(refSamples, duration, beats, foundBpm, aspect, exact);
+      // base de tempo = quadros da referência: cada corte cai exatamente num quadro dela
+      const fps = await referenceFps(ref);
+      if (fps) {
+        recipe.fps = fps;
+        const snapF = (t: number) => Math.round(t * fps) / fps;
+        recipe.slots = recipe.slots.map((sl) => ({ ...sl, start: +snapF(sl.start).toFixed(4), end: +snapF(sl.end).toFixed(4) }));
+      }
+      alive();
       // efeitos da referência medidos no próprio vídeo (sem IA, sem créditos): zoom, tremor, slowed, P&B
       const local = await readReferenceLocal(refUrl, recipe.slots, (p) => s.setProgress('Lendo zoom, tremor e slowed de cada corte…', 0.82 + p * 0.04));
       alive();
@@ -162,7 +171,7 @@ export function StartScreen() {
       }
       s.setAudio(beats.length ? { kind: 'reference' } : { kind: 'none' });
       s.setLeftTab('scenes');
-      s.setScreen('editor');
+      s.setScreen('review'); // o edit pronto primeiro, comparando com a referência; o editor é só pra ajuste
       void startProject(projectName(ref.name));
       copyTexts(refUrl);
     } catch (e: any) {

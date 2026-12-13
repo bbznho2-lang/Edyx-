@@ -73,6 +73,16 @@ Web app (PWA no futuro) em português do Brasil, com público global. Fluxo:
 - Servidor (próximas fases) = só Supabase (Auth, Postgres com RLS, Edge Functions) + Stripe (assinatura mensal,
   trimestral e anual). Chave da Claude API só em secret do Supabase.
 
+- Tela de resultado (src/components/Result.tsx, screen 'review'): abre logo depois da análise e ao abrir um projeto.
+  Player com comparação sincronizada (`compare`: lado a lado ou cortina; a referência segue o relógio do edit),
+  resumo do que foi copiado, "Pra conferir" (cortes com `mismatch`, textos com `review`) e a linha do tempo lida
+  da referência (mm:ss.mmm). O editor é só pra ajuste (botão Ajustar; no editor, "Ver resultado" volta).
+  O botão Comparar também existe no player do editor. O canvas fica sempre no mesmo pai (o Engine guarda a ref).
+- Quadros por segundo da referência (src/analysis/fps.ts, Mediabunny `computePacketStats`): vai pra `recipe.fps`,
+  os cortes grudam na grade de quadros e o export sai nesse fps.
+- Cor por corte: `slot.look` (brilho/contraste/saturação/temperatura) leva a cena pra cor do corte da referência
+  (`lookFor` em match.ts); `recipe.matchColor === false` desliga. Posição do rosto (`faceInfo`) entra no casamento.
+
 ## Projetos e celular
 - Projetos salvos sozinhos (src/projects.ts): edit no IndexedDB ('edyx' → projects), vídeos no OPFS
   (navigator.storage.getDirectory, pasta edyx/<projeto>) ou, sem createWritable (Safari), no IndexedDB ('files').

@@ -47,6 +47,8 @@ export type Slot = {
   manual?: boolean;
   /** a cena escolhida não parece com o corte da referência (motivo) */
   mismatch?: string;
+  /** cor do corte ajustada pra ficar igual ao plano da referência */
+  look?: Look;
 };
 
 /** Estilo de um texto (como o do CapCut): fonte, tamanho, cor, contorno, sombra, posição, giro, opacidade. */
@@ -96,6 +98,10 @@ export const FONTS: { id: string; name: string }[] = [
 export type Recipe = {
   bpm?: number;
   texts?: TextItem[];
+  /** quadros por segundo da referência (a base de tempo do edit e do export) */
+  fps?: number;
+  /** aplicar a cor de cada plano da referência nos cortes (padrão: sim) */
+  matchColor?: boolean;
   /** leituras da referência que ficaram de fora (pareciam não ser texto do edit): a pessoa adiciona se quiser */
   textDrafts?: TextItem[];
   /** volume da trilha, 0 a 2 (1 = original) */
@@ -118,7 +124,16 @@ export type Clip = {
 };
 
 /** Medidas de um plano pra comparar cortes da referência com cenas: rosto (tipo de plano), movimento e cor. */
-export type ShotFeatures = { face: number; faceOk: boolean; motion: number; bright: number; sat: number; warm: number };
+export type ShotFeatures = {
+  face: number; faceOk: boolean; motion: number; bright: number; sat: number; warm: number;
+  /** onde está o rosto (0 a 1), -1 sem rosto */
+  fx?: number; fy?: number;
+  /** contraste (desvio do brilho) */
+  con?: number;
+};
+
+/** Correção de cor de um corte pra ficar com a cor do plano da referência (filtros do canvas). */
+export type Look = { bright: number; contrast: number; saturate: number; warm: number };
 
 /** Um trecho contínuo de um vídeo de origem, entre dois cortes. */
 export type Scene = {

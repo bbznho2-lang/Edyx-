@@ -88,6 +88,7 @@ function DesktopEditor() {
         </button>
         <span className="proj">{projectName || (reference ? `Referência: ${reference.name}` : 'Edit em branco')} <span className="hint">· salvo no aparelho</span></span>
         <span className="spacer" />
+        {reference && <button className="btn small" onClick={() => { useStore.getState().setPlaying(false); useStore.getState().setScreen('review'); }}>Ver resultado</button>}
         <AiButton />
         <ThemeToggle />
         <button className="btn primary" onClick={() => setExporting(true)}><IconExport size={18} /> Exportar</button>

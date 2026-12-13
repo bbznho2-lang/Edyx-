@@ -18,7 +18,6 @@ export type ExportInfo = { codec: string; width: number; height: number; duratio
 
 export class NoWebCodecs extends Error {}
 
-const FPS = 30;
 const BITRATE: Record<Quality, number> = { '720p': 6_000_000, '1080p': 12_000_000, '2K': 20_000_000, '4K': 40_000_000 };
 
 /** Leitor de quadros de um clipe: anda pra frente no arquivo e guarda o quadro de antes e o de depois do tempo pedido. */
@@ -81,6 +80,8 @@ export async function exportFast(
   const size = frameSize(snap.recipe.aspect, QUALITY_SHORT[quality]);
   const vcodec = await getFirstEncodableVideoCodec(['avc', 'hevc', 'vp9', 'av1'], { width: size.w, height: size.h });
   if (!vcodec) throw new NoWebCodecs('sem codificador de vídeo');
+  // mesma taxa de quadros da referência (24, 25, 30, 60…): os cortes caem em quadros inteiros
+  const FPS = Math.max(24, Math.min(60, snap.recipe.fps ?? 30));
   const duration = totalDuration(snap.recipe);
   const frames = Math.max(1, Math.round(duration * FPS));
 
@@ -156,7 +157,7 @@ export async function exportFast(
     if (!buf || !buf.byteLength) throw new Error('O vídeo saiu vazio.');
     const blob = new Blob([buf], { type: 'video/mp4' });
     const names: Record<string, string> = { avc: 'H.264', hevc: 'H.265', vp9: 'VP9', av1: 'AV1' };
-    return { blob, ext: 'mp4', info: { codec: `MP4 · ${names[vcodec] ?? vcodec}`, width: size.w, height: size.h, duration: frames / FPS, warn: '', mode: 'quadro a quadro, 30 qps' } };
+    return { blob, ext: 'mp4', info: { codec: `MP4 · ${names[vcodec] ?? vcodec}`, width: size.w, height: size.h, duration: frames / FPS, warn: '', mode: `quadro a quadro, ${+FPS.toFixed(2)} qps (igual à referência)` } };
   } catch (e) {
     if (output.state === 'started') await output.cancel().catch(() => {});
     throw e;

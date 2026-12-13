@@ -453,6 +453,13 @@ export class Engine {
     }
 
     const filters = [GRADE[recipe.colorGrade]];
+    // cor do plano da referência nesse corte
+    const lk = recipe.matchColor !== false ? slot.look : undefined;
+    if (lk) {
+      filters.push(`brightness(${lk.bright}) contrast(${lk.contrast}) saturate(${lk.saturate})`);
+      if (lk.warm > 0.02) filters.push(`sepia(${Math.min(0.45, lk.warm * 1.6).toFixed(3)})`);
+      else if (lk.warm < -0.02) filters.push(`hue-rotate(${Math.max(-18, lk.warm * 70).toFixed(1)}deg)`);
+    }
     if (blur > 0.3) filters.push(`blur(${(blur * k).toFixed(1)}px)`);
     if (bright !== 1) filters.push(`brightness(${bright.toFixed(3)})`);
     if (contrast !== 1) filters.push(`contrast(${contrast.toFixed(3)})`);

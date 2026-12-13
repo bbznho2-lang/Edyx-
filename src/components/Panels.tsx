@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore, uid } from '../store';
 import { detectScenes, placeScene, readClip } from '../analysis/analyze';
-import { distribute } from '../analysis/match';
+import { distribute, lookFor } from '../analysis/match';
 import { OVERLAYS, OVERLAY_CATEGORIES } from '../render/overlays';
 import { slotAt } from '../render/engine';
 import { keepFile } from '../projects';
@@ -71,7 +71,7 @@ export function ScenesPanel() {
     const id = st.selectedSlotId ?? st.recipe.slots[slotAt(st.recipe, st.time)]?.id;
     const n = st.recipe.slots.findIndex((x) => x.id === id);
     if (n < 0) return;
-    st.commit((r) => ({ ...r, slots: r.slots.map((x) => (x.id === id ? { ...placeScene(x, { ...scene, enabled: true }), manual: true, mismatch: undefined } : x)) }));
+    st.commit((r) => ({ ...r, slots: r.slots.map((x) => (x.id === id ? { ...placeScene(x, { ...scene, enabled: true }), manual: true, mismatch: undefined, look: x.refFeat && scene.features ? lookFor(x.refFeat, scene.features) : undefined } : x)) }));
     if (!scene.enabled) st.toggleScene(scene.id);
     st.select(id);
     seekTo(st.recipe.slots[n].start + 0.01);

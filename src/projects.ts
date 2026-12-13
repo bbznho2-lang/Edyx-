@@ -121,7 +121,7 @@ function fileKeyOfAudio(a: AudioSource) { return a.kind === 'file' ? 'audio' : '
 /** Grava o projeto aberto agora (e os vídeos que ainda não foram gravados). */
 export async function saveCurrent(): Promise<void> {
   const st = useStore.getState();
-  if (!st.projectId || st.screen !== 'editor') return;
+  if (!st.projectId || (st.screen !== 'editor' && st.screen !== 'review')) return;
   const id = st.projectId;
   const done = savedFiles.get(id) ?? new Set<string>();
   savedFiles.set(id, done);
@@ -221,7 +221,7 @@ export async function openProject(id: string): Promise<string[]> {
   });
   st.setRecipe(rec.data.recipe);
   st.setTime(0);
-  st.setScreen('editor');
+  st.setScreen('review');
   return missing;
 }
 
@@ -259,7 +259,7 @@ export async function usage(): Promise<string> {
 /** Salva sozinho: qualquer mudança no edit aberto grava em seguida. */
 export function startAutosave() {
   useStore.subscribe((s, p) => {
-    if (s.screen !== 'editor' || !s.projectId) return;
+    if ((s.screen !== 'editor' && s.screen !== 'review') || !s.projectId) return;
     if (s.recipe !== p.recipe || s.scenes !== p.scenes || s.clips !== p.clips || s.audio !== p.audio || s.brief !== p.brief || s.people !== p.people || s.projectName !== p.projectName) {
       void saveSoon();
     }

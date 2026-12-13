@@ -2,23 +2,25 @@
 // médio, aberto), mesma quantidade de movimento, brilho e cor parecidos e duração que cabe no corte.
 // Tudo medido no navegador, sem IA. Quando nenhuma cena parece, usa a mais próxima e marca o corte.
 import { assignScenes, loadVideo, seek } from './analyze';
-import { faceScale } from './faces';
-import type { Scene, ShotFeatures, Slot } from '../types';
+import { faceInfo } from './faces';
+import type { Look, Scene, ShotFeatures, Slot } from '../types';
 
 const SW = 64, SH = 36;
 
 function colorStats(ctx: CanvasRenderingContext2D) {
   const d = ctx.getImageData(0, 0, SW, SH).data;
-  let lum = 0, sat = 0, warm = 0;
+  let lum = 0, lum2 = 0, sat = 0, warm = 0;
   const n = d.length / 4;
   for (let i = 0; i < d.length; i += 4) {
     const r = d[i], g = d[i + 1], b = d[i + 2];
     const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
-    lum += (0.3 * r + 0.59 * g + 0.11 * b) / 255;
+    const l = (0.3 * r + 0.59 * g + 0.11 * b) / 255;
+    lum += l; lum2 += l * l;
     sat += mx ? (mx - mn) / mx : 0;
     warm += (r - b) / 255;
   }
-  return { bright: lum / n, sat: sat / n, warm: warm / n, px: d };
+  const bright = lum / n;
+  return { bright, con: Math.sqrt(Math.max(0, lum2 / n - bright * bright)), sat: sat / n, warm: warm / n, px: d };
 }
 function motionOf(a: Uint8ClampedArray, b: Uint8ClampedArray) {
   let s = 0;
@@ -51,12 +53,12 @@ export async function referenceFeatures(url: string, slots: Slot[], onProgress: 
     await seek(v, s.start + d * 0.5);
     sctx.drawImage(v, 0, 0, SW, SH);
     const m = colorStats(sctx);
-    let face = 0;
+    let fi = { size: 0, x: -1, y: -1 };
     if (faces) {
       bctx.drawImage(v, 0, 0, big.width, big.height);
-      try { face = await faceScale(big); } catch { faces = false; } // sem os modelos de rosto: compara só o resto
+      try { fi = await faceInfo(big); } catch { faces = false; } // sem os modelos de rosto: compara só o resto
     }
-    out.push({ face, faceOk: faces, motion: Math.min(1, motionOf(a, b.px) * Math.sqrt(1.2 / Math.max(0.1, iv))), bright: m.bright, sat: m.sat, warm: m.warm });
+    out.push({ face: fi.size, fx: fi.x, fy: fi.y, faceOk: faces, motion: Math.min(1, motionOf(a, b.px) * Math.sqrt(1.2 / Math.max(0.1, iv))), bright: m.bright, sat: m.sat, warm: m.warm, con: m.con });
     onProgress((k + 1) / slots.length);
   }
   v.removeAttribute('src');
@@ -77,11 +79,11 @@ export async function sceneFeatures(scenes: Scene[], onProgress: (p: number) => 
     const a = colorStats(sctx);
     let motion = -1; // cena curta (só 1 quadro guardado): movimento desconhecido
     if (imgs[1]) { sctx.drawImage(imgs[1], 0, 0, SW, SH); motion = motionOf(a.px, colorStats(sctx).px); }
-    let face = 0;
+    let fi = { size: 0, x: -1, y: -1 };
     if (faces) {
-      try { face = await faceScale(imgs[0]); } catch { faces = false; } // 1 quadro por cena: metade do tempo
+      try { fi = await faceInfo(imgs[0]); } catch { faces = false; } // 1 quadro por cena: metade do tempo
     }
-    out.push({ ...sc, features: { face, faceOk: faces, motion, bright: a.bright, sat: a.sat, warm: a.warm } });
+    out.push({ ...sc, features: { face: fi.size, fx: fi.x, fy: fi.y, faceOk: faces, motion, bright: a.bright, sat: a.sat, warm: a.warm, con: a.con } });
     onProgress((k + 1) / scenes.length);
   }
   return out;
@@ -95,6 +97,8 @@ export function shotDistance(r: ShotFeatures, s: ShotFeatures) {
     const fr = r.face, fs = s.face;
     if ((fr > 0) !== (fs > 0)) d += 1.2;
     else d += Math.abs(Math.log((fr + 0.04) / (fs + 0.04))) * 1.1;
+    // personagem no mesmo lugar do quadro (esquerda, meio, direita; em cima ou embaixo)
+    if (fr > 0 && fs > 0 && (r.fx ?? -1) >= 0 && (s.fx ?? -1) >= 0) d += Math.abs(r.fx! - s.fx!) * 0.8 + Math.abs((r.fy ?? 0.5) - (s.fy ?? 0.5)) * 0.5;
   }
   if (r.motion >= 0 && s.motion >= 0) d += Math.abs(r.motion - s.motion) * 1.4;
   d += Math.abs(r.bright - s.bright) * 1.2;
@@ -146,6 +150,7 @@ export function matchScenesToReference(slots: Slot[], scenes: Scene[], keep: Kee
     result[best.i] = {
       ...sl, clipId: sc.clipId, sceneId: sc.id, clipOffset: +offset.toFixed(3), clipEnd: sc.end,
       mismatch: best.cost > 1.1 ? mismatchReason(sl.refFeat!, sc.features!) : undefined,
+      look: lookFor(sl.refFeat!, sc.features!),
     };
     used.add(sc.id);
     todo.splice(todo.indexOf(best.i), 1);
@@ -159,4 +164,18 @@ export function distribute(slots: Slot[], scenes: Scene[], keep: Keep = 'none'):
   if (canMatch) return matchScenesToReference(slots, scenes, keep);
   const base = keep === 'none' ? slots.map((s) => ({ ...s, sceneId: undefined })) : keep === 'manual' ? slots.map((s) => (s.manual ? s : { ...s, sceneId: undefined })) : slots;
   return assignScenes(base, scenes, keep !== 'none').map((s) => ({ ...s, mismatch: undefined }));
+}
+
+/**
+ * Correção de cor pra cena ficar com a cor do plano da referência: brilho, contraste, saturação e calor,
+ * comparando as medidas dos dois. Limitada pra não estragar a imagem quando os planos são muito diferentes.
+ */
+export function lookFor(r: ShotFeatures, s: ShotFeatures): Look {
+  const cl = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
+  return {
+    bright: +cl((r.bright + 0.03) / (s.bright + 0.03), 0.7, 1.45).toFixed(3),
+    contrast: +cl(r.con && s.con ? (r.con + 0.02) / (s.con + 0.02) : 1, 0.75, 1.4).toFixed(3),
+    saturate: +cl((r.sat + 0.03) / (s.sat + 0.03), 0.3, 1.7).toFixed(3),
+    warm: +cl(r.warm - s.warm, -0.25, 0.25).toFixed(3),
+  };
 }

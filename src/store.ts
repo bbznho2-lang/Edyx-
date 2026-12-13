@@ -4,7 +4,7 @@ import { DEFAULT_TEXT_STYLE, type AudioSource, type Clip, type Recipe, type Refe
 export const uid = () => Math.random().toString(36).slice(2, 10);
 
 type Theme = 'dark' | 'light';
-type Screen = 'home' | 'start' | 'analyzing' | 'editor';
+type Screen = 'home' | 'start' | 'analyzing' | 'review' | 'editor';
 export type LeftTab = 'scenes' | 'audio' | 'text' | 'overlays' | 'effects' | 'transitions' | 'filters';
 
 type State = {
@@ -12,6 +12,8 @@ type State = {
   /** projeto salvo no aparelho (aba Projetos) */
   projectId?: string;
   projectName: string;
+  /** comparação com a referência no player: desligada, lado a lado ou cortina */
+  compare: 'off' | 'side' | 'wipe';
   theme: Theme;
   reference?: Reference;
   progress: { label: string; value: number };
@@ -97,6 +99,7 @@ export const totalDuration = (r: Recipe) => (r.slots.length ? r.slots[r.slots.le
 
 export const useStore = create<State>((set, get) => ({
   screen: 'home',
+  compare: 'off',
   projectName: '',
   theme: initialTheme(),
   progress: { label: '', value: 0 },

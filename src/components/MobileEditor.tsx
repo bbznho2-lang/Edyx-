@@ -83,6 +83,7 @@ export function MobileEditor() {
       <header className="m-top">
         <button className="icon-btn" onClick={goHome} aria-label="Voltar aos projetos">←</button>
         <span className="m-name">{projectName || 'Edit'}</span>
+        {useStore.getState().reference && <button className="btn small" onClick={() => { useStore.getState().setPlaying(false); useStore.getState().setScreen('review'); }}>Resultado</button>}
         <button className="btn primary small" onClick={() => { useStore.getState().setPlaying(false); setExporting(true); }}><IconExport size={16} /> Exportar</button>
       </header>
       <Preview />

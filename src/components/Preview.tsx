@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMobile } from './MobileEditor';
 import { totalDuration, useStore } from '../store';
 import { Engine, slotAt } from '../render/engine';
@@ -16,6 +16,8 @@ export function Preview() {
   const playing = useStore((s) => s.playing);
   const previewOverlay = useStore((s) => s.previewOverlay);
   const dur = totalDuration(recipe);
+  const compare = useStore((s) => s.compare);
+  const refUrl = useStore((s) => s.reference?.url);
   const size = frameSize(recipe.aspect, 540);
 
   useEffect(() => {
@@ -91,11 +93,24 @@ export function Preview() {
     window.addEventListener('pointerup', up);
   }
 
+  const ar = size.w / size.h;
+  const cmp = compare !== 'off' && refUrl ? compare : 'off';
   return (
     <section className="stage" aria-label="Preview">
       <div className="stage-head"><span>Player</span><span className="hint">arraste a imagem pra enquadrar</span></div>
-      <canvas ref={canvas} width={size.w} height={size.h} style={{ aspectRatio: `${size.w} / ${size.h}` }}
-        className={size.w > size.h ? 'wide' : ''} onPointerDown={onPointerDown} />
+      <div className={`cmp ${cmp}`} style={{ ['--ar' as string]: ar }}>
+        {cmp === 'side' && (
+          <figure key="ref" className="cmp-box"><figcaption>Referência</figcaption><RefVideo url={refUrl!} /></figure>
+        )}
+        <figure key="out" className="cmp-box out">
+          {cmp === 'side' && <figcaption>Edyx</figcaption>}
+          <div className="cmp-frame">
+            <canvas ref={canvas} width={size.w} height={size.h} style={{ aspectRatio: `${size.w} / ${size.h}` }}
+              className={size.w > size.h ? 'wide' : ''} onPointerDown={onPointerDown} />
+            {cmp === 'wipe' && <Wipe url={refUrl!} />}
+          </div>
+        </figure>
+      </div>
       <div className="player-bar">
         <span className="time"><b>{fmt(time)}</b> / {fmt(dur)}</span>
         <div className="row" style={{ gap: 6 }}>
@@ -104,6 +119,13 @@ export function Preview() {
             {playing ? <IconPause /> : <IconPlay />}
           </button>
         </div>
+        <div className="pb-right">
+        {refUrl && (
+          <button className={`btn small cmp-btn${compare !== 'off' ? ' on' : ''}`} onClick={() => useStore.setState({ compare: compare === 'off' ? 'side' : compare === 'side' ? 'wipe' : 'off' })}
+            title="Comparar com a referência (toque pra trocar: lado a lado, cortina, desligado)">
+            {compare === 'off' ? 'Comparar' : compare === 'side' ? 'Lado a lado' : 'Cortina'}
+          </button>
+        )}
         <label className="ratio">
           <span className="hint">Proporção</span>
           <select value={recipe.aspect} aria-label="Proporção do quadro"
@@ -111,7 +133,51 @@ export function Preview() {
             {ASPECTS.map((a) => <option key={a.id} value={a.id}>{mobile ? a.id : `${a.id} ${a.name}`}</option>)}
           </select>
         </label>
+        </div>
       </div>
     </section>
+  );
+}
+
+/** Vídeo da referência preso ao relógio do edit (mesmo tempo, tocando ou parado). */
+function RefVideo({ url }: { url: string }) {
+  const video = useRef<HTMLVideoElement>(null);
+  const time = useStore((s) => s.time);
+  const playing = useStore((s) => s.playing);
+  useEffect(() => {
+    const v = video.current;
+    if (!v) return;
+    if (playing) {
+      if (Math.abs(v.currentTime - time) > 0.08) v.currentTime = time;
+      if (v.paused) v.play().catch(() => {});
+    } else {
+      if (!v.paused) v.pause();
+      if (Math.abs(v.currentTime - time) > 0.02) v.currentTime = time;
+    }
+  }, [time, playing]);
+  return <video ref={video} src={url} muted playsInline preload="auto" aria-label="Edit de referência" />;
+}
+
+/** Cortina: a referência por cima do resultado, cortada na linha que a pessoa arrasta. */
+function Wipe({ url }: { url: string }) {
+  const [split, setSplit] = useState(50);
+  function drag(e: React.PointerEvent<HTMLDivElement>) {
+    e.stopPropagation();
+    const box = e.currentTarget.parentElement!.getBoundingClientRect();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const move = (ev: PointerEvent) => setSplit(Math.max(0, Math.min(100, ((ev.clientX - box.left) / box.width) * 100)));
+    move(e.nativeEvent);
+    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  }
+  return (
+    <>
+      <div className="cmp-over" style={{ clipPath: `inset(0 ${100 - split}% 0 0)` }}><RefVideo url={url} /></div>
+      <div className="cmp-line" style={{ left: `${split}%` }} onPointerDown={drag} role="slider" aria-label="Divisão entre referência e Edyx"
+        aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(split)} tabIndex={0}
+        onKeyDown={(e) => { if (e.key === 'ArrowLeft') setSplit((v) => Math.max(0, v - 5)); if (e.key === 'ArrowRight') setSplit((v) => Math.min(100, v + 5)); }} />
+      <span className="cmp-tag l">Referência</span><span className="cmp-tag r">Edyx</span>
+    </>
   );
 }

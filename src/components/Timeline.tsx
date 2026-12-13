@@ -8,6 +8,7 @@ import { splitAt } from './Inspector';
 import { placeScene } from '../analysis/analyze';
 import { IconAudio, IconMedia, IconOverlay, IconRedo, IconSplit, IconText, IconTrash, IconUndo } from './Icons';
 import { deleteText } from './Panels';
+import { lookFor } from '../analysis/match';
 import { deleteSlot } from './Inspector';
 import type { Recipe } from '../types';
 import { useMobile } from './MobileEditor';
@@ -201,7 +202,7 @@ export function Timeline() {
     const from = e.dataTransfer.getData('edyx/slot');
     const sceneId = e.dataTransfer.getData('edyx/scene');
     const scene = st.scenes.find((x) => x.id === sceneId);
-    if (scene) st.commit((r) => ({ ...r, slots: r.slots.map((x) => (x.id === id ? { ...placeScene(x, scene), manual: true, mismatch: undefined } : x)) }));
+    if (scene) st.commit((r) => ({ ...r, slots: r.slots.map((x) => (x.id === id ? { ...placeScene(x, scene), manual: true, mismatch: undefined, look: x.refFeat && scene.features ? lookFor(x.refFeat, scene.features) : undefined } : x)) }));
     const slot = st.recipe.slots.find((s) => s.id === id);
     if (from && from !== id) {
       // arrastar um corte sobre outro troca os clipes entre eles
