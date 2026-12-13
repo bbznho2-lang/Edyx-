@@ -5,11 +5,11 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { useStore } from '../store';
 import { Preview } from './Preview';
 import { Timeline } from './Timeline';
-import { Inspector, deleteSlot, splitAt, type Tab } from './Inspector';
+import { Inspector, deleteSlot, duplicateSlot, moveSlot, splitAt, type Tab } from './Inspector';
 import { ExportModal } from './ExportModal';
 import { AiModal } from './Brief';
-import { AudioPanel, EffectsPanel, FiltersPanel, OverlaysPanel, ScenesPanel, TextPanel, TransitionsPanel } from './Panels';
-import { IconAudio, IconExport, IconFilter, IconFrame, IconFx, IconMedia, IconOverlay, IconSlow, IconSplit, IconText, IconTransition, IconTrash } from './Icons';
+import { AudioPanel, EffectsPanel, FiltersPanel, OverlaysPanel, ScenesPanel, TextPanel, TransitionsPanel, addText, deleteText, duplicateText } from './Panels';
+import { IconCopy, IconAudio, IconExport, IconFilter, IconFrame, IconFx, IconMedia, IconOverlay, IconSlow, IconSplit, IconText, IconTransition, IconTrash } from './Icons';
 import { goHome, Notice } from './Editor';
 
 type SheetId = 'scenes' | 'audio' | 'text' | 'overlays' | 'effects' | 'transitions' | 'filters' | 'adjust' | 'speed' | 'overlay-adjust';
@@ -33,6 +33,7 @@ export function MobileEditor() {
   const projectName = useStore((s) => s.projectName);
   const selSlot = useStore((s) => s.selectedSlotId);
   const selOv = useStore((s) => s.selectedOverlayId);
+  const selTx = useStore((s) => s.selectedTextId);
   const [sheet, setSheet] = useState<SheetId>();
   const [exporting, setExporting] = useState(false);
 
@@ -43,7 +44,7 @@ export function MobileEditor() {
   const main: Tool[] = [
     { id: 'scenes', name: 'Cenas', Icon: IconMedia, run: open('scenes') },
     { id: 'audio', name: 'Áudio', Icon: IconAudio, run: open('audio') },
-    { id: 'text', name: 'Texto', Icon: IconText, run: open('text') },
+    { id: 'text', name: 'Texto', Icon: IconText, run: () => { if (!useStore.getState().recipe.texts?.length) addText(); setSheet('text'); } },
     { id: 'overlays', name: 'Overlays', Icon: IconOverlay, run: open('overlays') },
     { id: 'effects', name: 'Efeitos', Icon: IconFx, run: open('effects') },
     { id: 'transitions', name: 'Transições', Icon: IconTransition, run: open('transitions') },
@@ -57,7 +58,15 @@ export function MobileEditor() {
     { id: 'text', name: 'Texto', Icon: IconText, run: open('text') },
     { id: 'adjust', name: 'Enquadrar', Icon: IconFrame, run: open('adjust') },
     { id: 'split', name: 'Dividir', Icon: IconSplit, run: () => { const st = useStore.getState(); if (st.selectedSlotId) splitAt(st.selectedSlotId, st.time); } },
+    { id: 'left', name: 'Mover ←', Icon: IconMedia, run: () => { const id = useStore.getState().selectedSlotId; if (id) moveSlot(id, -1); } },
+    { id: 'right', name: 'Mover →', Icon: IconMedia, run: () => { const id = useStore.getState().selectedSlotId; if (id) moveSlot(id, 1); } },
+    { id: 'dup', name: 'Duplicar', Icon: IconCopy, run: () => { const id = useStore.getState().selectedSlotId; if (id) duplicateSlot(id); } },
     { id: 'del', name: 'Apagar', Icon: IconTrash, danger: true, run: () => { const id = useStore.getState().selectedSlotId; if (id) deleteSlot(id); } },
+  ];
+  const txt: Tool[] = [
+    { id: 'tx-edit', name: 'Editar', Icon: IconText, run: open('text') },
+    { id: 'tx-dup', name: 'Duplicar', Icon: IconCopy, run: () => { const id = useStore.getState().selectedTextId; if (id) duplicateText(id); } },
+    { id: 'tx-del', name: 'Apagar', Icon: IconTrash, danger: true, run: () => { const id = useStore.getState().selectedTextId; if (id) deleteText(id); } },
   ];
   const ov: Tool[] = [
     { id: 'ov-adjust', name: 'Ajustar', Icon: IconOverlay, run: open('overlay-adjust') },
@@ -66,8 +75,8 @@ export function MobileEditor() {
       st.commit((r) => ({ ...r, overlays: r.overlays.filter((o) => o.id !== id) })); st.selectOverlay(undefined);
     } },
   ];
-  const tools = selOv ? ov : selSlot ? cut : main;
-  const mode = selOv ? 'Overlay' : selSlot ? `Corte ${useStore.getState().recipe.slots.findIndex((s) => s.id === selSlot) + 1}` : '';
+  const tools = selTx ? txt : selOv ? ov : selSlot ? cut : main;
+  const mode = selTx ? 'Texto' : selOv ? 'Overlay' : selSlot ? `Corte ${useStore.getState().recipe.slots.findIndex((s) => s.id === selSlot) + 1}` : '';
 
   return (
     <div className="m-editor">
@@ -80,7 +89,7 @@ export function MobileEditor() {
       <Timeline />
       <nav className="m-tools" aria-label={mode ? `Ferramentas do ${mode.toLowerCase()}` : 'Ferramentas'}>
         {mode && (
-          <button className="m-tool back" onClick={() => { const st = useStore.getState(); st.select(undefined); st.selectOverlay(undefined); }} aria-label="Fechar ferramentas do item">
+          <button className="m-tool back" onClick={() => { const st = useStore.getState(); st.select(undefined); st.selectOverlay(undefined); st.selectText(undefined); }} aria-label="Fechar ferramentas do item">
             <span className="m-ico">‹</span><span>{mode}</span>
           </button>
         )}
@@ -108,7 +117,7 @@ export function MobileEditor() {
 
 /** true no celular (tela estreita). */
 export function useMobile() {
-  const q = '(max-width: 760px)';
+  const q = '(max-width: 900px), (pointer: coarse) and (max-width: 1100px)';
   const [m, setM] = useState(() => window.matchMedia?.(q).matches ?? false);
   useEffect(() => {
     const mq = window.matchMedia?.(q);

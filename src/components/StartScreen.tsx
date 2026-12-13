@@ -3,6 +3,7 @@ import { useStore } from '../store';
 import { assignScenes, buildRecipe, cutsWithin, detectBeats, detectScenes, readClip, recipeFromBpm, refineCuts, scanVideo } from '../analysis/analyze';
 import { hasAI } from '../ai';
 import { readReferenceLocal } from '../analysis/reference';
+import { distribute, referenceFeatures, sceneFeatures } from '../analysis/match';
 import { applyBrief } from '../brief';
 import { readReferenceTexts } from '../analysis/text';
 import { keepFile, startProject } from '../projects';
@@ -126,11 +127,27 @@ export function StartScreen() {
       s.setProgress('Montando o edit com as suas cenas…', 0.82);
       const recipe = buildRecipe(refSamples, duration, beats, foundBpm, aspect, exact);
       // efeitos da referência medidos no próprio vídeo (sem IA, sem créditos): zoom, tremor, slowed, P&B
-      const local = await readReferenceLocal(refUrl, recipe.slots, (p) => s.setProgress('Lendo zoom, tremor e slowed de cada corte…', 0.82 + p * 0.08));
+      const local = await readReferenceLocal(refUrl, recipe.slots, (p) => s.setProgress('Lendo zoom, tremor e slowed de cada corte…', 0.82 + p * 0.04));
       alive();
       recipe.slots = recipe.slots.map((sl, i) => ({ ...sl, ...local.perSlot[i] }));
       if (local.bw) recipe.colorGrade = 'bw';
-      recipe.slots = assignScenes(recipe.slots, scenes);
+      // 3b. pra cada corte, a cena mais parecida: tipo de plano (tamanho do rosto), movimento, cor e duração
+      let matchNote = '';
+      try {
+        const useFaces = scenes.length <= 300; // muitas cenas: compara sem rosto pra não demorar demais
+        const feats = await referenceFeatures(refUrl, recipe.slots, (p) => s.setProgress('Medindo cada corte da referência (plano, movimento, cor)…', 0.86 + p * 0.03), useFaces);
+        alive();
+        recipe.slots = recipe.slots.map((sl, i) => ({ ...sl, refFeat: feats[i] }));
+        const measured = await sceneFeatures(scenes, (p) => s.setProgress('Comparando as suas cenas com a referência…', 0.89 + p * 0.06), useFaces);
+        alive();
+        scenes.splice(0, scenes.length, ...measured);
+        recipe.slots = distribute(recipe.slots, scenes);
+        const weak = recipe.slots.filter((x) => x.mismatch).length;
+        matchNote = `Cada corte recebeu a cena mais parecida (tipo de plano, movimento e cor)${weak ? `. ${weak} corte(s) sem cena parecida, marcados com ! na timeline` : ''}.`;
+      } catch (e: any) {
+        if (e?.message === 'cancelado') throw e;
+        recipe.slots = assignScenes(recipe.slots, scenes);
+      }
       const localNote = `Referência lida no seu aparelho: ${recipe.slots.length} cortes, ${local.summary.zoom} com zoom, ${local.summary.shake} com tremor, ${local.summary.slow} em slowed${local.bw ? ', preto e branco' : ''}.`;
       s.setReference({ name: ref.name, url: refUrl, duration });
       s.addClips(clips);
@@ -138,8 +155,8 @@ export function StartScreen() {
       s.setRecipe(recipe);
       // 4. o pedido: slowed, cor e, com IA, personagens e efeitos da referência
       try {
-        const report = await applyBrief({ refFrames: ai ? refSamples.filter((x) => x.frame) : undefined, onProgress: (label, p) => s.setProgress(label, 0.9 + p * 0.09) });
-        s.setNotice([localNote, ...report]);
+        const report = await applyBrief({ refFrames: ai ? refSamples.filter((x) => x.frame) : undefined, onProgress: (label, p) => s.setProgress(label, 0.95 + p * 0.04) });
+        s.setNotice([localNote, ...(matchNote ? [matchNote] : []), ...report]);
       } catch (e: any) {
         s.setNotice([localNote, `A IA não funcionou agora (${e?.message ?? 'erro'}). O edit foi montado sem ela.`]);
       }
@@ -162,20 +179,15 @@ export function StartScreen() {
     const show = (line: string) => useStore.getState().setNotice([...base, line]);
     try {
       show('Lendo os textos escritos na referência…');
-      const slotsAtStart = useStore.getState().recipe.slots;
-      const found = await readReferenceTexts(refUrl, slotsAtStart, (d, n) => show(`Lendo os textos escritos na referência… ${d} de ${n} cortes`));
-      const count = found.filter(Boolean).length;
-      if (count) {
-        useStore.getState().commit((rec) => ({
-          ...rec,
-          slots: rec.slots.map((sl) => {
-            const i = slotsAtStart.findIndex((o) => o.id === sl.id);
-            const t = i >= 0 ? found[i] : undefined;
-            return t && !sl.text ? { ...sl, text: t } : sl;
-          }),
-        }));
-      }
-      show(count ? `Textos copiados da referência em ${count} cortes. Clique no corte e abra a aba Texto pra mudar.` : 'A referência não tem texto escrito (ou as letras são pequenas demais pra ler).');
+      const project = useStore.getState().projectId;
+      const cuts = useStore.getState().recipe.slots.map((x) => x.start);
+      const { items, review } = await readReferenceTexts(refUrl, cuts, (d, n) => show(`Lendo os textos escritos na referência… ${Math.round((d / n) * 100)}%`));
+      // a pessoa saiu ou abriu outro projeto enquanto lia: não mexe
+      if (useStore.getState().projectId !== project) return;
+      if (items.length) useStore.getState().commit((rec) => ({ ...rec, texts: [...(rec.texts ?? []), ...items] }));
+      show(items.length
+        ? `${items.length} texto(s) copiados da referência, com tempo, posição, tamanho e cor${review ? `. ${review} pra conferir: aparecem com ! na faixa de texto` : ''}.`
+        : 'A referência não tem texto escrito (ou as letras são pequenas demais pra ler).');
     } catch (e: any) {
       show(`Não consegui ler os textos da referência (${e?.message ?? 'erro'}).`);
     }

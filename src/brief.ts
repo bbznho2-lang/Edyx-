@@ -1,6 +1,6 @@
 // O pedido da pessoa ("brief"): sugestões de prompt e como o Edyx aplica o que foi pedido.
 import { useStore } from './store';
-import { assignScenes } from './analysis/analyze';
+import { distribute } from './analysis/match';
 import { hasAI, matchScenes, readReference } from './ai';
 import type { Sample } from './analysis/analyze';
 import type { ColorGrade } from './types';
@@ -78,13 +78,13 @@ export async function applyBrief(opts: { refFrames?: Sample[]; onProgress?: (lab
 
   // 3. regras que não precisam de IA
   const cur = useStore.getState();
-  let slots = assignScenes(cur.recipe.slots.map((s) => ({ ...s, sceneId: undefined })), cur.scenes);
+  let slots = distribute(cur.recipe.slots, cur.scenes, 'manual');
   if (r.speed) { slots = slots.map((s) => ({ ...s, speed: r.speed!, smooth: r.speed! < 1 ? true : s.smooth })); report.push(r.speed < 1 ? 'Slowed suave (0,5x com quadros misturados) em todos os cortes.' : 'Cortes acelerados (1,5x).'); }
   if (r.plain) { slots = slots.map((s) => ({ ...s, effect: 'none' })); report.push('Sem efeitos a mais: só os cortes e o ritmo da referência.'); }
   const grade = r.grade ?? cur.recipe.colorGrade;
   if (r.grade) report.push(`Cor: ${r.grade === 'bw' ? 'preto e branco' : r.grade === 'vintage' ? 'vintage' : 'cinema'}.`);
   cur.commit((rec) => ({ ...rec, slots, colorGrade: grade }));
   progress('Pronto', 1);
-  if (!report.length) report.push('Cenas distribuídas de novo.');
+  
   return report;
 }

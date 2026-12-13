@@ -92,3 +92,12 @@ export function scenesWith(people: Person[], scenes: Scene[], threshold: number,
   }
   return hit;
 }
+
+/** Tamanho do maior rosto (altura do rosto ÷ altura da imagem): 0 sem rosto, ~0,5 close, ~0,1 plano aberto. */
+export async function faceScale(img: HTMLImageElement | HTMLCanvasElement): Promise<number> {
+  await loadFaceModels();
+  const opts = new api.SsdMobilenetv1Options({ minConfidence: 0.45, maxResults: 4 });
+  const found = await api.detectAllFaces(img, opts);
+  const h = (img as HTMLImageElement).naturalHeight || img.height;
+  return found.reduce((m: number, f: any) => Math.max(m, f.box.height / h), 0);
+}

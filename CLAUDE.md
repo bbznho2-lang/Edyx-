@@ -32,9 +32,20 @@ Web app (PWA no futuro) em português do Brasil, com público global. Fluxo:
   dissolver usam o último quadro do corte anterior (snap). Bordas espelhadas (motion tile) ao deslizar/girar.
 - Leitura da referência também acha a passagem entre cortes quadro a quadro: flash branco/preto/duplo e
   whip (passar pro lado: imagem borrada numa direção + deslocamento).
-- Textos da referência: OCR no navegador (src/analysis/text.ts, tesseract.js, motor e idiomas por/eng em
-  public/tesseract). Roda depois que o editor abre e copia texto, posição, tamanho e cor pro mesmo corte.
+- Textos: faixa própria na timeline (`recipe.texts: TextItem[]`, cada um com início, fim, conteúdo, animação e
+  `TextStyle`: fonte Google, peso, tamanho, cor, contorno, sombra, caixa, x/y, alinhamento, giro, opacidade).
+  `slot.text` antigo é convertido em `normalizeRecipe` (store). Desenho em `drawText` (engine). Texto selecionado
+  pode ser arrastado no player.
+- Textos da referência: OCR no navegador (src/analysis/text.ts, tesseract.js, por/eng em public/tesseract).
+  Lê o vídeo a cada 0,25 s; acha as áreas com cara de texto (bordas verticais densas em faixas) e lê cada área
+  duas vezes (só a cor da letra em preto no branco / cinza), fica a mais confiante. Junta as leituras no tempo
+  (mesmo texto no mesmo lugar), detecta digitação, pop e fade, cor, contorno, peso e fonte aproximada; entrada e
+  saída grudam no corte mais perto. Leitura incerta vem com `review` (marcada com ! pra conferir), nunca inventada.
   "sem texto"/"sem legenda" no brief desliga.
+- Cena certa pra cada corte (src/analysis/match.ts): mede rosto (tamanho = tipo de plano), movimento em 1,2 s,
+  brilho, saturação e cor nos cortes da referência (`slot.refFeat`) e nas cenas (`scene.features`); distribui por
+  menor diferença (todos contra todos, sem repetir), cena escolhida à mão fica (`slot.manual`), par fraco ganha
+  `slot.mismatch` (! na timeline). `distribute()` é o único jeito de distribuir cenas.
 - Varredura de vídeo (`scanVideo`): toca acelerado (16x no computador, 6x no celular) com requestVideoFrameCallback;
   um vigia termina a leitura rápida se os quadros pararem de chegar e o resto é lido pulando (seek com limite de 3 s).
   Vídeos de leitura e os decks ficam num div invisível na página (`holder()`): celular não decodifica vídeo fora da página.
@@ -57,8 +68,18 @@ Web app (PWA no futuro) em português do Brasil, com público global. Fluxo:
   (navigator.storage.getDirectory, pasta edyx/<projeto>) ou, sem createWritable (Safari), no IndexedDB ('files').
   `keepFile(url, file)` liga cada blob: URL ao arquivo; autosave com debounce a cada mudança no editor.
   Tela inicial = Projects.tsx (novo projeto, abrir, renomear, duplicar, apagar).
-- Celular (≤760px): MobileEditor.tsx no estilo CapCut mobile: player, timeline, barra de ferramentas embaixo;
+- Celular (≤900px ou toque): MobileEditor.tsx no estilo CapCut mobile: player, timeline, barra de ferramentas embaixo;
   cada ferramenta abre uma gaveta (bottom sheet) com o painel; com corte selecionado a barra vira ferramentas do corte.
+
+- Timeline no celular: agulha fixa no meio, a timeline anda por baixo (sobras de meia tela nos dois lados pra
+  chegar em 00:00 e no fim). Arraste, embalo e pinça feitos à mão com pointer events (touch-action: none):
+  a rolagem nativa do navegador não funcionava por cima dos clipes. Toque rápido seleciona; alça do corte
+  selecionado apara; overlay/texto selecionado se arrasta.
+- Zoom indesejado no iPhone: campos com letra < 16px davam zoom ao tocar; agora todo campo tem 16px no toque,
+  `touch-action: manipulation` (sem zoom de toque duplo; pinça continua), viewport com viewport-fit=cover.
+- Faixa de áudio com forma de onda (decodifica uma vez) e batidas; volume da trilha em `recipe.volume`.
+- Export: prefere MP4 H.264; confere o arquivo pronto (abre, lê tamanho e duração) e mostra codec, resolução,
+  duração e MB; erro de gravação ou arquivo vazio vira mensagem, nunca "pronto" falso.
 
 ## Publicação e celular
 - `base: './'` e `server.host: true` no vite.config.ts: abre de qualquer endereço e, no `npm run dev`, pelo Wi-Fi.

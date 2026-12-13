@@ -1,4 +1,4 @@
-import { frameSize, type AudioSource, type Clip, type ColorGrade, type Recipe, type Slot, type TransitionId } from '../types';
+import { frameSize, type AudioSource, type Clip, type ColorGrade, type Recipe, type Slot, type TextItem, type TransitionId } from '../types';
 import { overlayById } from './overlays';
 import { curveAt } from './speed';
 import { holder } from '../analysis/analyze';
@@ -113,13 +113,15 @@ export class Engine {
       const { ctx, buffer, dest } = this.webAudio;
       const src = ctx.createBufferSource();
       src.buffer = buffer;
-      src.connect(dest);
+      const gain = ctx.createGain();
+      gain.gain.value = clamp(this.get().recipe.volume ?? 1, 0, 2);
+      src.connect(gain).connect(dest);
       src.start(ctx.currentTime, Math.min(at, buffer.duration));
       this.waSrc = src;
       this.waStartedAt = ctx.currentTime;
       return;
     }
-    if (this.audioEl) { this.audioEl.currentTime = at; this.audioEl.play().catch(() => {}); }
+    if (this.audioEl) { this.audioEl.volume = clamp(this.get().recipe.volume ?? 1, 0, 1); this.audioEl.currentTime = at; this.audioEl.play().catch(() => {}); }
   }
   private stopAudio() {
     if (this.waSrc) { try { this.waSrc.stop(); } catch { /* já parou */ } this.waSrc.disconnect(); this.waSrc = undefined; }
@@ -227,6 +229,7 @@ export class Engine {
     const loop = () => {
       if (!this.playing) return;
       const t = this.now();
+      if (this.audioEl) this.audioEl.volume = clamp(this.get().recipe.volume ?? 1, 0, 1);
       if (t >= this.duration) { this.stop(); this.lastT = this.duration; this.onTime?.(this.duration); this.onEnd?.(); return; }
       if (this.resuming) { this.raf = requestAnimationFrame(loop); return; }
       // segurando há muito tempo (vídeo com defeito): segue mesmo assim pra não travar o edit
@@ -460,14 +463,18 @@ export class Engine {
       }
       // enquadramento: zoom extra e posição da cena dentro do quadro
       const fr = slot.frame ?? { x: 0, y: 0, zoom: 1 };
-      const s = Math.max(W / clip.width, H / clip.height) * fr.zoom;
+      // girado: amplia o suficiente pra não aparecer canto preto
+      const rr = Math.abs(((fr.rot ?? 0) * Math.PI) / 180) % Math.PI;
+      const cover = rr ? Math.abs(Math.cos(rr)) + Math.abs(Math.sin(rr)) * Math.max(W / H, H / W) : 1;
+      const s = Math.max(W / clip.width, H / clip.height) * fr.zoom * cover;
       const dw = clip.width * s, dh = clip.height * s;
       const panX = (-fr.x * Math.max(0, dw - W)) / 2, panY = (-fr.y * Math.max(0, dh - H)) / 2;
+      const frot = ((fr.rot ?? 0) * Math.PI) / 180;
       const paint = (img: CanvasImageSource, alpha: number) => {
         ctx.save();
         ctx.globalAlpha = alpha;
         ctx.translate(W / 2 + dx + panX, H / 2 + dy + panY);
-        if (rot) ctx.rotate(rot);
+        if (rot || frot) ctx.rotate(rot + frot);
         ctx.scale(scale * flip, scale);
         ctx.drawImage(img, -dw / 2, -dh / 2, dw, dh);
         // bordas espelhadas (como o "Motion Tile" do After Effects): nada de borda preta ao deslizar, girar ou afastar
@@ -588,32 +595,10 @@ export class Engine {
     // prévia ao passar o mouse na biblioteca
     if (previewOverlay && !this.playing) overlayById(previewOverlay.id)?.draw(ctx, W, H, t, 0.85);
 
-    // texto
-    if (slot.text?.content) {
-      const txt = slot.text;
-      let shown = txt.content, alpha = 1, sc = 1;
-      if (txt.anim === 'pop') { const q = clamp(local / 0.18, 0, 1); sc = 0.6 + 0.4 * easeInOut(q) + 0.08 * Math.sin(q * Math.PI); }
-      if (txt.anim === 'fade') alpha = clamp(local / 0.25, 0, 1) * clamp((dur - local) / 0.2, 0, 1);
-      if (txt.anim === 'type') shown = txt.content.slice(0, Math.ceil(txt.content.length * clamp(local / (dur * 0.6), 0, 1)));
-      const size = txt.size ? txt.size * H : 46 * k;
-      const lines = shown.split('\n');
-      ctx.save();
-      ctx.globalAlpha = alpha;
-      ctx.translate(W / 2, H * (txt.y ?? 0.72));
-      ctx.scale(sc, sc);
-      ctx.font = `800 ${Math.round(size)}px Sora, sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.lineWidth = size * 0.17;
-      ctx.strokeStyle = 'rgba(0,0,0,0.85)';
-      ctx.lineJoin = 'round';
-      ctx.fillStyle = txt.color ?? '#fff';
-      lines.forEach((ln, n) => {
-        const y = (n - (lines.length - 1) / 2) * size * 1.2;
-        ctx.strokeText(ln, 0, y);
-        ctx.fillText(ln, 0, y);
-      });
-      ctx.restore();
+    // textos (faixa de texto da timeline)
+    for (const item of recipe.texts ?? []) {
+      if (t < item.start || t >= item.end) continue;
+      drawText(ctx, item, t - item.start, item.end - item.start, W, H);
     }
 
     // flashes
@@ -704,6 +689,50 @@ export class Engine {
   }
 }
 
+/** Desenha um texto com o estilo dele (fonte, contorno, sombra, caixa, giro) e a animação de entrada. */
+export function drawText(ctx: CanvasRenderingContext2D, item: TextItem, local: number, dur: number, W: number, H: number) {
+  const st = item.style;
+  let shown = st.upper ? item.content.toUpperCase() : item.content;
+  let alpha = st.opacity, sc = 1, dy = 0;
+  if (item.anim === 'pop') { const q = clamp(local / 0.18, 0, 1); sc = 0.6 + 0.4 * easeInOut(q) + 0.08 * Math.sin(q * Math.PI); }
+  if (item.anim === 'fade') alpha *= clamp(local / 0.25, 0, 1) * clamp((dur - local) / 0.2, 0, 1);
+  if (item.anim === 'type') shown = shown.slice(0, Math.ceil(shown.length * clamp(local / (dur * 0.6), 0, 1)));
+  if (item.anim === 'rise') { const q = easeOut(clamp(local / 0.3, 0, 1)); dy = (1 - q) * H * 0.04; alpha *= q; }
+  const size = st.size * H;
+  const lines = shown.split('\n');
+  ctx.save();
+  ctx.globalAlpha = clamp(alpha, 0, 1);
+  ctx.translate(st.x * W, st.y * H + dy);
+  if (st.rotation) ctx.rotate((st.rotation * Math.PI) / 180);
+  ctx.scale(sc, sc);
+  ctx.font = `${st.weight} ${Math.round(size)}px "${st.font}", Sora, sans-serif`;
+  ctx.textAlign = st.align;
+  ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round';
+  const lh = size * 1.2;
+  const y0 = (-(lines.length - 1) / 2) * lh;
+  if (st.bg) {
+    const w = Math.max(...lines.map((l) => ctx.measureText(l).width));
+    const x = st.align === 'left' ? 0 : st.align === 'right' ? -w : -w / 2;
+    ctx.fillStyle = st.bg;
+    ctx.fillRect(x - size * 0.3, y0 - lh / 2 - size * 0.1, w + size * 0.6, lh * lines.length + size * 0.2);
+  }
+  lines.forEach((ln, n) => {
+    const y = y0 + n * lh;
+    if (st.shadow) { ctx.shadowColor = st.shadow.color; ctx.shadowBlur = st.shadow.blur * size; ctx.shadowOffsetY = size * 0.04; }
+    if (st.stroke && st.stroke.width > 0) {
+      ctx.lineWidth = st.stroke.width * size;
+      ctx.strokeStyle = st.stroke.color;
+      ctx.strokeText(ln, 0, y);
+      ctx.shadowColor = 'transparent';
+    }
+    ctx.fillStyle = st.color;
+    ctx.fillText(ln, 0, y);
+    ctx.shadowColor = 'transparent';
+  });
+  ctx.restore();
+}
+
 /** Exporta em tempo real: toca o edit num canvas escondido e grava com MediaRecorder. */
 export type Quality = '720p' | '1080p' | '2K' | '4K';
 export const QUALITY_SHORT: Record<Quality, number> = { '720p': 720, '1080p': 1080, '2K': 1440, '4K': 2160 };
@@ -713,7 +742,7 @@ export async function exportVideo(
   quality: Quality,
   onProgress: (p: number) => void,
   signal: { cancelled: boolean },
-): Promise<{ blob: Blob; ext: string }> {
+): Promise<{ blob: Blob; ext: string; info: { codec: string; width: number; height: number; duration: number; warn: string } }> {
   const canvas = document.createElement('canvas');
   const size = frameSize(snap.recipe.aspect, QUALITY_SHORT[quality]);
   canvas.width = size.w;
@@ -738,12 +767,17 @@ export async function exportVideo(
     }
     dest.stream.getAudioTracks().forEach((tr) => stream.addTrack(tr));
   }
-  const types = ['video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
+  // H.264 em MP4 primeiro (é o que TikTok, Reels e iPhone aceitam sem converter); WebM só se não tiver
+  const types = ['video/mp4;codecs=avc1.640028,mp4a.40.2', 'video/mp4;codecs=avc1.4d0028,mp4a.40.2', 'video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
   const mimeType = types.find((m) => MediaRecorder.isTypeSupported(m)) ?? '';
   const rec = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: { '720p': 6_000_000, '1080p': 12_000_000, '2K': 20_000_000, '4K': 40_000_000 }[quality] });
   const chunks: Blob[] = [];
   rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
-  const done = new Promise<void>((resolve) => (rec.onstop = () => resolve()));
+  let recError = '';
+  const done = new Promise<void>((resolve) => {
+    rec.onstop = () => resolve();
+    rec.onerror = (e: any) => { recError = e?.error?.message ?? 'erro na gravação'; eng.stop(); resolve(); };
+  });
   eng.drawStill(0);
   await new Promise((r) => setTimeout(r, 300));
   rec.start(250);
@@ -755,6 +789,27 @@ export async function exportVideo(
   eng.destroy();
   ac?.close();
   if (signal.cancelled) throw new Error('cancelado');
-  const ext = mimeType.includes('mp4') ? 'mp4' : 'webm';
-  return { blob: new Blob(chunks, { type: mimeType || 'video/webm' }), ext };
+  if (recError) throw new Error(`O navegador parou a gravação (${recError}). Tente uma qualidade menor.`);
+  const actual = rec.mimeType || mimeType || 'video/webm';
+  const ext = actual.includes('mp4') ? 'mp4' : 'webm';
+  const blob = new Blob(chunks, { type: actual });
+  if (!blob.size) throw new Error('A gravação saiu vazia. Tente de novo com a aba do Edyx aberta na frente.');
+  // confere o arquivo de verdade: abre, lê tamanho e duração
+  const check = await new Promise<{ w: number; h: number; d: number }>((resolve) => {
+    const v = document.createElement('video');
+    v.muted = true; v.preload = 'metadata';
+    const url = URL.createObjectURL(blob);
+    const end = () => { const r = { w: v.videoWidth, h: v.videoHeight, d: v.duration }; URL.revokeObjectURL(url); resolve(r); };
+    v.onloadedmetadata = () => {
+      // MediaRecorder às vezes não grava a duração: pula pro fim pra o navegador calcular
+      if (!isFinite(v.duration)) { v.currentTime = 1e9; v.ontimeupdate = () => { v.ontimeupdate = null; end(); }; } else end();
+    };
+    v.onerror = () => resolve({ w: 0, h: 0, d: 0 });
+    setTimeout(() => resolve({ w: v.videoWidth, h: v.videoHeight, d: isFinite(v.duration) ? v.duration : 0 }), 5000);
+    v.src = url;
+  });
+  if (!check.w) throw new Error('O arquivo exportado não abre neste navegador. Tente de novo ou use outra qualidade.');
+  const codec = /avc1|h264/i.test(actual) ? 'MP4 · H.264' : ext === 'mp4' ? 'MP4' : /vp9/i.test(actual) ? 'WebM · VP9' : 'WebM';
+  const warn = check.d && Math.abs(check.d - eng.duration) > 0.6 ? `O vídeo saiu com ${check.d.toFixed(1)} s e o edit tem ${eng.duration.toFixed(1)} s.` : '';
+  return { blob, ext, info: { codec, width: check.w, height: check.h, duration: check.d, warn } };
 }

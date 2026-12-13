@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore, uid } from '../store';
-import { assignScenes, detectScenes, placeScene, readClip } from '../analysis/analyze';
+import { detectScenes, placeScene, readClip } from '../analysis/analyze';
+import { distribute } from '../analysis/match';
 import { OVERLAYS, OVERLAY_CATEGORIES } from '../render/overlays';
 import { slotAt } from '../render/engine';
 import { keepFile } from '../projects';
 import { seekTo } from '../render/engineRef';
-import type { ColorGrade, EffectId, TextAnim, TransitionId } from '../types';
+import { DEFAULT_TEXT_STYLE, FONTS, type ColorGrade, type EffectId, type TextAnim, type TextItem, type TextStyle, type TransitionId } from '../types';
 import { BriefBox } from './Brief';
 import { CharacterBox, openSceneFaces } from './Character';
-import { IconCheck, IconClose, IconMagic, IconSearch, IconUpload } from './Icons';
+import { IconCheck, IconClose, IconMagic, IconSearch, IconTrash, IconUpload } from './Icons';
 
 export { EFFECTS, TRANSITIONS } from '../render/fx';
 import { EFFECTS, TRANSITIONS } from '../render/fx';
@@ -53,12 +54,12 @@ export function ScenesPanel() {
     }
     setBusy('');
     const st = useStore.getState();
-    st.commit((r) => ({ ...r, slots: assignScenes(r.slots, st.scenes, true) }));
+    st.commit((r) => ({ ...r, slots: distribute(r.slots, st.scenes, 'assigned') }));
   }
 
   function redistribute() {
     const st = useStore.getState();
-    st.commit((r) => ({ ...r, slots: assignScenes(r.slots.map((x) => ({ ...x, sceneId: undefined })), st.scenes) }));
+    st.commit((r) => ({ ...r, slots: distribute(r.slots, st.scenes, 'manual') }));
   }
 
   /** Toque numa cena: vai pro corte selecionado ou, sem seleção, pro corte onde a agulha está. */
@@ -70,7 +71,7 @@ export function ScenesPanel() {
     const id = st.selectedSlotId ?? st.recipe.slots[slotAt(st.recipe, st.time)]?.id;
     const n = st.recipe.slots.findIndex((x) => x.id === id);
     if (n < 0) return;
-    st.commit((r) => ({ ...r, slots: r.slots.map((x) => (x.id === id ? placeScene(x, { ...scene, enabled: true }) : x)) }));
+    st.commit((r) => ({ ...r, slots: r.slots.map((x) => (x.id === id ? { ...placeScene(x, { ...scene, enabled: true }), manual: true, mismatch: undefined } : x)) }));
     if (!scene.enabled) st.toggleScene(scene.id);
     st.select(id);
     seekTo(st.recipe.slots[n].start + 0.01);
@@ -85,7 +86,7 @@ export function ScenesPanel() {
     const now = useStore.getState();
     const sc = now.scenes.find((x) => x.id === sceneId);
     if (sc && !sc.enabled && now.recipe.slots.some((x) => x.sceneId === sceneId)) {
-      now.commit((r) => ({ ...r, slots: assignScenes(r.slots.map((x) => (x.sceneId === sceneId ? { ...x, sceneId: undefined } : x)), now.scenes, true) }));
+      now.commit((r) => ({ ...r, slots: distribute(r.slots.map((x) => (x.sceneId === sceneId ? { ...x, sceneId: undefined, manual: false } : x)), now.scenes, 'assigned') }));
     }
   }
 
@@ -336,33 +337,145 @@ export function FiltersPanel() {
 }
 
 /* ---------------- Texto ---------------- */
+const ANIMS: { id: TextAnim; name: string }[] = [{ id: 'none', name: 'Parado' }, { id: 'pop', name: 'Pop' }, { id: 'fade', name: 'Suave' }, { id: 'rise', name: 'Subir' }, { id: 'type', name: 'Digitando' }];
+const COLORS = ['#ffffff', '#000000', '#ffe14d', '#ff3b5c', '#4dd2ff', '#a3ff12', '#b388ff', '#ff9f1a'];
+
+/** Novo texto na agulha, até o fim do corte (ou 2 s). */
+export function addText(content = 'Seu texto') {
+  const st = useStore.getState();
+  const r = st.recipe;
+  const dur = r.slots.length ? r.slots[r.slots.length - 1].end : 0;
+  const slot = r.slots[slotAt(r, st.time)];
+  const start = Math.min(st.time, Math.max(0, dur - 0.3));
+  const end = Math.min(dur, Math.max(start + 0.5, slot && slot.end - start > 0.4 ? slot.end : start + 2));
+  const item: TextItem = { id: uid(), start, end, content, anim: 'pop', style: { ...DEFAULT_TEXT_STYLE } };
+  st.commit((x) => ({ ...x, texts: [...(x.texts ?? []), item] }));
+  st.selectText(item.id);
+  return item;
+}
+
+export function duplicateText(id: string) {
+  const st = useStore.getState();
+  const it = st.recipe.texts?.find((x) => x.id === id);
+  if (!it) return;
+  const dur = st.recipe.slots.length ? st.recipe.slots[st.recipe.slots.length - 1].end : 0;
+  const len = it.end - it.start;
+  const copy = { ...it, id: uid(), start: Math.min(it.end, dur - 0.2), end: Math.min(dur, it.end + len), review: undefined };
+  if (copy.end - copy.start < 0.1) return;
+  st.commit((x) => ({ ...x, texts: [...(x.texts ?? []), copy] }));
+  st.selectText(copy.id);
+}
+
+export function deleteText(id: string) {
+  const st = useStore.getState();
+  st.commit((x) => ({ ...x, texts: (x.texts ?? []).filter((t) => t.id !== id) }));
+  st.selectText(undefined);
+}
+
+/** Editor de um texto: conteúdo, fonte, tamanho, cor, contorno, sombra, caixa, posição, giro, opacidade e animação. */
+export function TextEditor({ id }: { id: string }) {
+  const item = useStore((s) => s.recipe.texts?.find((x) => x.id === id));
+  const [draft, setDraft] = useState(item?.content ?? '');
+  useEffect(() => setDraft(item?.content ?? ''), [id]);
+  useEffect(() => { if (item) void document.fonts?.load(`${item.style.weight} 40px "${item.style.font}"`).then(() => seekTo(useStore.getState().time)); }, [item?.style.font, item?.style.weight]);
+  if (!item) return null;
+  const st = item.style;
+  const set = (style: Partial<TextStyle>) => useStore.getState().updateText(id, { style: style as TextStyle });
+  const save = () => { if (draft.trim() && draft !== item.content) useStore.getState().updateText(id, { content: draft, review: undefined }); };
+  return (
+    <div className="text-editor">
+      {item.review && <div className="callout warn"><b>Conferir:</b> {item.review} <button className="btn small" onClick={() => useStore.getState().updateText(id, { review: undefined })}>Está certo</button></div>}
+      <div className="field">
+        <label htmlFor={`tx-${id}`}>Texto</label>
+        <textarea id={`tx-${id}`} rows={2} value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={save} />
+      </div>
+      <div className="field">
+        <span className="lbl">Fonte</span>
+        <div className="font-grid">
+          {FONTS.map((f) => (
+            <button key={f.id} aria-pressed={st.font === f.id} style={{ fontFamily: `"${f.id}", Sora, sans-serif` }} onClick={() => set({ font: f.id })}>{f.name}</button>
+          ))}
+        </div>
+        <div className="seg">
+          <button aria-pressed={st.weight >= 700} onClick={() => set({ weight: st.weight >= 700 ? 400 : 800 })}><b>N</b> Negrito</button>
+          <button aria-pressed={!!st.upper} onClick={() => set({ upper: !st.upper })}>AA Maiúsculas</button>
+        </div>
+      </div>
+      <div className="field">
+        <label htmlFor={`ts-${id}`}>Tamanho</label>
+        <input id={`ts-${id}`} type="range" min={0.015} max={0.16} step={0.001} value={st.size} onChange={(e) => set({ size: +e.target.value })} />
+      </div>
+      <div className="field">
+        <span className="lbl">Cor</span>
+        <div className="swatches">
+          {COLORS.map((c) => <button key={c} aria-label={`Cor ${c}`} aria-pressed={st.color.toLowerCase() === c} style={{ background: c }} onClick={() => set({ color: c })} />)}
+          <input type="color" aria-label="Outra cor" value={/^#[0-9a-f]{6}$/i.test(st.color) ? st.color : '#ffffff'} onChange={(e) => set({ color: e.target.value })} />
+        </div>
+      </div>
+      <div className="field">
+        <span className="lbl">Contorno</span>
+        <div className="row">
+          <input type="color" aria-label="Cor do contorno" value={st.stroke?.color ?? '#000000'} onChange={(e) => set({ stroke: { color: e.target.value, width: st.stroke?.width || 0.12 } })} />
+          <input type="range" aria-label="Espessura do contorno" min={0} max={0.35} step={0.01} value={st.stroke?.width ?? 0} onChange={(e) => set({ stroke: { color: st.stroke?.color ?? '#000000', width: +e.target.value } })} />
+        </div>
+      </div>
+      <div className="seg">
+        <button aria-pressed={!!st.shadow} onClick={() => set({ shadow: st.shadow ? undefined : { color: 'rgba(0,0,0,0.75)', blur: 0.25 } })}>Sombra</button>
+        <button aria-pressed={!!st.bg} onClick={() => set({ bg: st.bg ? undefined : 'rgba(0,0,0,0.6)' })}>Caixa</button>
+      </div>
+      <div className="field">
+        <span className="lbl">Posição</span>
+        <div className="seg">
+          {(['left', 'center', 'right'] as const).map((a) => <button key={a} aria-pressed={st.align === a} onClick={() => set({ align: a, x: a === 'left' ? 0.08 : a === 'right' ? 0.92 : 0.5 })}>{a === 'left' ? 'Esquerda' : a === 'right' ? 'Direita' : 'Centro'}</button>)}
+        </div>
+        <label htmlFor={`ty-${id}`} className="hint">Altura</label>
+        <input id={`ty-${id}`} type="range" min={0.05} max={0.95} step={0.005} value={st.y} onChange={(e) => set({ y: +e.target.value })} />
+      </div>
+      <div className="field">
+        <label htmlFor={`tr-${id}`}>Giro: {Math.round(st.rotation)}°</label>
+        <input id={`tr-${id}`} type="range" min={-45} max={45} step={1} value={st.rotation} onChange={(e) => set({ rotation: +e.target.value })} />
+      </div>
+      <div className="field">
+        <label htmlFor={`to-${id}`}>Opacidade: {Math.round(st.opacity * 100)}%</label>
+        <input id={`to-${id}`} type="range" min={0.1} max={1} step={0.05} value={st.opacity} onChange={(e) => set({ opacity: +e.target.value })} />
+      </div>
+      <div className="field">
+        <span className="lbl">Animação</span>
+        <div className="seg">
+          {ANIMS.map((a) => <button key={a.id} aria-pressed={item.anim === a.id} onClick={() => useStore.getState().updateText(id, { anim: a.id })}>{a.name}</button>)}
+        </div>
+      </div>
+      <div className="row" style={{ flexWrap: 'wrap' }}>
+        <button className="btn small" onClick={() => duplicateText(id)}>Duplicar</button>
+        <button className="btn small" onClick={() => deleteText(id)}><IconTrash size={16} /> Apagar</button>
+      </div>
+    </div>
+  );
+}
+
 export function TextPanel() {
-  const sel = useStore((s) => s.selectedSlotId);
-  const slot = useStore((s) => s.recipe.slots.find((x) => x.id === s.selectedSlotId));
-  const [draft, setDraft] = useState('');
-  useEffect(() => setDraft(slot?.text?.content ?? ''), [sel]);
-  const anims: { id: TextAnim; name: string }[] = [{ id: 'none', name: 'Parado' }, { id: 'pop', name: 'Pop' }, { id: 'fade', name: 'Suave' }, { id: 'type', name: 'Digitando' }];
-  const save = (content: string, anim?: TextAnim) => sel && useStore.getState().updateSlot(sel, { text: content ? { ...slot?.text, content, anim: anim ?? slot?.text?.anim ?? 'pop' } : undefined });
+  const texts = useStore((s) => s.recipe.texts ?? []);
+  const sel = useStore((s) => s.selectedTextId);
+  const review = texts.filter((t) => t.review).length;
   return (
     <>
-      <Head title="Texto" />
+      <Head title="Texto">
+        <button className="btn primary" onClick={() => { addText(); }}>+ Adicionar texto</button>
+      </Head>
       <div className="panel-body">
-        {!sel ? <p className="hint">Selecione um corte na timeline pra escrever um texto nele.</p> : (
-          <>
-            <div className="field">
-              <label htmlFor="txt">Texto do corte</label>
-              <input id="txt" type="text" value={draft} maxLength={40} placeholder="Ex.: POV: verão 2026"
-                onChange={(e) => setDraft(e.target.value)} onBlur={() => save(draft)} onKeyDown={(e) => e.key === 'Enter' && save(draft)} />
-            </div>
-            <div className="field">
-              <span className="lbl">Animação</span>
-              <div className="seg">
-                {anims.map((a) => <button key={a.id} aria-pressed={(slot?.text?.anim ?? 'pop') === a.id} onClick={() => save(draft, a.id)}>{a.name}</button>)}
-              </div>
-            </div>
-            {slot?.text && <button className="btn small" onClick={() => { setDraft(''); save(''); }}>Remover texto</button>}
-          </>
-        )}
+        {review > 0 && <p className="hint"><b>{review}</b> texto(s) lidos da referência pedem conferência (marcados com !).</p>}
+        {texts.length === 0 && <p className="hint">Sem textos. O texto entra na agulha; na faixa de texto da timeline você move e estica o bloco.</p>}
+        <ul className="text-list">
+          {[...texts].sort((a, b) => a.start - b.start).map((t) => (
+            <li key={t.id}>
+              <button className={`text-row${sel === t.id ? ' sel' : ''}`} onClick={() => { useStore.getState().selectText(t.id); seekTo(t.start + 0.01); }}>
+                <span className="when">{t.start.toFixed(1)}s</span>
+                <span className="what" style={{ fontFamily: `"${t.style.font}", Sora, sans-serif` }}>{t.review ? '! ' : ''}{t.content}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+        {sel && texts.some((t) => t.id === sel) && <TextEditor id={sel} />}
       </div>
     </>
   );
@@ -373,6 +486,7 @@ export function AudioPanel() {
   const audio = useStore((s) => s.audio);
   const reference = useStore((s) => s.reference);
   const bpm = useStore((s) => s.recipe.bpm);
+  const volume = useStore((s) => s.recipe.volume ?? 1);
   const input = useRef<HTMLInputElement>(null);
   return (
     <>
@@ -391,6 +505,15 @@ export function AudioPanel() {
             e.target.value = '';
           }} />
         </div>
+        {audio.kind !== 'none' && (
+          <div className="field">
+            <label htmlFor="vol">Volume: {Math.round(volume * 100)}%</label>
+            <input id="vol" type="range" min={0} max={1} step={0.05} value={volume}
+              onChange={(e) => useStore.setState((st) => ({ recipe: { ...st.recipe, volume: +e.target.value } }))}
+              onPointerUp={() => useStore.getState().commit((r) => r)} />
+            <p className="hint">A forma de onda e as batidas aparecem na faixa de áudio da timeline.</p>
+          </div>
+        )}
         {bpm && <p className="hint">Ritmo detectado: <b>{bpm} BPM</b>. As batidas aparecem como marcas na régua da timeline.</p>}
         <div className="callout">Use só músicas que você tem direito de usar. Ao postar, prefira o som oficial da própria rede (TikTok, Reels) pra evitar bloqueio.</div>
       </div>

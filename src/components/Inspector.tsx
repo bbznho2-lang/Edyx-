@@ -2,7 +2,7 @@ import { useStore, uid } from '../store';
 import { sourceTime } from '../render/engine';
 import { overlayById } from '../render/overlays';
 import { seekTo } from '../render/engineRef';
-import { EFFECTS, TRANSITIONS } from './Panels';
+import { EFFECTS, TRANSITIONS, TextEditor } from './Panels';
 import { IconFrame, IconSlow, IconTrash } from './Icons';
 import { useEffect, useState } from 'react';
 import { CURVES, curvePath, type CurveId } from '../render/speed';
@@ -21,6 +21,33 @@ export function splitAt(id: string, t: number) {
     const b = { ...s, id: uid(), start: t, clipOffset: s.clipOffset + (t - s.start), text: undefined };
     return { ...r, slots: [...r.slots.slice(0, i), a, b, ...r.slots.slice(i + 1)] };
   });
+}
+
+/** Duplica o corte logo depois dele (o resto do edit anda pra frente). */
+export function duplicateSlot(id: string) {
+  const st = useStore.getState();
+  const i = st.recipe.slots.findIndex((s) => s.id === id);
+  if (i < 0) return;
+  const s = st.recipe.slots[i];
+  const d = s.end - s.start;
+  const copy = { ...s, id: uid(), start: s.end, end: s.end + d };
+  st.commit((r) => ({ ...r, slots: [...r.slots.slice(0, i + 1), copy, ...r.slots.slice(i + 1).map((x) => ({ ...x, start: x.start + d, end: x.end + d }))] }));
+  st.select(copy.id);
+}
+
+/** Troca a imagem do corte com a do vizinho (o tempo do corte continua o da referência). */
+export function moveSlot(id: string, dir: -1 | 1) {
+  const st = useStore.getState();
+  const i = st.recipe.slots.findIndex((s) => s.id === id);
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= st.recipe.slots.length) return;
+  const pick = (x: Slot) => ({ clipId: x.clipId, clipOffset: x.clipOffset, clipEnd: x.clipEnd, sceneId: x.sceneId, frame: x.frame, effect: x.effect, intensity: x.intensity, speed: x.speed, curve: x.curve, smooth: x.smooth });
+  st.commit((r) => {
+    const a = r.slots[i], b = r.slots[j];
+    return { ...r, slots: r.slots.map((x, k) => (k === i ? { ...x, ...pick(b) } : k === j ? { ...x, ...pick(a) } : x)) };
+  });
+  st.select(st.recipe.slots[j].id);
+  seekTo(st.recipe.slots[j].start + 0.01);
 }
 
 export function deleteSlot(id: string) {
@@ -139,12 +166,19 @@ export function Inspector({ initial = 'video' }: { initial?: Tab } = {}) {
   const clips = useStore((s) => s.clips);
   const scenes = useStore((s) => s.scenes);
   const selOv = useStore((s) => s.selectedOverlayId);
+  const selTx = useStore((s) => s.selectedTextId);
   const [tab, setTab] = useState<Tab>(initial);
   useEffect(() => setTab(initial), [initial]);
   const i = slots.findIndex((s) => s.id === selId);
   const slot = slots[i];
 
   if (selOv) return <OverlayInspector id={selOv} />;
+  if (selTx) return (
+    <aside className="inspector" aria-label="Ajustes do texto">
+      <div className="panel-head"><h2>Texto</h2></div>
+      <div className="panel-body"><TextEditor id={selTx} /></div>
+    </aside>
+  );
   if (!slot) {
     return (
       <aside className="inspector" aria-label="Ajustes">
@@ -176,6 +210,7 @@ export function Inspector({ initial = 'video' }: { initial?: Tab } = {}) {
             <span className="hint">{dur.toFixed(2)} s · {slot.start.toFixed(2)}s → {slot.end.toFixed(2)}s</span>
           </div>
         </div>
+        {slot.mismatch && <div className="callout warn">Sem cena parecida com a referência aqui: {slot.mismatch}. Troque na aba Cenas, ou marque mais cenas do personagem.</div>}
         <div className="tabs" role="tablist">
           {([['video', 'Vídeo'], ['speed', 'Velocidade'], ['anim', 'Animação']] as [Tab, string][]).map(([id, name]) => (
             <button key={id} role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>{name}</button>
@@ -214,8 +249,19 @@ export function Inspector({ initial = 'video' }: { initial?: Tab } = {}) {
                 <input id="fx2" type="range" min={-1} max={1} step={0.01} value={fr.x} onChange={(e) => setFrame({ x: +e.target.value })} />
                 <label htmlFor="fy">Vertical</label>
                 <input id="fy" type="range" min={-1} max={1} step={0.01} value={fr.y} onChange={(e) => setFrame({ y: +e.target.value })} />
+                <label htmlFor="frot">Girar: {Math.round(fr.rot ?? 0)}°</label>
+                <div className="row">
+                  <input id="frot" type="range" min={-180} max={180} step={1} value={fr.rot ?? 0} onChange={(e) => setFrame({ rot: +e.target.value })} />
+                  <button className="btn small" onClick={() => setFrame({ rot: (((fr.rot ?? 0) + 90 + 180) % 360) - 180 })}>+90°</button>
+                </div>
               </div>
             )}
+            <div className="row" style={{ flexWrap: 'wrap' }}>
+              <button className="btn small" onClick={() => moveSlot(slot.id, -1)} disabled={i === 0}>← Mover</button>
+              <button className="btn small" onClick={() => moveSlot(slot.id, 1)} disabled={i === slots.length - 1}>Mover →</button>
+              <button className="btn small" onClick={() => duplicateSlot(slot.id)}>Duplicar</button>
+              <button className="btn small" onClick={() => deleteSlot(slot.id)}><IconTrash size={16} /> Apagar</button>
+            </div>
           </>
         )}
 

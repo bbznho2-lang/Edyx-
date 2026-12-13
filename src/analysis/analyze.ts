@@ -363,7 +363,8 @@ export async function detectScenes(clip: Clip, onProgress: (p: number) => void):
     step,
     keep: (t, diff) => {
       if (diff > 0.3 && t - lastCut >= 0.6) { lastCut = t; wants = [t + 0.4, t + 1.6]; }
-      if (wants.length && t >= wants[0]) { wants.shift(); return { w: 640, h: 360 }; }
+      // no formato do próprio vídeo (vídeo em pé fica em pé): sem faixas pretas atrapalhando rosto e cor
+      if (wants.length && t >= wants[0]) { wants.shift(); const k = 640 / Math.max(clip.width, clip.height); return { w: Math.round(clip.width * k), h: Math.round(clip.height * k), cover: true }; }
       return null;
     },
   });

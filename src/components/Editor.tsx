@@ -7,7 +7,7 @@ import { Preview } from './Preview';
 import { Timeline } from './Timeline';
 import { Inspector, splitAt, deleteSlot } from './Inspector';
 import { ExportModal } from './ExportModal';
-import { AudioPanel, EffectsPanel, ScenesPanel, OverlaysPanel, TextPanel, TransitionsPanel, FiltersPanel } from './Panels';
+import { AudioPanel, EffectsPanel, ScenesPanel, OverlaysPanel, TextPanel, TransitionsPanel, FiltersPanel, deleteText } from './Panels';
 import { IconAudio, IconExport, IconFx, IconMedia, IconOverlay, IconText, IconTransition, IconFilter } from './Icons';
 import { slotAt } from '../render/engine';
 import { flushSave } from '../projects';
@@ -66,12 +66,13 @@ function DesktopEditor() {
       const st = useStore.getState();
       // espaço com um botão focado clicaria nele também: tira o foco antes
       if (e.code === 'Space') { e.preventDefault(); if (el.closest('button')) (el as HTMLElement).blur(); st.setPlaying(!st.playing); }
+      else if ((e.key === 'Delete' || e.key === 'Backspace') && st.selectedTextId) { e.preventDefault(); deleteText(st.selectedTextId); }
       else if ((e.key === 'Delete' || e.key === 'Backspace') && st.selectedOverlayId) { e.preventDefault(); const id = st.selectedOverlayId; st.commit((r) => ({ ...r, overlays: r.overlays.filter((o) => o.id !== id) })); st.selectOverlay(undefined); }
       else if ((e.key === 'Delete' || e.key === 'Backspace') && st.selectedSlotId) { e.preventDefault(); deleteSlot(st.selectedSlotId); }
       else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? st.redo() : st.undo(); }
       else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); st.redo(); }
       else if (e.key.toLowerCase() === 's' && !e.ctrlKey && !e.metaKey) { const s = st.recipe.slots[slotAt(st.recipe, st.time)]; if (s) splitAt(s.id, st.time); }
-      else if (e.key === 'Escape') st.select(undefined);
+      else if (e.key === 'Escape') { st.select(undefined); st.selectOverlay(undefined); st.selectText(undefined); }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);

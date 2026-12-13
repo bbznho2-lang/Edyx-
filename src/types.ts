@@ -12,7 +12,7 @@ export type TransitionId =
 
 export type ColorGrade = 'none' | 'teal_orange' | 'bw' | 'vintage' | 'high_contrast';
 
-export type TextAnim = 'none' | 'pop' | 'fade' | 'type';
+export type TextAnim = 'none' | 'pop' | 'fade' | 'type' | 'rise';
 
 export type Aspect = '9:16' | '4:5' | '1:1' | '16:9';
 
@@ -22,7 +22,7 @@ export type SlotOverlay = { id: string; opacity: number };
 export type OverlayItem = { id: string; overlayId: string; start: number; end: number; opacity: number };
 
 /** Enquadramento da cena dentro do quadro: x/y de -1 a 1 (posição), zoom a partir de 1. */
-export type Frame = { x: number; y: number; zoom: number };
+export type Frame = { x: number; y: number; zoom: number; rot?: number };
 
 export type Slot = {
   id: string;
@@ -41,10 +41,63 @@ export type Slot = {
   frame?: Frame;
   curve?: import('./render/speed').CurveId; // curva de velocidade (slowed suave, montagem…)
   smooth?: boolean;                          // câmera lenta suave: mistura quadros pra não travar
+  /** medidas do corte da referência (pra escolher a cena parecida) */
+  refFeat?: ShotFeatures;
+  /** a pessoa escolheu a cena desse corte (não troca ao recombinar) */
+  manual?: boolean;
+  /** a cena escolhida não parece com o corte da referência (motivo) */
+  mismatch?: string;
 };
+
+/** Estilo de um texto (como o do CapCut): fonte, tamanho, cor, contorno, sombra, posição, giro, opacidade. */
+export type TextStyle = {
+  font: string;
+  weight: number;
+  size: number;       // altura da letra em fração da altura do quadro
+  color: string;
+  stroke?: { color: string; width: number }; // largura em fração do tamanho da letra
+  shadow?: { color: string; blur: number };
+  bg?: string;        // caixa atrás do texto (legenda)
+  x: number;          // centro, 0 a 1
+  y: number;
+  align: 'left' | 'center' | 'right';
+  rotation: number;   // graus
+  opacity: number;
+  upper?: boolean;
+};
+
+/** Texto como bloco na faixa de texto da timeline: começa, termina e tem estilo próprio. */
+export type TextItem = {
+  id: string;
+  start: number;
+  end: number;
+  content: string;
+  anim: TextAnim;
+  style: TextStyle;
+  fromReference?: boolean;
+  /** por que conferir (leitura incerta), quando vem da referência */
+  review?: string;
+};
+
+export const DEFAULT_TEXT_STYLE: TextStyle = { font: 'Sora', weight: 800, size: 0.045, color: '#ffffff', stroke: { color: '#000000', width: 0.12 }, x: 0.5, y: 0.72, align: 'center', rotation: 0, opacity: 1 };
+
+export const FONTS: { id: string; name: string }[] = [
+  { id: 'Sora', name: 'Sora' },
+  { id: 'Montserrat', name: 'Montserrat' },
+  { id: 'Anton', name: 'Anton' },
+  { id: 'Bebas Neue', name: 'Bebas Neue' },
+  { id: 'Oswald', name: 'Oswald' },
+  { id: 'Playfair Display', name: 'Playfair' },
+  { id: 'Permanent Marker', name: 'Marker' },
+  { id: 'Pacifico', name: 'Pacifico' },
+  { id: 'Courier Prime', name: 'Máquina' },
+];
 
 export type Recipe = {
   bpm?: number;
+  texts?: TextItem[];
+  /** volume da trilha, 0 a 2 (1 = original) */
+  volume?: number;
   beats: number[];
   colorGrade: ColorGrade;
   aspect: Aspect;
@@ -62,6 +115,9 @@ export type Clip = {
   thumb: string;    // dataURL
 };
 
+/** Medidas de um plano pra comparar cortes da referência com cenas: rosto (tipo de plano), movimento e cor. */
+export type ShotFeatures = { face: number; faceOk: boolean; motion: number; bright: number; sat: number; warm: number };
+
 /** Um trecho contínuo de um vídeo de origem, entre dois cortes. */
 export type Scene = {
   id: string;
@@ -71,6 +127,7 @@ export type Scene = {
   thumb: string;
   aiFrame?: string;  // quadro pra IA reconhecer personagens
   frames?: string[]; // quadros 640x360 da cena (rostos)
+  features?: ShotFeatures;
   enabled: boolean;
 };
 

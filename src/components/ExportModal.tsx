@@ -8,7 +8,7 @@ export function ExportModal({ onClose }: { onClose: () => void }) {
   const aspect = useStore((s) => s.recipe.aspect);
   const [state, setState] = useState<'idle' | 'running' | 'done' | 'error'>('idle');
   const [progress, setProgress] = useState(0);
-  const [result, setResult] = useState<{ url: string; ext: string; blob: Blob }>();
+  const [result, setResult] = useState<{ url: string; ext: string; blob: Blob; info: { codec: string; width: number; height: number; duration: number; warn: string } }>();
   const [saver, setSaver] = useState<any>(null);
   const [saveMsg, setSaveMsg] = useState('');
   // Dentro do Claude o download passa pela capacidade "downloads"; fora dele, link normal.
@@ -32,11 +32,11 @@ export function ExportModal({ onClose }: { onClose: () => void }) {
     setState('running');
     setProgress(0);
     try {
-      const { blob, ext } = await exportVideo(
+      const { blob, ext, info } = await exportVideo(
         { recipe: st.recipe, clips: st.clips, audio: st.audio, referenceUrl: st.reference?.url },
         quality, setProgress, signal.current,
       );
-      setResult({ url: URL.createObjectURL(blob), ext, blob });
+      setResult({ url: URL.createObjectURL(blob), ext, blob, info });
       setState('done');
     } catch (e: any) {
       if (signal.current.cancelled) { setState('idle'); return; }
@@ -81,6 +81,8 @@ export function ExportModal({ onClose }: { onClose: () => void }) {
         {state === 'done' && result && (
           <>
             {saveMsg && <p className="hint" role="status">{saveMsg}</p>}
+            <p className="hint">{result.info.codec} · {result.info.width}×{result.info.height}{result.info.duration ? ` · ${result.info.duration.toFixed(1)} s` : ''} · {(result.blob.size / 1e6).toFixed(1)} MB</p>
+            {result.info.warn && <p className="hint" role="alert">{result.info.warn}</p>}
             <video src={result.url} controls playsInline style={{ width: '100%', maxHeight: '50vh', borderRadius: 12, background: '#000' }} />
             <div className="row" style={{ justifyContent: 'flex-end' }}>
               <button className="btn ghost" onClick={onClose}>Fechar</button>

@@ -6,9 +6,11 @@ import { seekTo } from '../render/engineRef';
 import { effectName } from './Panels';
 import { splitAt } from './Inspector';
 import { placeScene } from '../analysis/analyze';
-import { IconMedia, IconOverlay, IconRedo, IconSplit, IconText, IconTrash, IconUndo } from './Icons';
+import { IconAudio, IconMedia, IconOverlay, IconRedo, IconSplit, IconText, IconTrash, IconUndo } from './Icons';
+import { deleteText } from './Panels';
 import { deleteSlot } from './Inspector';
 import type { Recipe } from '../types';
+import { useMobile } from './MobileEditor';
 
 const MIN = 0.15;
 
@@ -28,19 +30,127 @@ export function Timeline() {
   const resizing = useRef(false);
   const [ovOver, setOvOver] = useState(false);
   const selOv = useStore((s) => s.selectedOverlayId);
+  const selTx = useStore((s) => s.selectedTextId);
+  const audio = useStore((s) => s.audio);
+  const refUrl = useStore((s) => s.reference?.url);
+  const audioUrl = audio.kind === 'reference' ? refUrl : audio.kind === 'file' ? audio.url : undefined;
   const dur = totalDuration(recipe);
-  const width = Math.max(dur * pps + 40, 300);
+  // celular: agulha fixa no meio (como o CapCut) e a timeline anda por baixo dela.
+  // As sobras dos dois lados deixam chegar em 00:00 e no fim.
+  const mobile = useMobile();
+  const [half, setHalf] = useState(0);
+  const pad = mobile ? half : 0;
+  const width = Math.max(dur * pps + (mobile ? 0 : 40), mobile ? 0 : 300);
+  const playing = useStore((s) => s.playing);
+  const programmatic = useRef(false);
+
+  useEffect(() => {
+    if (!scroller.current) return;
+    const el = scroller.current;
+    const ro = new ResizeObserver(() => setHalf(Math.round(el.clientWidth / 2)));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // a timeline acompanha a agulha: no celular sempre (agulha no meio); no computador quando a agulha sai da tela
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    if (mobile) {
+      const target = time * pps;
+      if (Math.abs(el.scrollLeft - target) > 1) { programmatic.current = true; el.scrollLeft = target; }
+    } else if (playing) {
+      const x = time * pps;
+      if (x < el.scrollLeft || x > el.scrollLeft + el.clientWidth - 40) el.scrollLeft = Math.max(0, x - 40);
+    }
+  }, [time, pps, mobile, playing, half]);
+
+  /** Celular: arrastar a timeline com o dedo move a agulha (o tempo é o que está embaixo do meio). */
+  function onScroll() {
+    const el = scroller.current;
+    if (!el || !mobile) return;
+    if (programmatic.current) { programmatic.current = false; return; }
+    const st = useStore.getState();
+    if (st.playing) st.setPlaying(false);
+    const t = Math.max(0, Math.min(dur - 0.01, el.scrollLeft / pps));
+    if (Math.abs(t - st.time) > 0.005) seekTo(t);
+  }
+
+  /**
+   * Celular: o dedo arrasta a timeline (com embalo ao soltar), toque rápido seleciona, dois dedos dão zoom.
+   * Feito à mão em vez da rolagem do navegador: assim funciona igual em iPhone e Android, por cima dos clipes.
+   */
+  const touch = useRef<{ pts: Map<number, { x: number; y: number }>; startX: number; startScroll: number; moved: boolean; pinchD: number; pinchPps: number; v: number; lastX: number; lastT: number } | null>(null);
+  const inertia = useRef(0);
+  function onPointerDownCapture(e: React.PointerEvent) {
+    if (!mobile || e.pointerType === 'mouse') return;
+    // aparar um corte ou mover o overlay selecionado: o arraste é deles, não da timeline
+    if ((e.target as HTMLElement).closest('.handle, .ov-edge, .ov-item.sel')) return;
+    const el = scroller.current!;
+    cancelAnimationFrame(inertia.current);
+    if (!touch.current) touch.current = { pts: new Map(), startX: e.clientX, startScroll: el.scrollLeft, moved: false, pinchD: 0, pinchPps: pps, v: 0, lastX: e.clientX, lastT: performance.now() };
+    const t = touch.current;
+    t.pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (t.pts.size === 2) {
+      const [a, b] = [...t.pts.values()];
+      t.pinchD = Math.max(20, Math.abs(a.x - b.x)); t.pinchPps = pps; t.moved = true;
+    }
+  }
+  function onPointerMoveCapture(e: React.PointerEvent) {
+    const t = touch.current;
+    if (!mobile || !t || !t.pts.has(e.pointerId)) return;
+    const el = scroller.current!;
+    t.pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (t.pts.size >= 2) {
+      const [a, b] = [...t.pts.values()];
+      const d = Math.max(20, Math.abs(a.x - b.x));
+      zoomed.current = true;
+      setPps(Math.max(20, Math.min(800, t.pinchPps * (d / t.pinchD))));
+      return;
+    }
+    const dx = e.clientX - t.startX;
+    if (!t.moved && Math.abs(dx) < 6) return;
+    if (!t.moved) { t.moved = true; try { el.setPointerCapture(e.pointerId); } catch { /* ok */ } const st = useStore.getState(); if (st.playing) st.setPlaying(false); }
+    el.scrollLeft = t.startScroll - dx;
+    const now = performance.now();
+    t.v = 0.8 * t.v + 0.2 * ((t.lastX - e.clientX) / Math.max(1, now - t.lastT)); // px por ms
+    t.lastX = e.clientX; t.lastT = now;
+  }
+  function onPointerUpCapture(e: React.PointerEvent) {
+    const t = touch.current;
+    if (!mobile || !t) return;
+    t.pts.delete(e.pointerId);
+    if (t.pts.size > 0) return;
+    const moved = t.moved;
+    let v = t.v;
+    touch.current = null;
+    if (moved) {
+      // arrastou: não vale como toque (não seleciona nada) e segue no embalo
+      const block = (ev: Event) => { ev.stopPropagation(); ev.preventDefault(); };
+      window.addEventListener('click', block, { capture: true, once: true });
+      setTimeout(() => window.removeEventListener('click', block, { capture: true }), 50);
+      const el = scroller.current!;
+      let last = performance.now();
+      const step = (now: number) => {
+        const dt = now - last; last = now;
+        el.scrollLeft += v * dt;
+        v *= Math.pow(0.94, dt / 16);
+        if (Math.abs(v) > 0.02) inertia.current = requestAnimationFrame(step);
+      };
+      if (Math.abs(v) > 0.1) inertia.current = requestAnimationFrame(step);
+    }
+  }
 
   // começa com o edit inteiro cabendo na tela
   useEffect(() => {
     if (zoomed.current || !dur || !scroller.current) return;
-    const w = scroller.current.clientWidth - 64;
+    const w = scroller.current.clientWidth - (mobile ? 24 : 64);
     setPps(Math.max(40, Math.min(400, w / dur)));
   }, [dur]);
 
   const xToT = (clientX: number) => {
     const r = inner.current!.getBoundingClientRect();
-    return (clientX - r.left) / pps;
+    return (clientX - r.left - pad) / pps;
   };
 
   function scrub(e: React.PointerEvent) {
@@ -91,7 +201,7 @@ export function Timeline() {
     const from = e.dataTransfer.getData('edyx/slot');
     const sceneId = e.dataTransfer.getData('edyx/scene');
     const scene = st.scenes.find((x) => x.id === sceneId);
-    if (scene) st.commit((r) => ({ ...r, slots: r.slots.map((x) => (x.id === id ? placeScene(x, scene) : x)) }));
+    if (scene) st.commit((r) => ({ ...r, slots: r.slots.map((x) => (x.id === id ? { ...placeScene(x, scene), manual: true, mismatch: undefined } : x)) }));
     const slot = st.recipe.slots.find((s) => s.id === id);
     if (from && from !== id) {
       // arrastar um corte sobre outro troca os clipes entre eles
@@ -117,13 +227,17 @@ export function Timeline() {
   }
 
   /** Move ou estica um bloco de overlay (como no CapCut). mode: mover, borda esquerda ou borda direita. */
-  function dragOverlay(e: React.PointerEvent, id: string, mode: 'move' | 'left' | 'right') {
+  function dragOverlay(e: React.PointerEvent, id: string, mode: 'move' | 'left' | 'right') { dragItem('overlays', e, id, mode); }
+  function dragText(e: React.PointerEvent, id: string, mode: 'move' | 'left' | 'right') { dragItem('texts', e, id, mode); }
+  /** Move ou estica um bloco (overlay ou texto) na faixa dele. */
+  function dragItem(kind: 'overlays' | 'texts', e: React.PointerEvent, id: string, mode: 'move' | 'left' | 'right') {
     e.stopPropagation();
     e.preventDefault();
     const st = useStore.getState();
-    st.selectOverlay(id);
+    if (kind === 'overlays') st.selectOverlay(id); else st.selectText(id);
     const before = st.recipe;
-    const it = before.overlays.find((o) => o.id === id)!;
+    const list = (kind === 'overlays' ? before.overlays : before.texts ?? []) as { id: string; start: number; end: number }[];
+    const it = list.find((o) => o.id === id)!;
     const x0 = e.clientX;
     const snap = (t: number) => {
       const marks = [...before.slots.map((s) => s.start), dur, ...before.beats];
@@ -139,7 +253,7 @@ export function Timeline() {
         end = start + len;
       } else if (mode === 'left') start = Math.max(0, Math.min(it.end - 0.15, snap(it.start + dt)));
       else end = Math.min(dur, Math.max(it.start + 0.15, snap(it.end + dt)));
-      useStore.setState({ recipe: { ...before, overlays: before.overlays.map((o) => (o.id === id ? { ...o, start, end } : o)) } });
+      useStore.setState({ recipe: { ...before, [kind]: list.map((o) => (o.id === id ? { ...o, start, end } : o)) } });
     };
     const up = () => {
       window.removeEventListener('pointermove', move);
@@ -153,6 +267,7 @@ export function Timeline() {
 
   function deleteSelected() {
     const st = useStore.getState();
+    if (st.selectedTextId) { deleteText(st.selectedTextId); return; }
     if (st.selectedOverlayId) { const id = st.selectedOverlayId; st.commit((r) => ({ ...r, overlays: r.overlays.filter((o) => o.id !== id) })); st.selectOverlay(undefined); }
     else if (st.selectedSlotId) deleteSlot(st.selectedSlotId);
   }
@@ -205,24 +320,29 @@ export function Timeline() {
         <div style={{ height: 26 }} />
         <div className="tl-head" style={{ height: 84 }}><IconMedia size={16} /> Vídeo</div>
         <div className="tl-head" style={{ height: 40 }}><IconOverlay size={16} /> Overlay</div>
-        {recipe.slots.some((s) => s.text?.content) && <div className="tl-head" style={{ height: 32 }}><IconText size={16} /> Texto</div>}
+        <div className="tl-head" style={{ height: 34 }}><IconText size={16} /> Texto</div>
+        {audioUrl && <div className="tl-head" style={{ height: 34 }}><IconAudio size={16} /> Áudio</div>}
       </div>
-      <div className="tl-scroll" ref={scroller}>
-        <div className="tl-inner" ref={inner} style={{ width }}>
-          <div className="ruler" onPointerDown={scrub}>
+      <div className="tl-viewport">
+      {mobile && <div className="center-head" aria-hidden="true" />}
+      <div className={`tl-scroll${mobile ? ' centered' : ''}`} ref={scroller} onScroll={onScroll}
+        onPointerDownCapture={onPointerDownCapture} onPointerMoveCapture={onPointerMoveCapture}
+        onPointerUpCapture={onPointerUpCapture} onPointerCancelCapture={onPointerUpCapture}>
+        <div className="tl-inner" ref={inner} style={{ width: width + pad * 2, paddingLeft: pad, paddingRight: pad, boxSizing: 'border-box' }}>
+          <div className="ruler" onPointerDown={mobile ? undefined : scrub}>
             {ticks.map((t) => <span key={t} className="tick" style={{ left: t * pps }}>{Number.isInteger(t) ? `${t}s` : '·'}</span>)}
             {recipe.beats.map((b, k) => <span key={k} className="beat" style={{ left: b * pps }} />)}
           </div>
 
-          <div className="track" onPointerDown={(e) => { if (e.target === e.currentTarget) scrub(e); }}>
+          <div className="track" onPointerDown={(e) => { if (!mobile && e.target === e.currentTarget) scrub(e); }}>
             {recipe.slots.map((s, idx) => {
               const clip = clips.find((c) => c.id === s.clipId);
               const slow = clip ? sourceTime(s, clip, 0).slowmo : false;
               return (
                 <div key={s.id}
-                  className={`slot${selId === s.id ? ' sel' : ''}${dropId === s.id ? ' drop-over' : ''}`}
+                  className={`slot${selId === s.id ? ' sel' : ''}${dropId === s.id ? ' drop-over' : ''}${s.mismatch ? ' mismatch' : ''}`}
                   style={{ left: s.start * pps, width: Math.max(6, (s.end - s.start) * pps - 3) }}
-                  draggable
+                  draggable={!mobile}
                   onDragStart={(e) => { if (resizing.current) { e.preventDefault(); return; } e.dataTransfer.setData('edyx/slot', s.id); }}
                   onDragOver={(e) => { e.preventDefault(); setDropId(s.id); }}
                   onDragLeave={() => setDropId(undefined)}
@@ -234,15 +354,16 @@ export function Timeline() {
                   <div className="meta">
                     {s.effect !== 'none' && <span className="tag">{effectName(s.effect)}</span>}
                     {slow && <span className="tag acc">lento</span>}
+                    {s.mismatch && <span className="tag warn" title={`Sem cena parecida: ${s.mismatch}`}>!</span>}
                   </div>
-                  <span className="handle" onPointerDown={(e) => resize(e, idx)} aria-hidden="true" />
+                  {(!mobile || selId === s.id) && <span className="handle" onPointerDown={(e) => resize(e, idx)} aria-hidden="true" />}
                 </div>
               );
             })}
           </div>
 
           <div className={`track ov-track${ovOver ? ' drop-over' : ''}`}
-            onPointerDown={(e) => { if (e.target === e.currentTarget) { useStore.getState().selectOverlay(undefined); scrub(e); } }}
+            onPointerDown={(e) => { if (e.target === e.currentTarget) { useStore.getState().selectOverlay(undefined); if (!mobile) scrub(e); } }}
             onDragOver={(e) => { e.preventDefault(); setOvOver(true); }}
             onDragLeave={() => setOvOver(false)}
             onDrop={(e) => {
@@ -255,31 +376,101 @@ export function Timeline() {
             {recipe.overlays.map((o) => (
               <div key={o.id} className={`ov-item${selOv === o.id ? ' sel' : ''}`}
                 style={{ left: o.start * pps, width: Math.max(10, (o.end - o.start) * pps - 2) }}
-                onPointerDown={(e) => dragOverlay(e, o.id, 'move')}
+                onPointerDown={(e) => { if (mobile && selOv !== o.id) return; dragOverlay(e, o.id, 'move'); }}
+                onClick={() => { if (mobile) { useStore.getState().selectOverlay(o.id); seekTo(o.start + 0.01); } }}
                 role="button" tabIndex={0} aria-label={`Overlay ${overlayById(o.overlayId)?.name}`}
                 onKeyDown={(e) => e.key === 'Enter' && useStore.getState().selectOverlay(o.id)}>
-                <span className="ov-edge l" onPointerDown={(e) => dragOverlay(e, o.id, 'left')} />
+                <span className="ov-edge l" onPointerDown={(e) => { if (mobile && selOv !== o.id) return; dragOverlay(e, o.id, 'left'); }} />
                 <span className="ov-name">{overlayById(o.overlayId)?.name}</span>
-                <span className="ov-edge r" onPointerDown={(e) => dragOverlay(e, o.id, 'right')} />
+                <span className="ov-edge r" onPointerDown={(e) => { if (mobile && selOv !== o.id) return; dragOverlay(e, o.id, 'right'); }} />
               </div>
             ))}
           </div>
 
-          {recipe.slots.some((s) => s.text?.content) && (
-            <>
-              <div className="track small">
-                {recipe.slots.map((s) => s.text?.content ? (
-                  <button key={s.id} className="ov-bar" style={{ left: s.start * pps, width: Math.max(6, (s.end - s.start) * pps - 3) }}
-                    onClick={() => { useStore.getState().select(s.id); seekTo(s.start + 0.01); }}>“{s.text.content}”</button>
-                ) : null)}
+          <div className="track txt-track"
+            onPointerDown={(e) => { if (e.target === e.currentTarget) { useStore.getState().selectText(undefined); if (!mobile) scrub(e); } }}>
+            {(recipe.texts ?? []).map((t) => (
+              <div key={t.id} className={`ov-item txt-item${selTx === t.id ? ' sel' : ''}${t.review ? ' review' : ''}`}
+                style={{ left: t.start * pps, width: Math.max(10, (t.end - t.start) * pps - 2) }}
+                onPointerDown={(e) => { if (mobile && selTx !== t.id) return; dragText(e, t.id, 'move'); }}
+                onClick={() => { useStore.getState().selectText(t.id); if (mobile) seekTo(t.start + 0.01); }}
+                role="button" tabIndex={0} aria-label={`Texto ${t.content}${t.review ? ', conferir' : ''}`}
+                onKeyDown={(e) => e.key === 'Enter' && useStore.getState().selectText(t.id)}>
+                <span className="ov-edge l" onPointerDown={(e) => { if (mobile && selTx !== t.id) return; dragText(e, t.id, 'left'); }} />
+                <span className="ov-name">{t.review ? '! ' : ''}{t.content.replace(/\n/g, ' ')}</span>
+                <span className="ov-edge r" onPointerDown={(e) => { if (mobile && selTx !== t.id) return; dragText(e, t.id, 'right'); }} />
               </div>
-            </>
+            ))}
+          </div>
+
+          {audioUrl && (
+            <div className="track audio-track">
+              <Waveform url={audioUrl} pps={pps} dur={dur} beats={recipe.beats} />
+            </div>
           )}
 
-          <div className="playhead" style={{ left: time * pps }} />
+          {!mobile && <div className="playhead" style={{ left: time * pps }} />}
         </div>
+      </div>
       </div>
       </div>
     </section>
   );
+}
+
+/* ---------- forma de onda da música ---------- */
+const peaksCache = new Map<string, Promise<Float32Array>>();
+/** Picos do áudio a cada 10 ms (decodifica uma vez por arquivo). */
+function peaksOf(url: string): Promise<Float32Array> {
+  let p = peaksCache.get(url);
+  if (!p) {
+    p = (async () => {
+      const buf = await (await fetch(url)).arrayBuffer();
+      const AC: typeof AudioContext = (window as any).AudioContext || (window as any).webkitAudioContext;
+      const ac = new AC();
+      const audio = await ac.decodeAudioData(buf);
+      void ac.close();
+      const ch = audio.getChannelData(0), step = Math.round(audio.sampleRate / 100);
+      const out = new Float32Array(Math.ceil(ch.length / step));
+      for (let i = 0; i < out.length; i++) {
+        let m = 0;
+        for (let j = i * step, e = Math.min(ch.length, j + step); j < e; j++) { const a = Math.abs(ch[j]); if (a > m) m = a; }
+        out[i] = m;
+      }
+      return out;
+    })();
+    peaksCache.set(url, p);
+    p.catch(() => peaksCache.delete(url));
+  }
+  return p;
+}
+
+function Waveform({ url, pps, dur, beats }: { url: string; pps: number; dur: number; beats: number[] }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const [peaks, setPeaks] = useState<Float32Array>();
+  useEffect(() => { let on = true; peaksOf(url).then((p) => on && setPeaks(p)).catch(() => {}); return () => { on = false; }; }, [url]);
+  const w = Math.max(1, Math.round(dur * pps));
+  useEffect(() => {
+    const c = ref.current;
+    if (!c) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    c.width = Math.min(16000, w * dpr); c.height = 30 * dpr;
+    const ctx = c.getContext('2d')!;
+    ctx.clearRect(0, 0, c.width, c.height);
+    const css = getComputedStyle(c);
+    ctx.fillStyle = css.color;
+    if (peaks) {
+      const k = c.width / w;
+      for (let x = 0; x < c.width; x++) {
+        const t0 = (x / k) / pps, t1 = ((x + 1) / k) / pps;
+        let m = 0;
+        for (let i = Math.floor(t0 * 100), e = Math.ceil(t1 * 100); i < e && i < peaks.length; i++) if (peaks[i] > m) m = peaks[i];
+        const h = Math.max(1, m * c.height * 0.95);
+        ctx.fillRect(x, (c.height - h) / 2, 1, h);
+      }
+    }
+    ctx.fillStyle = css.getPropertyValue('--accent') || '#a3ff12';
+    for (const b of beats) ctx.fillRect(Math.round(b * pps * (c.width / w)) - dpr, 0, 2 * dpr, 5 * dpr);
+  }, [peaks, w, pps, beats]);
+  return <canvas ref={ref} className="wave" style={{ width: w, height: 30 }} aria-label="Forma de onda da música" />;
 }

@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { AudioSource, Clip, Recipe, Reference, Scene, Slot } from './types';
+import { DEFAULT_TEXT_STYLE, type AudioSource, type Clip, type Recipe, type Reference, type Scene, type Slot, type TextItem } from './types';
 
 export const uid = () => Math.random().toString(36).slice(2, 10);
 
@@ -29,6 +29,7 @@ type State = {
   exporting: boolean;
   previewOverlay?: { id: string };
   selectedOverlayId?: string;
+  selectedTextId?: string;
   aiOpen: boolean;
   people: import('./analysis/faces').Person[];
   picking: boolean;
@@ -59,6 +60,8 @@ type State = {
   setExporting: (e: boolean) => void;
   setPreviewOverlay: (p?: { id: string }) => void;
   selectOverlay: (id?: string) => void;
+  selectText: (id?: string) => void;
+  updateText: (id: string, patch: Partial<TextItem>) => void;
   setAiOpen: (o: boolean) => void;
   setNotice: (n: string[]) => void;
 };
@@ -70,6 +73,25 @@ const initialTheme = (): Theme => {
   } catch {}
   return window.matchMedia?.('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
 };
+
+/**
+ * Deixa a receita no formato atual: textos antigos (um por corte, em slot.text) viram blocos da faixa de texto.
+ */
+export function normalizeRecipe(r: Recipe): Recipe {
+  const texts = [...(r.texts ?? [])];
+  let changed = !r.texts;
+  const slots = r.slots.map((s) => {
+    if (!s.text?.content) return s;
+    changed = true;
+    texts.push({
+      id: uid(), start: s.start, end: s.end, content: s.text.content, anim: s.text.anim, fromReference: s.text.fromReference,
+      style: { ...DEFAULT_TEXT_STYLE, ...(s.text.y !== undefined ? { y: s.text.y } : {}), ...(s.text.size ? { size: s.text.size } : {}), ...(s.text.color ? { color: s.text.color } : {}) },
+    });
+    const { text: _t, ...rest } = s;
+    return rest as Slot;
+  });
+  return changed ? { ...r, slots, texts } : r;
+}
 
 export const totalDuration = (r: Recipe) => (r.slots.length ? r.slots[r.slots.length - 1].end : 0);
 
@@ -98,7 +120,7 @@ export const useStore = create<State>((set, get) => ({
   },
   setReference: (reference) => set({ reference }),
   setProgress: (label, value) => set({ progress: { label, value } }),
-  setRecipe: (recipe) => set({ recipe, past: [], future: [] }),
+  setRecipe: (recipe) => set({ recipe: normalizeRecipe(recipe), past: [], future: [] }),
   commit: (fn) => {
     const prev = get().recipe;
     const next = fn(prev);
@@ -124,15 +146,17 @@ export const useStore = create<State>((set, get) => ({
   addScenes: (s) => set({ scenes: [...get().scenes, ...s] }),
   toggleScene: (id) => set({ scenes: get().scenes.map((s) => (s.id === id ? { ...s, enabled: !s.enabled } : s)) }),
   setBrief: (brief) => set({ brief }),
-  reset: () => set({ projectId: undefined, projectName: '', people: [], picking: false, pickSceneId: undefined, clips: [], scenes: [], reference: undefined, selectedSlotId: undefined, selectedOverlayId: undefined, time: 0, playing: false, past: [], future: [], audio: { kind: 'none' } }),
+  reset: () => set({ projectId: undefined, projectName: '', people: [], picking: false, pickSceneId: undefined, clips: [], scenes: [], reference: undefined, selectedSlotId: undefined, selectedOverlayId: undefined, selectedTextId: undefined, time: 0, playing: false, past: [], future: [], audio: { kind: 'none' } }),
   setAudio: (audio) => set({ audio }),
-  select: (selectedSlotId) => set({ selectedSlotId, selectedOverlayId: selectedSlotId ? undefined : get().selectedOverlayId }),
+  select: (selectedSlotId) => set({ selectedSlotId, selectedOverlayId: selectedSlotId ? undefined : get().selectedOverlayId, selectedTextId: selectedSlotId ? undefined : get().selectedTextId }),
   setLeftTab: (leftTab) => set({ leftTab }),
   setTime: (time) => set({ time }),
   setPlaying: (playing) => set({ playing }),
   setExporting: (exporting) => set({ exporting }),
   setPreviewOverlay: (previewOverlay) => set({ previewOverlay }),
-  selectOverlay: (selectedOverlayId) => set({ selectedOverlayId, selectedSlotId: selectedOverlayId ? undefined : get().selectedSlotId }),
+  selectOverlay: (selectedOverlayId) => set({ selectedOverlayId, selectedSlotId: selectedOverlayId ? undefined : get().selectedSlotId, selectedTextId: selectedOverlayId ? undefined : get().selectedTextId }),
+  selectText: (selectedTextId) => set({ selectedTextId, selectedSlotId: selectedTextId ? undefined : get().selectedSlotId, selectedOverlayId: selectedTextId ? undefined : get().selectedOverlayId }),
+  updateText: (id, patch) => get().commit((r) => ({ ...r, texts: (r.texts ?? []).map((x) => (x.id === id ? { ...x, ...patch, style: { ...x.style, ...(patch.style ?? {}) } } : x)) })),
   setAiOpen: (aiOpen) => set({ aiOpen }),
   aiOpen: false,
   people: [],
