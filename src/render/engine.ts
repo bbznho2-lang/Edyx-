@@ -67,6 +67,36 @@ export class Engine {
   // travadinha: quadro segurado
   private stutter = document.createElement('canvas');
   private stutterKey = '';
+  /** Últimos dois quadros de cada deck, com o tempo de cada um (pra câmera lenta suave). */
+  private tracks = new WeakMap<HTMLVideoElement, { a: HTMLCanvasElement; b: HTMLCanvasElement; ta: number; tb: number; n: number; on: boolean; want: boolean }>();
+  /** Liga (ou desliga) a captura de quadros de um deck. Usa requestVideoFrameCallback: avisa a cada quadro novo do vídeo. */
+  private track(v: HTMLVideoElement, want: boolean) {
+    let tr = this.tracks.get(v);
+    if (!want) { if (tr) tr.want = false; return undefined; }
+    if (!('requestVideoFrameCallback' in v)) return undefined;
+    if (!tr) {
+      tr = { a: document.createElement('canvas'), b: document.createElement('canvas'), ta: -1, tb: -1, n: 0, on: false, want: true };
+      this.tracks.set(v, tr);
+    }
+    tr.want = true;
+    if (!tr.on) {
+      tr.on = true;
+      tr.n = 0;
+      const t2 = tr;
+      const cb = (_now: number, meta: { mediaTime: number }) => {
+        if (!t2.want) { t2.on = false; return; }
+        const k = Math.min(1, 1920 / Math.max(v.videoWidth, v.videoHeight));
+        const w = Math.round(v.videoWidth * k), h = Math.round(v.videoHeight * k);
+        const old = t2.a; t2.a = t2.b; t2.b = old; // o mais novo vira o anterior
+        if (t2.b.width !== w || t2.b.height !== h) { t2.b.width = w; t2.b.height = h; }
+        t2.b.getContext('2d')!.drawImage(v, 0, 0, w, h);
+        t2.ta = t2.tb; t2.tb = meta.mediaTime; t2.n++;
+        (v as any).requestVideoFrameCallback(cb);
+      };
+      (v as any).requestVideoFrameCallback(cb);
+    }
+    return tr;
+  }
   private chans = [document.createElement('canvas'), document.createElement('canvas'), document.createElement('canvas')];
   audioEl?: HTMLAudioElement;
   /**
@@ -428,28 +458,40 @@ export class Engine {
       const s = Math.max(W / clip.width, H / clip.height) * fr.zoom;
       const dw = clip.width * s, dh = clip.height * s;
       const panX = (-fr.x * Math.max(0, dw - W)) / 2, panY = (-fr.y * Math.max(0, dh - H)) / 2;
-      ctx.save();
-      ctx.translate(W / 2 + dx + panX, H / 2 + dy + panY);
-      if (rot) ctx.rotate(rot);
-      ctx.scale(scale * flip, scale);
-      ctx.drawImage(src, -dw / 2, -dh / 2, dw, dh);
-      // bordas espelhadas (como o "Motion Tile" do After Effects): nada de borda preta ao deslizar, girar ou afastar
-      if (tile) {
-        for (let gx = -1; gx <= 1; gx++) for (let gy = -1; gy <= 1; gy++) {
-          if (!gx && !gy) continue;
-          ctx.save();
-          ctx.translate(gx * dw, gy * dh);
-          ctx.scale(gx ? -1 : 1, gy ? -1 : 1);
-          ctx.drawImage(src, -dw / 2, -dh / 2, dw, dh);
-          ctx.restore();
+      const paint = (img: CanvasImageSource, alpha: number) => {
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(W / 2 + dx + panX, H / 2 + dy + panY);
+        if (rot) ctx.rotate(rot);
+        ctx.scale(scale * flip, scale);
+        ctx.drawImage(img, -dw / 2, -dh / 2, dw, dh);
+        // bordas espelhadas (como o "Motion Tile" do After Effects): nada de borda preta ao deslizar, girar ou afastar
+        if (tile) {
+          for (let gx = -1; gx <= 1; gx++) for (let gy = -1; gy <= 1; gy++) {
+            if (!gx && !gy) continue;
+            ctx.save();
+            ctx.translate(gx * dw, gy * dh);
+            ctx.scale(gx ? -1 : 1, gy ? -1 : 1);
+            ctx.drawImage(img, -dw / 2, -dh / 2, dw, dh);
+            ctx.restore();
+          }
         }
-      }
-      ctx.restore();
-      ctx.filter = 'none';
-      // câmera lenta suave e rastro: misturam o quadro atual com os anteriores
+        ctx.restore();
+      };
+      // câmera lenta suave: entre um quadro e o próximo do vídeo, a imagem vai se transformando aos poucos
+      // (interpolação por mistura de quadros), em vez de ficar parada e pular
       const inst = sourceTime(slot, clip, local).instRate;
+      const tr = this.track(v, !!slot.smooth && inst < 0.95 && slot.effect !== 'stutter');
+      const gap = tr ? tr.tb - tr.ta : 0;
+      if (tr && this.playing && tr.n >= 2 && gap > 0.005 && gap < 0.1 && Math.abs(v.currentTime - tr.tb) < 0.2) {
+        const phase = clamp((v.currentTime - tr.tb) / gap, 0, 1);
+        paint(tr.a, 1);
+        if (phase > 0.01) paint(tr.b, phase);
+      } else {
+        paint(src, 1);
+      }
+      ctx.filter = 'none';
       if (slot.effect === 'echo') this.blend(slot.id, t, clamp(0.55 * I, 0.15, 0.8));
-      else if (slot.smooth && inst < 0.95) this.blend(slot.id, t, Math.min(0.6, 0.75 - inst * 0.5));
       else this.blendKey = '';
     } else {
       ctx.filter = 'none';
