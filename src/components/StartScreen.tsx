@@ -1,6 +1,9 @@
 import { useRef, useState } from 'react';
 import { useStore } from '../store';
-import { assignScenes, buildRecipe, detectBeats, detectCuts, detectScenes, readClip, recipeFromBpm } from '../analysis/analyze';
+import { assignScenes, buildRecipe, detectBeats, detectScenes, readClip, recipeFromBpm, scanVideo } from '../analysis/analyze';
+import { hasAI } from '../ai';
+import { applyBrief } from '../brief';
+import { AiModal, BriefBox } from './Brief';
 import { ASPECTS, type Aspect, type Clip, type Scene } from '../types';
 import { Logo } from './Logo';
 import { IconCheck, IconMoon, IconSun, IconUpload } from './Icons';
@@ -33,6 +36,16 @@ function Drop({ multiple, onFiles, children }: { multiple?: boolean; onFiles: (f
 
 const mb = (f: File) => `${(f.size / 1e6).toFixed(0)} MB`;
 
+export function AiButton() {
+  useStore((s) => s.aiOpen);
+  const on = hasAI();
+  return (
+    <button className={`btn small ${on ? '' : 'ghost'}`} onClick={() => useStore.getState().setAiOpen(true)} title="IA do Edyx">
+      <span className={`dot${on ? ' on' : ''}`} /> IA {on ? 'ligada' : 'desligada'}
+    </button>
+  );
+}
+
 export function StartScreen() {
   const s = useStore();
   const [ref, setRef] = useState<File>();
@@ -49,16 +62,21 @@ export function StartScreen() {
     try {
       // 1. a referência: onde corta e onde batem as batidas
       const refUrl = URL.createObjectURL(ref);
-      const { cuts, duration } = await detectCuts(refUrl, (p) => s.setProgress('Lendo os cortes do edit de referência…', p * 0.3));
+      const ai = hasAI();
+      const { samples: refSamples, duration } = await scanVideo(refUrl, (p) => s.setProgress('Lendo os cortes do edit de referência…', p * 0.25), {
+        step: 1 / 15,
+        // com IA, guarda quadros da referência pra ela ler os efeitos de cada corte
+        keep: ai ? () => ({ w: 216, h: 384 }) : undefined,
+      });
       if (duration > 180) throw new Error('O edit de referência pode ter até 3 minutos.');
-      s.setProgress('Ouvindo as batidas da música…', 0.32);
+      s.setProgress('Ouvindo as batidas da música…', 0.27);
       const { beats, bpm: foundBpm } = await detectBeats(ref);
 
       // 2. as cenas da série: corta cada vídeo nos pontos de troca de plano
       const clips: Clip[] = [];
       const scenes: Scene[] = [];
       for (let i = 0; i < sources.length; i++) {
-        const base = 0.35 + (0.6 * i) / sources.length, span = 0.6 / sources.length;
+        const base = 0.3 + (0.5 * i) / sources.length, span = 0.5 / sources.length;
         s.setProgress(`Abrindo ${sources[i].name}…`, base);
         const clip = await readClip(sources[i]);
         clips.push(clip);
@@ -68,13 +86,20 @@ export function StartScreen() {
       if (!scenes.length) throw new Error('Não encontrei cenas nos vídeos enviados. Tente vídeos mais longos.');
 
       // 3. a receita copia o edit; só a imagem vem das suas cenas
-      s.setProgress('Montando o edit com as suas cenas…', 0.97);
-      const recipe = buildRecipe(cuts, duration, beats, foundBpm, aspect);
+      s.setProgress('Montando o edit com as suas cenas…', 0.82);
+      const recipe = buildRecipe(refSamples, duration, beats, foundBpm, aspect);
       recipe.slots = assignScenes(recipe.slots, scenes);
       s.setReference({ name: ref.name, url: refUrl, duration });
       s.addClips(clips);
       s.addScenes(scenes);
       s.setRecipe(recipe);
+      // 4. o pedido: slowed, cor e, com IA, personagens e efeitos da referência
+      try {
+        const report = await applyBrief({ refFrames: ai ? refSamples.filter((x) => x.frame) : undefined, onProgress: (label, p) => s.setProgress(label, 0.82 + p * 0.17) });
+        s.setNotice(report);
+      } catch (e: any) {
+        s.setNotice([`A IA não funcionou agora (${e?.message ?? 'erro'}). O edit foi montado sem ela.`]);
+      }
       s.setAudio(beats.length ? { kind: 'reference' } : { kind: 'none' });
       s.setLeftTab('scenes');
       s.setScreen('editor');
@@ -100,7 +125,7 @@ export function StartScreen() {
           <div className="progress" role="progressbar" aria-valuenow={Math.round(s.progress.value * 100)} aria-valuemin={0} aria-valuemax={100}>
             <div style={{ width: `${s.progress.value * 100}%` }} />
           </div>
-          <p className="hint">Episódios longos levam alguns minutos. Tudo acontece no seu aparelho: nenhum vídeo é enviado.</p>
+          <p className="hint">Os vídeos são lidos no seu aparelho. Com a IA ligada, só alguns quadros pequenos vão pra ela.</p>
         </div>
       </div>
     );
@@ -110,8 +135,9 @@ export function StartScreen() {
     <div className="start">
       <div className="start-top">
         <Logo size={26} />
-        <ThemeToggle />
+        <div className="row"><AiButton /><ThemeToggle /></div>
       </div>
+      <AiModal />
       <main className="setup">
         <div className="setup-intro">
           <Logo size={64} animate />
@@ -152,12 +178,7 @@ export function StartScreen() {
           <div className="setup-num">3</div>
           <div className="setup-body">
             <h2 id="s3">Seu edit</h2>
-            <div className="field">
-              <label htmlFor="brief">Descreva o edit que você quer</label>
-              <textarea id="brief" rows={3} value={s.brief} onChange={(e) => s.setBrief(e.target.value)}
-                placeholder="Ex.: edit do Tom, só cenas dele sozinho, clima triste, sem cenas com legenda" />
-              <span className="hint">Fica salvo no projeto. No editor, a aba Cenas mostra todas as cenas pra você tirar as que não quer.</span>
-            </div>
+            <BriefBox />
             <div className="field">
               <span className="lbl">Formato do quadro</span>
               <div className="aspects">

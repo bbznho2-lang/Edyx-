@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { totalDuration, useStore } from '../store';
+import { totalDuration, useStore, uid } from '../store';
 import { sourceTime, slotAt } from '../render/engine';
 import { overlayById } from '../render/overlays';
 import { seekTo } from '../render/engineRef';
@@ -25,6 +25,8 @@ export function Timeline() {
   const [dropId, setDropId] = useState<string>();
   const inner = useRef<HTMLDivElement>(null);
   const resizing = useRef(false);
+  const [ovOver, setOvOver] = useState(false);
+  const selOv = useStore((s) => s.selectedOverlayId);
   const dur = totalDuration(recipe);
   const width = Math.max(dur * pps + 40, 300);
 
@@ -97,10 +99,53 @@ export function Timeline() {
       });
     }
     if (clip) st.updateSlot(id, { clipId: clip, clipOffset: 0, clipEnd: undefined, sceneId: undefined });
-    if (ov) st.updateSlot(id, { overlay: { id: ov, opacity: slot?.overlay?.opacity ?? 0.8 } });
+    if (ov && slot) addOverlay(ov, slot.start, slot.end);
     if (fx) st.updateSlot(id, { effect: fx as any });
     st.select(id);
     if (slot) seekTo(slot.start + 0.01);
+  }
+
+  function addOverlay(overlayId: string, start: number, end: number) {
+    const st = useStore.getState();
+    const item = { id: uid(), overlayId, start: Math.max(0, start), end: Math.min(dur, end), opacity: 0.8 };
+    if (item.end - item.start < 0.1) return;
+    st.commit((r) => ({ ...r, overlays: [...r.overlays, item] }));
+    st.selectOverlay(item.id);
+  }
+
+  /** Move ou estica um bloco de overlay (como no CapCut). mode: mover, borda esquerda ou borda direita. */
+  function dragOverlay(e: React.PointerEvent, id: string, mode: 'move' | 'left' | 'right') {
+    e.stopPropagation();
+    e.preventDefault();
+    const st = useStore.getState();
+    st.selectOverlay(id);
+    const before = st.recipe;
+    const it = before.overlays.find((o) => o.id === id)!;
+    const x0 = e.clientX;
+    const snap = (t: number) => {
+      const marks = [...before.slots.map((s) => s.start), dur, ...before.beats];
+      const near = marks.find((m) => Math.abs(m - t) * pps < 7);
+      return near ?? t;
+    };
+    const move = (ev: PointerEvent) => {
+      const dt = (ev.clientX - x0) / pps;
+      let { start, end } = it;
+      if (mode === 'move') {
+        const len = it.end - it.start;
+        start = Math.max(0, Math.min(dur - len, snap(it.start + dt)));
+        end = start + len;
+      } else if (mode === 'left') start = Math.max(0, Math.min(it.end - 0.15, snap(it.start + dt)));
+      else end = Math.min(dur, Math.max(it.start + 0.15, snap(it.end + dt)));
+      useStore.setState({ recipe: { ...before, overlays: before.overlays.map((o) => (o.id === id ? { ...o, start, end } : o)) } });
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      const s = useStore.getState();
+      if (s.recipe !== before) useStore.setState({ past: [...s.past, before], future: [] });
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
   }
 
   function snapAll() {
@@ -176,17 +221,42 @@ export function Timeline() {
             })}
           </div>
 
-          <div className="track-label" style={{ marginTop: 6 }}>Overlay e texto</div>
-          <div className="track small">
-            {recipe.slots.map((s) => {
-              const ov = overlayById(s.overlay?.id);
-              const label = [ov?.name, s.text?.content && `“${s.text.content}”`].filter(Boolean).join(' · ');
-              return label ? (
-                <button key={s.id} className="ov-bar" style={{ left: s.start * pps, width: Math.max(6, (s.end - s.start) * pps - 3) }}
-                  onClick={() => { useStore.getState().select(s.id); seekTo(s.start + 0.01); }}>{label}</button>
-              ) : null;
-            })}
+          <div className="track-label" style={{ marginTop: 6 }}>Overlays · arraste da biblioteca pra cá</div>
+          <div className={`track ov-track${ovOver ? ' drop-over' : ''}`}
+            onPointerDown={(e) => { if (e.target === e.currentTarget) { useStore.getState().selectOverlay(undefined); scrub(e); } }}
+            onDragOver={(e) => { e.preventDefault(); setOvOver(true); }}
+            onDragLeave={() => setOvOver(false)}
+            onDrop={(e) => {
+              e.preventDefault(); setOvOver(false);
+              const ov = e.dataTransfer.getData('edyx/overlay');
+              if (!ov) return;
+              const t = Math.max(0, xToT(e.clientX));
+              addOverlay(ov, t, t + 2);
+            }}>
+            {recipe.overlays.map((o) => (
+              <div key={o.id} className={`ov-item${selOv === o.id ? ' sel' : ''}`}
+                style={{ left: o.start * pps, width: Math.max(10, (o.end - o.start) * pps - 2) }}
+                onPointerDown={(e) => dragOverlay(e, o.id, 'move')}
+                role="button" tabIndex={0} aria-label={`Overlay ${overlayById(o.overlayId)?.name}`}
+                onKeyDown={(e) => e.key === 'Enter' && useStore.getState().selectOverlay(o.id)}>
+                <span className="ov-edge l" onPointerDown={(e) => dragOverlay(e, o.id, 'left')} />
+                <span className="ov-name">{overlayById(o.overlayId)?.name}</span>
+                <span className="ov-edge r" onPointerDown={(e) => dragOverlay(e, o.id, 'right')} />
+              </div>
+            ))}
           </div>
+
+          {recipe.slots.some((s) => s.text?.content) && (
+            <>
+              <div className="track-label" style={{ marginTop: 6 }}>Texto</div>
+              <div className="track small">
+                {recipe.slots.map((s) => s.text?.content ? (
+                  <button key={s.id} className="ov-bar" style={{ left: s.start * pps, width: Math.max(6, (s.end - s.start) * pps - 3) }}
+                    onClick={() => { useStore.getState().select(s.id); seekTo(s.start + 0.01); }}>“{s.text.content}”</button>
+                ) : null)}
+              </div>
+            </>
+          )}
 
           <div className="playhead" style={{ left: time * pps }} />
         </div>

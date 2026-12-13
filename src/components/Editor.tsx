@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useStore, type LeftTab } from '../store';
 import { Logo } from './Logo';
-import { ThemeToggle } from './StartScreen';
+import { AiButton, ThemeToggle } from './StartScreen';
+import { AiModal } from './Brief';
 import { Preview } from './Preview';
 import { Timeline } from './Timeline';
 import { Inspector, splitAt, deleteSlot } from './Inspector';
@@ -19,6 +20,17 @@ const TABS: { id: LeftTab; name: string; Icon: (p: { size?: number }) => JSX.Ele
   { id: 'audio', name: 'Áudio', Icon: IconAudio },
 ];
 
+function Notice() {
+  const notice = useStore((s) => s.notice);
+  if (!notice.length) return null;
+  return (
+    <div className="notice" role="status">
+      <div>{notice.map((n, i) => <div key={i}>{n}</div>)}</div>
+      <button className="icon-btn" aria-label="Fechar aviso" onClick={() => useStore.getState().setNotice([])}>×</button>
+    </div>
+  );
+}
+
 export function Editor() {
   const tab = useStore((s) => s.leftTab);
   const reference = useStore((s) => s.reference);
@@ -33,6 +45,7 @@ export function Editor() {
       const st = useStore.getState();
       // espaço com um botão focado clicaria nele também: tira o foco antes
       if (e.code === 'Space') { e.preventDefault(); if (el.closest('button')) (el as HTMLElement).blur(); st.setPlaying(!st.playing); }
+      else if ((e.key === 'Delete' || e.key === 'Backspace') && st.selectedOverlayId) { e.preventDefault(); const id = st.selectedOverlayId; st.commit((r) => ({ ...r, overlays: r.overlays.filter((o) => o.id !== id) })); st.selectOverlay(undefined); }
       else if ((e.key === 'Delete' || e.key === 'Backspace') && st.selectedSlotId) { e.preventDefault(); deleteSlot(st.selectedSlotId); }
       else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? st.redo() : st.undo(); }
       else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); st.redo(); }
@@ -60,6 +73,7 @@ export function Editor() {
             {ASPECTS.map((a) => <option key={a.id} value={a.id}>{a.id} · {a.name}</option>)}
           </select>
         </label>
+        <AiButton />
         <ThemeToggle />
         <button className="btn primary" onClick={() => setExporting(true)}><IconExport size={18} /> Exportar</button>
       </header>
@@ -78,6 +92,8 @@ export function Editor() {
       </div>
       <Timeline />
       {exporting && <ExportModal onClose={() => setExporting(false)} />}
+      <AiModal />
+      <Notice />
       {leaving && (
         <div className="modal-back" role="dialog" aria-modal="true" aria-labelledby="leave-title">
           <div className="modal">

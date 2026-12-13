@@ -1,4 +1,4 @@
-import type { Aspect, Clip, EffectId, Recipe, Scene, Slot, TransitionId } from '../types';
+import type { Aspect, Clip, Recipe, Scene, Slot, TransitionId } from '../types';
 import { uid } from '../store';
 
 /** Carrega um vídeo local e espera os metadados. */
@@ -23,44 +23,110 @@ function seek(v: HTMLVideoElement, t: number): Promise<void> {
   });
 }
 
-/** Detecta cortes comparando histogramas de cor de frames pequenos (roda no aparelho). */
-export async function detectCuts(
+/** Uma amostra da varredura: tempo, quanto mudou desde a anterior (0..2), brilho médio (0..1) e, se pedido, o quadro. */
+export type Sample = { t: number; diff: number; luma: number; frame?: string };
+
+const BINS = 16;
+function measure(ctx: CanvasRenderingContext2D, w: number, h: number, prev: Float32Array | null) {
+  const d = ctx.getImageData(0, 0, w, h).data;
+  const hist = new Float32Array(BINS * 3);
+  let lum = 0;
+  for (let i = 0; i < d.length; i += 4) {
+    hist[(d[i] * BINS) >> 8]++;
+    hist[BINS + ((d[i + 1] * BINS) >> 8)]++;
+    hist[2 * BINS + ((d[i + 2] * BINS) >> 8)]++;
+    lum += 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
+  }
+  const n = w * h;
+  let diff = 0;
+  if (prev) { for (let i = 0; i < hist.length; i++) diff += Math.abs(hist[i] - prev[i]); diff /= n * 3; }
+  return { hist, diff, luma: lum / n / 255 };
+}
+
+/**
+ * Varre o vídeo tocando acelerado (até 16x) e lendo cada quadro mostrado. É bem mais rápido que pular
+ * quadro a quadro. Se o navegador não deixar, cai no modo antigo (pular de ponto em ponto).
+ * `keep(t)` diz em quais tempos guardar uma imagem do quadro (miniaturas e quadros pra IA).
+ */
+export async function scanVideo(
   url: string,
   onProgress: (p: number) => void,
-  opts = { fps: 10, threshold: 0.45, minGap: 0.25 },
-): Promise<{ cuts: number[]; duration: number }> {
+  opts: { step?: number; keep?: (t: number, diff: number) => { w: number; h: number; cover?: boolean } | null } = {},
+): Promise<{ samples: Sample[]; duration: number }> {
   const v = await loadVideo(url);
   const duration = v.duration;
+  const step = opts.step ?? 0.1;
   const c = document.createElement('canvas');
   c.width = 64; c.height = 36;
   const ctx = c.getContext('2d', { willReadFrequently: true })!;
-  const BINS = 16;
+  const shot = document.createElement('canvas');
+  const sctx = shot.getContext('2d')!;
+  const samples: Sample[] = [];
   let prev: Float32Array | null = null;
-  const cuts: number[] = [];
-  const step = 1 / opts.fps;
-  for (let t = 0; t < duration; t += step) {
-    await seek(v, t);
+  let lastT = -1;
+
+  const grab = (t: number) => {
     ctx.drawImage(v, 0, 0, c.width, c.height);
-    const d = ctx.getImageData(0, 0, c.width, c.height).data;
-    const h = new Float32Array(BINS * 3);
-    for (let i = 0; i < d.length; i += 4) {
-      h[(d[i] * BINS) >> 8]++;
-      h[BINS + ((d[i + 1] * BINS) >> 8)]++;
-      h[2 * BINS + ((d[i + 2] * BINS) >> 8)]++;
+    const m = measure(ctx, c.width, c.height, prev);
+    prev = m.hist;
+    const s: Sample = { t, diff: m.diff, luma: m.luma };
+    const want = opts.keep?.(t, m.diff);
+    if (want) {
+      shot.width = want.w; shot.height = want.h;
+      const k = want.cover ? Math.max(want.w / v.videoWidth, want.h / v.videoHeight) : Math.min(want.w / v.videoWidth, want.h / v.videoHeight);
+      sctx.fillStyle = '#000'; sctx.fillRect(0, 0, want.w, want.h);
+      sctx.drawImage(v, (want.w - v.videoWidth * k) / 2, (want.h - v.videoHeight * k) / 2, v.videoWidth * k, v.videoHeight * k);
+      s.frame = shot.toDataURL('image/jpeg', 0.7);
     }
-    const n = c.width * c.height;
-    if (prev) {
-      let diff = 0;
-      for (let i = 0; i < h.length; i++) diff += Math.abs(h[i] - prev[i]);
-      diff /= n * 3; // 0..2
-      const last = cuts.length ? cuts[cuts.length - 1] : 0;
-      if (diff > opts.threshold && t - last >= opts.minGap) cuts.push(+t.toFixed(3));
-    }
-    prev = h;
+    samples.push(s);
     onProgress(Math.min(1, t / duration));
+  };
+
+  const rvfc = (v as any).requestVideoFrameCallback?.bind(v);
+  let fast = false;
+  if (rvfc) {
+    try {
+      v.playbackRate = duration > 20 ? 16 : 4;
+      await v.play();
+      fast = true;
+    } catch { fast = false; }
   }
+  if (fast) {
+    await new Promise<void>((resolve) => {
+      const onFrame = (_: number, meta: any) => {
+        const t = meta.mediaTime ?? v.currentTime;
+        if (t - lastT >= step * 0.9) { grab(t); lastT = t; }
+        if (!v.ended) rvfc(onFrame);
+      };
+      rvfc(onFrame);
+      v.addEventListener('ended', () => resolve(), { once: true });
+      // segurança: se o navegador pausar a aba, termina pelo tempo
+      v.addEventListener('pause', () => { if (!v.ended) v.play().catch(() => resolve()); });
+    });
+  } else {
+    for (let t = 0; t < duration; t += step) { await seek(v, t); grab(t); }
+  }
+  v.pause();
   v.src = '';
-  return { cuts, duration };
+  return { samples, duration };
+}
+
+/** Pontos de corte: onde a imagem muda de plano de uma amostra pra outra. */
+export function cutsFrom(samples: Sample[], threshold = 0.42, minGap = 0.25): number[] {
+  const cuts: number[] = [];
+  for (const s of samples) {
+    const last = cuts.length ? cuts[cuts.length - 1] : 0;
+    if (s.diff > threshold && s.t - last >= minGap && s.t > 0.05) cuts.push(+s.t.toFixed(3));
+  }
+  return cuts;
+}
+
+/** Flash branco/preto na troca de corte da referência (quadros quase brancos ou pretos perto do corte). */
+export function flashAt(samples: Sample[], t: number): TransitionId {
+  const near = samples.filter((s) => Math.abs(s.t - t) <= 0.18);
+  if (near.some((s) => s.luma > 0.85)) return 'flash_white';
+  if (near.some((s) => s.luma < 0.04) && samples.some((s) => s.luma > 0.1)) return 'flash_black';
+  return 'cut';
 }
 
 /** Detecta batidas pela energia do áudio e estima o BPM. */
@@ -116,50 +182,39 @@ export async function detectBeats(file: Blob): Promise<{ beats: number[]; bpm?: 
   }
 }
 
-/** Estilo automático: sugere efeito e transição a partir do ritmo de cada corte. */
-function autoStyle(i: number, dur: number): { effect: EffectId; transitionOut: TransitionId } {
-  if (dur < 0.35) return { effect: 'shake', transitionOut: 'flash_white' };
-  if (dur < 0.7) return { effect: i % 2 ? 'zoom_out' : 'zoom_in', transitionOut: i % 3 === 0 ? 'glitch' : 'cut' };
-  const cycle: EffectId[] = ['zoom_in', 'speed_ramp', 'zoom_out', 'rgb_split'];
-  return { effect: cycle[i % cycle.length], transitionOut: i % 2 ? 'blur' : 'cut' };
-}
-
-export function buildRecipe(cuts: number[], duration: number, beats: number[], bpm: number | undefined, aspect: Aspect): Recipe {
+/**
+ * Monta a receita a partir da referência. Não inventa nada: efeito "nenhum" e corte seco,
+ * a não ser o flash que aparece de verdade na troca de corte. A IA (se ativada) completa efeitos e velocidade.
+ */
+export function buildRecipe(samples: Sample[], duration: number, beats: number[], bpm: number | undefined, aspect: Aspect): Recipe {
+  const cuts = cutsFrom(samples);
   let bounds = [0, ...cuts.filter((c) => c > 0.15 && c < duration - 0.15), duration];
   if (bounds.length < 3) {
-    // sem cortes claros: fatia pelas batidas (a cada 2) ou a cada 0,6 s
     const marks = beats.length > 4 ? beats.filter((_, i) => i % 2 === 0) : Array.from({ length: Math.floor(duration / 0.6) }, (_, i) => (i + 1) * 0.6);
     bounds = [0, ...marks.filter((m) => m > 0.2 && m < duration - 0.2), duration];
   }
   const slots: Slot[] = [];
   for (let i = 0; i < bounds.length - 1; i++) {
     const start = bounds[i], end = bounds[i + 1];
-    slots.push({ id: uid(), start, end, clipOffset: 0, intensity: 1, speed: 'auto', ...autoStyle(i, end - start) });
+    const transitionOut = i < bounds.length - 2 ? flashAt(samples, end) : 'cut';
+    slots.push({ id: uid(), start, end, clipOffset: 0, intensity: 1, speed: 'auto', effect: 'none', transitionOut });
   }
-  return { beats, bpm, colorGrade: 'none', aspect, slots };
+  return { beats, bpm, colorGrade: 'none', aspect, slots, overlays: [] };
 }
 
-/** Receita sem referência: slots no ritmo de um BPM escolhido. */
+/** Receita sem referência: cortes no ritmo de um BPM escolhido, sem efeitos. */
 export function recipeFromBpm(bpm: number, seconds: number, aspect: Aspect): Recipe {
   const beat = 60 / bpm;
   const beats = Array.from({ length: Math.floor(seconds / beat) }, (_, i) => +(i * beat).toFixed(3));
   const bounds = beats.filter((_, i) => i % 2 === 0).concat(seconds);
   const slots: Slot[] = [];
   for (let i = 0; i < bounds.length - 1; i++) {
-    const start = bounds[i], end = bounds[i + 1];
-    slots.push({ id: uid(), start, end, clipOffset: 0, intensity: 1, speed: 'auto', ...autoStyle(i, end - start) });
+    slots.push({ id: uid(), start: bounds[i], end: bounds[i + 1], clipOffset: 0, intensity: 1, speed: 'auto', effect: 'none', transitionOut: 'cut' });
   }
-  return { beats, bpm, colorGrade: 'none', aspect, slots };
+  return { beats, bpm, colorGrade: 'none', aspect, slots, overlays: [] };
 }
 
-/** Encaixa os clipes nos slots vazios, em ordem, repetindo se faltar clipe. */
-export function autoAssign(slots: Slot[], clips: Clip[]): Slot[] {
-  if (!clips.length) return slots;
-  let k = 0;
-  return slots.map((s) => (s.clipId ? s : { ...s, clipId: clips[k++ % clips.length].id }));
-}
-
-/** Lê duração, tamanho e miniatura de um clipe do usuário. */
+/** Lê duração, tamanho e miniatura de um vídeo do usuário. */
 export async function readClip(file: File): Promise<Clip> {
   const url = URL.createObjectURL(file);
   const v = await loadVideo(url);
@@ -174,36 +229,31 @@ export async function readClip(file: File): Promise<Clip> {
   return clip;
 }
 
-function thumbOf(v: HTMLVideoElement) {
-  const c = document.createElement('canvas');
-  c.width = 96; c.height = 170;
-  const ctx = c.getContext('2d')!;
-  const k = Math.max(c.width / v.videoWidth, c.height / v.videoHeight);
-  ctx.drawImage(v, (c.width - v.videoWidth * k) / 2, (c.height - v.videoHeight * k) / 2, v.videoWidth * k, v.videoHeight * k);
-  return c.toDataURL('image/jpeg', 0.6);
-}
-
-/** Corta um vídeo da série (episódio ou clipe) em cenas, nos pontos onde a imagem muda de plano. */
+/**
+ * Corta um vídeo da série em cenas num passe só: acha as trocas de plano e já guarda a miniatura
+ * (pra tela) e um quadro maior (pra IA reconhecer personagens) de cada cena.
+ */
 export async function detectScenes(clip: Clip, onProgress: (p: number) => void): Promise<Scene[]> {
-  // vídeos longos: amostra menos quadros por segundo pra não demorar
-  const fps = clip.duration > 600 ? 3 : clip.duration > 120 ? 4 : 8;
-  const { cuts } = await detectCuts(clip.url, (p) => onProgress(p * 0.85), { fps, threshold: 0.42, minGap: 0.6 });
+  const step = clip.duration > 600 ? 0.25 : clip.duration > 120 ? 0.15 : 0.1;
+  // guarda um quadro ~0,4 s depois do início de cada cena (miniatura e imagem pra IA)
+  let lastCut = 0, wantAt = 0.4;
+  const { samples } = await scanVideo(clip.url, onProgress, {
+    step,
+    keep: (t, diff) => {
+      if (diff > 0.42 && t - lastCut >= 0.6) { lastCut = t; wantAt = t + 0.4; }
+      if (t >= wantAt) { wantAt = Infinity; return { w: 320, h: 180 }; }
+      return null;
+    },
+  });
+  const cuts = cutsFrom(samples, 0.42, 0.6);
   const bounds = [0, ...cuts, clip.duration];
-  const raw: { start: number; end: number }[] = [];
-  for (let i = 0; i < bounds.length - 1; i++) {
-    // descarta um pedacinho de cada borda pra não pegar quadro de transição
-    const start = bounds[i] + (i ? 0.12 : 0), end = bounds[i + 1] - 0.12;
-    if (end - start >= 0.6) raw.push({ start, end });
-  }
-  const v = await loadVideo(clip.url);
   const scenes: Scene[] = [];
-  for (let i = 0; i < raw.length; i++) {
-    const r = raw[i];
-    await seek(v, r.start + Math.min(0.6, (r.end - r.start) / 2));
-    scenes.push({ id: uid(), clipId: clip.id, start: +r.start.toFixed(3), end: +r.end.toFixed(3), thumb: thumbOf(v), enabled: true });
-    onProgress(0.85 + 0.15 * (i / raw.length));
+  for (let i = 0; i < bounds.length - 1; i++) {
+    const start = bounds[i] + (i ? 0.12 : 0), end = bounds[i + 1] - 0.12;
+    if (end - start < 0.6) continue;
+    const pick = samples.find((s) => s.frame && s.t >= start && s.t < end);
+    scenes.push({ id: uid(), clipId: clip.id, start: +start.toFixed(3), end: +end.toFixed(3), thumb: pick?.frame ?? clip.thumb, aiFrame: pick?.frame, enabled: true });
   }
-  v.src = '';
   return scenes;
 }
 

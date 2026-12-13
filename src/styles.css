@@ -239,3 +239,20 @@ textarea { width: 100%; border-radius: 10px; border: 1px solid var(--border); ba
 .scene-card.used { border-color: var(--border); }
 .brief-box { border-radius: 12px; padding: 10px 12px; background: var(--bg); border: 1px solid var(--border); font-size: 13px; line-height: 1.5; }
 .topbar select { width: auto; height: 36px; }
+
+/* faixa de overlays (blocos arrastáveis) */
+.ov-track { height: 40px; }
+.ov-track.drop-over { outline: 2px dashed var(--accent); }
+.ov-item { position: absolute; top: 4px; bottom: 4px; border-radius: 7px; background: var(--accent-soft); border: 1.5px solid var(--accent); cursor: grab; display: flex; align-items: center; touch-action: none; user-select: none; }
+.ov-item:active { cursor: grabbing; }
+.ov-item.sel { background: var(--accent); color: var(--accent-ink); }
+.ov-name { flex: 1; min-width: 0; padding: 0 8px; font-size: 11px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.ov-edge { width: 8px; align-self: stretch; cursor: ew-resize; flex: none; }
+.ov-edge.l { border-radius: 6px 0 0 6px; } .ov-edge.r { border-radius: 0 6px 6px 0; }
+.ov-item.sel .ov-edge { background: rgba(0,0,0,0.25); }
+
+.dot { width: 8px; height: 8px; border-radius: 99px; background: var(--muted); display: inline-block; }
+.dot.on { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.linkish { all: unset; color: var(--accent); font-weight: 700; cursor: pointer; text-decoration: underline; }
+.notice { position: fixed; top: 64px; left: 50%; transform: translateX(-50%); z-index: 40; display: flex; gap: 8px; align-items: flex-start; max-width: min(560px, 92vw); padding: 12px 8px 12px 16px; border-radius: 14px; background: var(--surface); border: 1px solid var(--accent); box-shadow: 0 10px 40px rgba(0,0,0,0.35); font-size: 13px; line-height: 1.5; }
+.chips .chip { height: auto; min-height: 28px; padding: 4px 10px; }

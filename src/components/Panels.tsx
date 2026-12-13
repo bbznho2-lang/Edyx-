@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useStore } from '../store';
+import { useStore, uid } from '../store';
 import { assignScenes, detectScenes, placeScene, readClip } from '../analysis/analyze';
 import { OVERLAYS, OVERLAY_CATEGORIES } from '../render/overlays';
 import type { ColorGrade, EffectId, TextAnim, TransitionId } from '../types';
+import { BriefBox } from './Brief';
 import { IconCheck, IconClose, IconMagic, IconSearch, IconUpload } from './Icons';
 
 export const EFFECTS: { id: EffectId; name: string; desc: string }[] = [
@@ -44,7 +45,6 @@ export function ScenesPanel() {
   const clips = useStore((s) => s.clips);
   const slots = useStore((s) => s.recipe.slots);
   const sel = useStore((s) => s.selectedSlotId);
-  const brief = useStore((s) => s.brief);
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState('');
   const inEdit = useMemo(() => new Set(slots.map((s) => s.sceneId)), [slots]);
@@ -91,11 +91,7 @@ export function ScenesPanel() {
       <div className="panel-body"
         onDragOver={(e) => e.preventDefault()}
         onDrop={(e) => { if (e.dataTransfer.files.length) { e.preventDefault(); add(e.dataTransfer.files); } }}>
-        <div className="field">
-          <label htmlFor="brief2">Seu pedido</label>
-          <textarea id="brief2" rows={2} value={brief} placeholder="Ex.: só cenas do Tom, clima triste"
-            onChange={(e) => useStore.getState().setBrief(e.target.value)} />
-        </div>
+        <BriefBox withApply id="brief2" />
         {scenes.length === 0 ? (
           <p className="hint">Adicione episódios ou trechos da série. O Edyx corta em cenas e coloca uma diferente em cada corte do edit.</p>
         ) : (
@@ -153,7 +149,9 @@ export function OverlaysPanel() {
   const [cat, setCat] = useState<(typeof OVERLAY_CATEGORIES)[number]>('Todos');
   const sel = useStore((s) => s.selectedSlotId);
   const slots = useStore((s) => s.recipe.slots);
-  const current = slots.find((s) => s.id === sel)?.overlay?.id;
+  const time = useStore((s) => s.time);
+  const items = useStore((s) => s.recipe.overlays);
+  const active = new Set(items.filter((o) => time >= o.start && time < o.end).map((o) => o.overlayId));
   const list = useMemo(() => {
     const n = q.trim().toLowerCase();
     return OVERLAYS.filter((o) => (cat === 'Todos' || o.category === cat) && (!n || `${o.name} ${o.tags}`.toLowerCase().includes(n)));
@@ -180,20 +178,26 @@ export function OverlaysPanel() {
 
   function apply(id: string) {
     const st = useStore.getState();
-    const target = st.selectedSlotId ?? st.recipe.slots[0]?.id;
-    if (!target) return;
-    if (!st.selectedSlotId) st.select(target);
-    const slot = st.recipe.slots.find((s) => s.id === target);
-    st.updateSlot(target, { overlay: slot?.overlay?.id === id ? undefined : { id, opacity: slot?.overlay?.opacity ?? 0.8 } });
+    const dur = st.recipe.slots.length ? st.recipe.slots[st.recipe.slots.length - 1].end : 0;
+    const slot = st.recipe.slots.find((x) => x.id === st.selectedSlotId);
+    // no corte selecionado; sem seleção, 2 s a partir da agulha
+    const start = slot ? slot.start : st.time;
+    const end = slot ? slot.end : Math.min(dur, st.time + 2);
+    if (end - start < 0.1) return;
+    const item = { id: uid(), overlayId: id, start, end, opacity: 0.8 };
+    st.commit((r) => ({ ...r, overlays: [...r.overlays, item] }));
+    st.selectOverlay(item.id);
   }
   // passar o mouse mostra o overlay no preview, sem aplicar
   function hoverIn(id: string) {
-    const st = useStore.getState();
-    const target = st.selectedSlotId ?? st.recipe.slots.find((s) => st.time >= s.start && st.time < s.end)?.id;
-    if (target) st.setPreviewOverlay({ slotId: target, id });
+    useStore.getState().setPreviewOverlay({ id });
   }
   function applyAll(id: string) {
-    useStore.getState().commit((r) => ({ ...r, slots: r.slots.map((s) => ({ ...s, overlay: { id, opacity: s.overlay?.opacity ?? 0.8 } })) }));
+    const st = useStore.getState();
+    const dur = st.recipe.slots.length ? st.recipe.slots[st.recipe.slots.length - 1].end : 0;
+    const item = { id: uid(), overlayId: id, start: 0, end: dur, opacity: 0.8 };
+    st.commit((r) => ({ ...r, overlays: [...r.overlays, item] }));
+    st.selectOverlay(item.id);
   }
 
   return (
@@ -210,10 +214,10 @@ export function OverlaysPanel() {
         </div>
       </Head>
       <div className="panel-body">
-        <p className="hint">Passe o mouse pra ver no preview. {sel ? 'Clique pra colocar no corte selecionado (clique de novo pra tirar) ou arraste pra qualquer corte.' : 'Selecione um corte na timeline, ou arraste o overlay até ele.'}</p>
+        <p className="hint">Passe o mouse pra ver no preview. <b>Arraste</b> o overlay até a faixa de overlays da timeline, ou clique pra colocar {sel ? 'no corte selecionado' : 'na agulha'}. Na timeline você move e estica o bloco.</p>
         <div className="grid2">
           {list.map((o) => (
-            <div key={o.id} className={`card${current === o.id ? ' active' : ''}`} draggable onDragStart={(e) => e.dataTransfer.setData('edyx/overlay', o.id)}
+            <div key={o.id} className={`card${active.has(o.id) ? ' active' : ''}`} draggable onDragStart={(e) => e.dataTransfer.setData('edyx/overlay', o.id)}
               onMouseEnter={() => hoverIn(o.id)} onMouseLeave={() => useStore.getState().setPreviewOverlay(undefined)}>
               <button style={{ all: 'unset', cursor: 'pointer', display: 'block' }} onClick={() => apply(o.id)} aria-label={`Aplicar ${o.name}`}>
                 <canvas width={90} height={160} ref={(el) => { if (el) refs.current.set(o.id, el); else refs.current.delete(o.id); }} />

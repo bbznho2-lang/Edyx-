@@ -24,7 +24,10 @@ type State = {
   time: number;
   playing: boolean;
   exporting: boolean;
-  previewOverlay?: { slotId: string; id: string };
+  previewOverlay?: { id: string };
+  selectedOverlayId?: string;
+  aiOpen: boolean;
+  notice: string[];
 
   setScreen: (s: Screen) => void;
   toggleTheme: () => void;
@@ -47,7 +50,10 @@ type State = {
   setTime: (t: number) => void;
   setPlaying: (p: boolean) => void;
   setExporting: (e: boolean) => void;
-  setPreviewOverlay: (p?: { slotId: string; id: string }) => void;
+  setPreviewOverlay: (p?: { id: string }) => void;
+  selectOverlay: (id?: string) => void;
+  setAiOpen: (o: boolean) => void;
+  setNotice: (n: string[]) => void;
 };
 
 const initialTheme = (): Theme => {
@@ -64,7 +70,7 @@ export const useStore = create<State>((set, get) => ({
   screen: 'start',
   theme: initialTheme(),
   progress: { label: '', value: 0 },
-  recipe: { beats: [], colorGrade: 'none', aspect: '9:16', slots: [] },
+  recipe: { beats: [], colorGrade: 'none', aspect: '9:16', slots: [], overlays: [] },
   past: [],
   future: [],
   clips: [],
@@ -110,12 +116,17 @@ export const useStore = create<State>((set, get) => ({
   addScenes: (s) => set({ scenes: [...get().scenes, ...s] }),
   toggleScene: (id) => set({ scenes: get().scenes.map((s) => (s.id === id ? { ...s, enabled: !s.enabled } : s)) }),
   setBrief: (brief) => set({ brief }),
-  reset: () => set({ clips: [], scenes: [], reference: undefined, selectedSlotId: undefined, time: 0, playing: false, past: [], future: [], audio: { kind: 'none' } }),
+  reset: () => set({ clips: [], scenes: [], reference: undefined, selectedSlotId: undefined, selectedOverlayId: undefined, time: 0, playing: false, past: [], future: [], audio: { kind: 'none' } }),
   setAudio: (audio) => set({ audio }),
-  select: (selectedSlotId) => set({ selectedSlotId }),
+  select: (selectedSlotId) => set({ selectedSlotId, selectedOverlayId: selectedSlotId ? undefined : get().selectedOverlayId }),
   setLeftTab: (leftTab) => set({ leftTab }),
   setTime: (time) => set({ time }),
   setPlaying: (playing) => set({ playing }),
   setExporting: (exporting) => set({ exporting }),
   setPreviewOverlay: (previewOverlay) => set({ previewOverlay }),
+  selectOverlay: (selectedOverlayId) => set({ selectedOverlayId, selectedSlotId: selectedOverlayId ? undefined : get().selectedSlotId }),
+  setAiOpen: (aiOpen) => set({ aiOpen }),
+  aiOpen: false,
+  notice: [],
+  setNotice: (notice) => set({ notice }),
 }));

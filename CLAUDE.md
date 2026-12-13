@@ -19,6 +19,14 @@ Web app (PWA no futuro) em português do Brasil, com público global. Fluxo:
 - Enquadramento por slot (`frame`: x/y de -1 a 1 e zoom), aplicado no render; formato do quadro em `recipe.aspect`.
 - Export atual: MediaRecorder em tempo real (MP4 no Chrome/Edge, WebM como alternativa).
   Próximo passo: WebCodecs + Mediabunny pra exportar mais rápido que tempo real.
+- Nada de efeito inventado: a receita começa com efeito "none" e corte seco; só entra o flash medido no vídeo,
+  o que a IA leu na referência e o que a pessoa pediu no `brief` (src/brief.ts).
+- Varredura de vídeo (`scanVideo`): toca acelerado (até 16x) com requestVideoFrameCallback e lê os quadros;
+  cai pra busca quadro a quadro se o navegador não deixar.
+- Overlays são blocos na faixa da timeline (`recipe.overlays`), com início e fim próprios (arrastar/esticar).
+- IA (src/ai.ts): modo local com a chave do próprio usuário no localStorage, chamando a API da Anthropic direto
+  do navegador (`anthropic-dangerous-direct-browser-access`). Só pra uso local/teste. No app publicado, trocar
+  `ask()` por uma chamada à edge function do Supabase, com a chave no servidor.
 - Servidor (próximas fases) = só Supabase (Auth, Postgres com RLS, Edge Functions) + Stripe (assinatura mensal,
   trimestral e anual). Chave da Claude API só em secret do Supabase.
 
@@ -43,8 +51,8 @@ exatamente na dobra (top: 50%). Componente: src/components/Logo.tsx (`animate` =
 - src/components/: StartScreen (painel inicial), Editor, Preview (arrastar = enquadrar), Panels (Cenas, Overlays, Efeitos, Texto, Áudio), Inspector, Timeline, ExportModal
 
 ## Próximas fases
-1. Claude API (Haiku) via edge function: identificar efeitos e câmera lenta de cada corte da referência (~40 frames)
-   e escolher as cenas que combinam com o `brief` (ex.: só um personagem). Cache por SHA-256.
+1. Mover a IA (já funciona em modo local: `matchScenes` e `readReference`) pra edge function do Supabase,
+   com cache por SHA-256 e limite por plano.
 2. Login e assinatura (Supabase + Stripe), export 1080p e IA só no pago
 3. Export rápido com WebCodecs + Mediabunny
 4. PWA (vite-plugin-pwa) e depois TWA na Play Store

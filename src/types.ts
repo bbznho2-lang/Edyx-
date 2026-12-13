@@ -12,6 +12,9 @@ export type Aspect = '9:16' | '4:5' | '1:1' | '16:9';
 
 export type SlotOverlay = { id: string; opacity: number };
 
+/** Overlay como bloco na faixa da timeline (estilo CapCut): começa, termina e pode cobrir vários cortes. */
+export type OverlayItem = { id: string; overlayId: string; start: number; end: number; opacity: number };
+
 /** Enquadramento da cena dentro do quadro: x/y de -1 a 1 (posição), zoom a partir de 1. */
 export type Frame = { x: number; y: number; zoom: number };
 
@@ -27,7 +30,6 @@ export type Slot = {
   intensity: number;        // 0 a 2
   speed: 'auto' | number;   // auto = câmera lenta se a cena for curta
   transitionOut: TransitionId;
-  overlay?: SlotOverlay;
   text?: { content: string; anim: TextAnim };
   frame?: Frame;
 };
@@ -38,6 +40,7 @@ export type Recipe = {
   colorGrade: ColorGrade;
   aspect: Aspect;
   slots: Slot[];
+  overlays: OverlayItem[];
 };
 
 export type Clip = {
@@ -57,6 +60,7 @@ export type Scene = {
   start: number;
   end: number;
   thumb: string;
+  aiFrame?: string;  // quadro 320x180 pra IA reconhecer personagens
   enabled: boolean;
 };
 

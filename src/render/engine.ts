@@ -38,7 +38,7 @@ export const slotAt = (r: Recipe, t: number) => {
   return i < 0 ? r.slots.length - 1 : i;
 };
 
-type Snapshot = { recipe: Recipe; clips: Clip[]; audio: AudioSource; referenceUrl?: string; previewOverlay?: { slotId: string; id: string } };
+type Snapshot = { recipe: Recipe; clips: Clip[]; audio: AudioSource; referenceUrl?: string; previewOverlay?: { id: string } };
 
 export class Engine {
   canvas: HTMLCanvasElement;
@@ -247,10 +247,13 @@ export class Engine {
       }
     }
 
-    // overlay do slot
-    const hover = previewOverlay && previewOverlay.slotId === slot.id && !this.playing ? previewOverlay : undefined;
-    const ov = overlayById(hover ? hover.id : slot.overlay?.id);
-    if (ov) ov.draw(ctx, W, H, t, hover ? slot.overlay?.opacity ?? 0.8 : slot.overlay!.opacity);
+    // overlays da faixa (blocos que podem cobrir vários cortes)
+    for (const item of recipe.overlays ?? []) {
+      if (t < item.start || t >= item.end) continue;
+      overlayById(item.overlayId)?.draw(ctx, W, H, t, item.opacity);
+    }
+    // prévia ao passar o mouse na biblioteca
+    if (previewOverlay && !this.playing) overlayById(previewOverlay.id)?.draw(ctx, W, H, t, 0.85);
 
     // texto
     if (slot.text?.content) {

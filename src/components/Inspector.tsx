@@ -33,15 +33,45 @@ export function deleteSlot(id: string) {
   st.select(undefined);
 }
 
+function OverlayInspector({ id }: { id: string }) {
+  const item = useStore((s) => s.recipe.overlays.find((o) => o.id === id));
+  if (!item) return null;
+  const def = overlayById(item.overlayId);
+  const set = (p: Partial<typeof item>) => useStore.getState().commit((r) => ({ ...r, overlays: r.overlays.map((o) => (o.id === id ? { ...o, ...p } : o)) }));
+  return (
+    <aside className="inspector" aria-label="Ajustes do overlay">
+      <div className="panel-head"><h2>Overlay · {def?.name}</h2>
+        <span className="hint">{fmtT(item.start)} → {fmtT(item.end)} ({(item.end - item.start).toFixed(1)} s)</span></div>
+      <div className="panel-body">
+        <div className="field">
+          <label htmlFor="ovop">Força: {Math.round(item.opacity * 100)}%</label>
+          <input id="ovop" type="range" min={0.1} max={1} step={0.05} value={item.opacity} onChange={(e) => set({ opacity: +e.target.value })} />
+        </div>
+        <p className="hint">Na timeline: arraste o bloco pra mover e puxe as bordas pra mudar quanto tempo ele fica. Ele gruda nos cortes e nas batidas.</p>
+        <div className="row" style={{ flexWrap: 'wrap' }}>
+          <button className="btn small" onClick={() => {
+            const st = useStore.getState();
+            const dup = { ...item, id: uid(), start: item.end, end: Math.min(item.end + (item.end - item.start), st.recipe.slots[st.recipe.slots.length - 1]?.end ?? item.end) };
+            if (dup.end - dup.start > 0.1) st.commit((r) => ({ ...r, overlays: [...r.overlays, dup] }));
+          }}>Duplicar</button>
+          <button className="btn small" onClick={() => { useStore.getState().commit((r) => ({ ...r, overlays: r.overlays.filter((o) => o.id !== id) })); useStore.getState().selectOverlay(undefined); }}><IconTrash size={16} /> Apagar</button>
+        </div>
+      </div>
+    </aside>
+  );
+}
+
 export function Inspector() {
   const slots = useStore((s) => s.recipe.slots);
   const selId = useStore((s) => s.selectedSlotId);
   const clips = useStore((s) => s.clips);
   const scenes = useStore((s) => s.scenes);
   const time = useStore((s) => s.time);
+  const selOv = useStore((s) => s.selectedOverlayId);
   const i = slots.findIndex((s) => s.id === selId);
   const slot = slots[i];
 
+  if (selOv) return <OverlayInspector id={selOv} />;
   if (!slot) {
     return (
       <aside className="inspector" aria-label="Ajustes">
@@ -61,7 +91,6 @@ export function Inspector() {
   const info = clip ? sourceTime(slot, clip, 0) : null;
   const avail = info?.avail ?? 0;
   const rateShown = info?.rateValue ?? 1;
-  const ov = overlayById(slot.overlay?.id);
   const lo = scene ? scene.start : 0;
   const hi = scene ? Math.max(scene.start, scene.end - 0.3) : clip ? Math.max(0, clip.duration - 0.2) : 0;
   const fr = slot.frame ?? { x: 0, y: 0, zoom: 1 };
@@ -150,18 +179,8 @@ export function Inspector() {
 
         <div className="field">
           <span className="lbl">Overlay</span>
-          {ov ? (
-            <>
-              <div className="row" style={{ justifyContent: 'space-between' }}>
-                <b>{ov.name}</b>
-                <button className="btn small" onClick={() => set({ overlay: undefined })}>Tirar</button>
-              </div>
-              <label htmlFor="ovop">Força: {Math.round(slot.overlay!.opacity * 100)}%</label>
-              <input id="ovop" type="range" min={0.1} max={1} step={0.05} value={slot.overlay!.opacity} onChange={(e) => set({ overlay: { ...slot.overlay!, opacity: +e.target.value } })} />
-            </>
-          ) : (
-            <button className="btn" onClick={() => useStore.getState().setLeftTab('overlays')}>Escolher overlay</button>
-          )}
+          <p className="hint">Overlays ficam na própria faixa da timeline: arraste da biblioteca e estique o bloco pelo tempo que quiser.</p>
+          <button className="btn" onClick={() => useStore.getState().setLeftTab('overlays')}>Abrir overlays</button>
         </div>
 
         <div className="field">

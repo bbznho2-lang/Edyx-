@@ -1,0 +1,89 @@
+// O pedido da pessoa ("brief"): sugestões de prompt e como o Edyx aplica o que foi pedido.
+import { useStore } from './store';
+import { assignScenes } from './analysis/analyze';
+import { hasAI, matchScenes, readReference } from './ai';
+import type { Sample } from './analysis/analyze';
+import type { ColorGrade } from './types';
+
+/** Prompts recomendados: frases que o Edyx entende com precisão. */
+export const PROMPT_SUGGESTIONS: { label: string; text: string; needsAI?: boolean }[] = [
+  { label: 'Só um personagem', text: 'Só cenas do personagem: [descreva a aparência, ex.: homem de terno, sem barba, cabelo castanho]', needsAI: true },
+  { label: 'Slowed', text: 'Câmera lenta (slowed) em todos os cortes' },
+  { label: 'Igual à referência', text: 'Igual à referência, sem efeitos a mais' },
+  { label: 'Close no rosto', text: 'Priorizar cenas com close no rosto', needsAI: true },
+  { label: 'Sem legenda', text: 'Sem cenas com legenda ou texto na tela', needsAI: true },
+  { label: 'Clima triste', text: 'Cenas escuras e tristes', needsAI: true },
+  { label: 'Casal', text: 'Só cenas com o casal junto: [descreva os dois]', needsAI: true },
+  { label: 'Preto e branco', text: 'Preto e branco' },
+];
+
+/** O que dá pra entender do pedido sem IA. */
+export function readBrief(brief: string) {
+  const b = brief.toLowerCase();
+  const speed = /slowed|c[aâ]mera lenta|slow ?mo|lentinh|bem lento|devagar/.test(b) ? 0.5 : /acelerad|r[aá]pido|speed ?up/.test(b) ? 1.5 : undefined;
+  const grade: ColorGrade | undefined = /preto e branco|p&b|p\/b|black and white/.test(b) ? 'bw'
+    : /vintage|antig|retr[oô]/.test(b) ? 'vintage' : /cinema|cinematogr/.test(b) ? 'teal_orange' : undefined;
+  const plain = /igual [aà] refer|sem efeito/.test(b);
+  const visual = /personag|homem|mulher|menin|garot|barba|cabel|loir|moren|ruiv|roupa|terno|vestido|close|rosto|plano|casal|beij|chor|sorri|sozinh|escur|triste|feliz|legenda|texto|noite|chuva|olhar|só cenas|sem cenas/.test(b);
+  return { speed, grade, plain, visual };
+}
+
+export type ApplyReport = string[];
+
+/**
+ * Aplica o pedido no edit: regras simples (slowed, cor) sempre; com a IA ligada, também escolhe as cenas
+ * que combinam com o pedido e copia efeitos e velocidade de cada corte da referência.
+ */
+export async function applyBrief(opts: { refFrames?: Sample[]; onProgress?: (label: string, p: number) => void } = {}): Promise<ApplyReport> {
+  const st = useStore.getState();
+  const brief = st.brief.trim();
+  const r = readBrief(brief);
+  const report: ApplyReport = [];
+  const progress = opts.onProgress ?? (() => {});
+
+  // 1. copiar efeitos e velocidade da referência, corte a corte (IA)
+  if (hasAI() && opts.refFrames?.length && !r.plain) {
+    progress('A IA está lendo os efeitos do edit de referência…', 0);
+    const read = await readReference(st.recipe.slots, opts.refFrames, (p) => progress('A IA está lendo os efeitos do edit de referência…', p * 0.5));
+    useStore.getState().setRecipe({
+      ...useStore.getState().recipe,
+      slots: useStore.getState().recipe.slots.map((s, i) => ({
+        ...s,
+        effect: read[i]?.effect ?? s.effect,
+        speed: read[i]?.speed ?? s.speed,
+        // flash que foi medido no vídeo vale mais que a opinião da IA
+        transitionOut: s.transitionOut !== 'cut' ? s.transitionOut : read[i]?.transitionOut ?? s.transitionOut,
+      })),
+    });
+    const fx = read.filter((x) => x.effect !== 'none').length, slow = read.filter((x) => x.speed === 0.5).length;
+    report.push(`Referência copiada: ${fx} cortes com efeito e ${slow} com câmera lenta.`);
+  }
+
+  // 2. escolher as cenas que combinam com o pedido (IA)
+  if (brief && r.visual) {
+    if (hasAI()) {
+      const scenes = useStore.getState().scenes;
+      const keep = await matchScenes(brief, scenes, (p) => progress('A IA está escolhendo as cenas do seu pedido…', 0.5 + p * 0.5));
+      if (keep.size) {
+        useStore.setState({ scenes: scenes.map((s) => ({ ...s, enabled: keep.has(s.id) })) });
+        report.push(`${keep.size} de ${scenes.length} cenas combinam com o seu pedido.`);
+      } else {
+        report.push('Nenhuma cena combinou com o pedido. Deixei todas marcadas: descreva o personagem com mais detalhes.');
+      }
+    } else {
+      report.push('Seu pedido fala de personagem ou de como as cenas são. Pra isso o Edyx precisa da IA: ative no botão IA, no topo.');
+    }
+  }
+
+  // 3. regras que não precisam de IA
+  const cur = useStore.getState();
+  let slots = assignScenes(cur.recipe.slots.map((s) => ({ ...s, sceneId: undefined })), cur.scenes);
+  if (r.speed) { slots = slots.map((s) => ({ ...s, speed: r.speed! })); report.push(r.speed < 1 ? 'Câmera lenta (0,5x) em todos os cortes.' : 'Cortes acelerados (1,5x).'); }
+  if (r.plain) { slots = slots.map((s) => ({ ...s, effect: 'none' })); report.push('Sem efeitos a mais: só os cortes e o ritmo da referência.'); }
+  const grade = r.grade ?? cur.recipe.colorGrade;
+  if (r.grade) report.push(`Cor: ${r.grade === 'bw' ? 'preto e branco' : r.grade === 'vintage' ? 'vintage' : 'cinema'}.`);
+  cur.commit((rec) => ({ ...rec, slots, colorGrade: grade }));
+  progress('Pronto', 1);
+  if (!report.length) report.push('Cenas distribuídas de novo.');
+  return report;
+}
