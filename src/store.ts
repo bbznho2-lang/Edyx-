@@ -5,7 +5,7 @@ export const uid = () => Math.random().toString(36).slice(2, 10);
 
 type Theme = 'dark' | 'light';
 type Screen = 'start' | 'analyzing' | 'editor';
-export type LeftTab = 'scenes' | 'overlays' | 'effects' | 'text' | 'audio';
+export type LeftTab = 'scenes' | 'audio' | 'text' | 'overlays' | 'effects' | 'transitions' | 'filters';
 
 type State = {
   screen: Screen;

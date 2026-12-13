@@ -96,7 +96,7 @@ button { cursor: pointer; }
 .topbar { display: flex; align-items: center; gap: 12px; padding: 0 12px 0 16px; border-bottom: 1px solid var(--border); background: var(--bg); }
 .topbar .spacer { flex: 1; }
 .topbar .proj { color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 30vw; }
-.workspace { display: grid; grid-template-columns: 72px 300px minmax(0, 1fr) 300px; min-height: 0; }
+.workspace { display: grid; grid-template-columns: minmax(300px, 360px) minmax(0, 1fr) 320px; min-height: 0; }
 .rail { display: flex; flex-direction: column; gap: 4px; padding: 8px 6px; border-right: 1px solid var(--border); background: var(--bg); }
 .rail button {
   display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 0; border: 0; border-radius: 10px;
@@ -256,3 +256,57 @@ textarea { width: 100%; border-radius: 10px; border: 1px solid var(--border); ba
 .linkish { all: unset; color: var(--accent); font-weight: 700; cursor: pointer; text-decoration: underline; }
 .notice { position: fixed; top: 64px; left: 50%; transform: translateX(-50%); z-index: 40; display: flex; gap: 8px; align-items: flex-start; max-width: min(560px, 92vw); padding: 12px 8px 12px 16px; border-radius: 14px; background: var(--surface); border: 1px solid var(--accent); box-shadow: 0 10px 40px rgba(0,0,0,0.35); font-size: 13px; line-height: 1.5; }
 .chips .chip { height: auto; min-height: 28px; padding: 4px 10px; }
+
+/* ---------- layout estilo CapCut ---------- */
+.lp-tabs { display: flex; gap: 2px; padding: 6px; border-bottom: 1px solid var(--border); overflow-x: auto; background: var(--bg); flex: none; }
+.lp-tabs button { flex: 1 0 auto; min-width: 46px; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 6px 4px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font-size: 10.5px; font-weight: 600; }
+.lp-tabs button:hover { color: var(--text); background: var(--surface-2); }
+.lp-tabs button[aria-pressed='true'] { color: var(--accent); background: var(--surface-2); }
+.inspector .tabs { display: flex; gap: 2px; background: var(--bg); border-radius: 10px; padding: 3px; }
+.inspector .tabs button { flex: 1; height: 32px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font-size: 12.5px; font-weight: 700; }
+.inspector .tabs button[aria-selected='true'] { background: var(--surface-3); color: var(--text); }
+.stage { gap: 8px; }
+.stage-head { max-width: none; padding: 0 4px; }
+.player-bar { width: 100%; max-width: 720px; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px; font-variant-numeric: tabular-nums; font-size: 13px; color: var(--muted); }
+.player-bar .time b { color: var(--accent); font-weight: 700; }
+.player-bar .ratio { justify-self: end; display: flex; align-items: center; gap: 6px; }
+.player-bar .ratio select { width: auto; height: 32px; font-size: 12px; }
+.player-bar .play { width: 42px; height: 42px; }
+.switch { display: flex; gap: 10px; align-items: flex-start; font-size: 12.5px; cursor: pointer; }
+.switch input { width: 18px; height: 18px; accent-color: var(--accent); margin-top: 1px; flex: none; }
+.switch.big { padding: 10px 12px; border-radius: 12px; background: var(--bg); border: 1px solid var(--border); }
+.curves { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.curve { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 4px; border-radius: 10px; border: 1.5px solid var(--border); background: var(--bg); font-size: 11px; font-weight: 600; }
+.curve svg { width: 100%; height: 30px; }
+.curve path { fill: none; stroke: var(--muted); stroke-width: 2; }
+.curve.active { border-color: var(--accent); }
+.curve.active path { stroke: var(--accent); }
+.grid2.tight { gap: 6px; }
+.chip-card { min-height: 36px; border-radius: 9px; border: 1.5px solid var(--border); background: var(--bg); font-size: 12px; font-weight: 600; }
+.chip-card.active { border-color: var(--accent); background: var(--accent-soft); }
+.fx-thumb { display: block; width: 100%; height: 44px; border-radius: 8px; background: linear-gradient(135deg, var(--surface-3), var(--border)); position: relative; overflow: hidden; }
+.fx-thumb::after { content: ''; position: absolute; inset: 22%; border-radius: 4px; border: 2px solid var(--accent); }
+.fx-zoom_in::after { animation: fxz 1.6s ease-in-out infinite alternate; }
+.fx-zoom_out::after { animation: fxz 1.6s ease-in-out infinite alternate-reverse; }
+.fx-shake::after, .fx-beat_pulse::after { animation: fxs 0.25s linear infinite; }
+.fx-spin_in::after { animation: fxr 1.4s ease-out infinite; }
+.fx-glitch::after, .fx-rgb_split::after, .tr-glitch::after { box-shadow: 3px 0 0 #ff2d55, -3px 0 0 #00e5ff; }
+.fx-blur_in::after, .tr-blur::after { filter: blur(2px); }
+.fx-mirror::after { transform: scaleX(-1); border-left-width: 6px; }
+.fx-none::after { border-style: dashed; }
+.tr-flash_white { background: linear-gradient(90deg, var(--surface-3), #fff, var(--surface-3)); }
+.tr-flash_black { background: linear-gradient(90deg, var(--surface-3), #000, var(--surface-3)); }
+.tr-cut::after { inset: 22% 50% 22% 50%; border-width: 1px; }
+@keyframes fxz { from { transform: scale(0.7); } to { transform: scale(1.25); } }
+@keyframes fxs { 0% { transform: translate(0,0); } 25% { transform: translate(2px,-1px); } 50% { transform: translate(-2px,1px); } 75% { transform: translate(1px,2px); } }
+@keyframes fxr { from { transform: rotate(-30deg) scale(1.3); } to { transform: none; } }
+.filter-sample { display: block; width: 100%; aspect-ratio: 9 / 16; background: linear-gradient(160deg, #e07a3a, #3a7be0 60%, #2a2a2a); }
+.tl-body { display: flex; min-height: 0; }
+.tl-heads { flex: none; width: 92px; padding: 0 0 10px 8px; border-right: 1px solid var(--border); display: flex; flex-direction: column; gap: 6px; }
+.tl-head { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 700; color: var(--muted); padding-left: 4px; }
+.tl-body .tl-scroll { flex: 1; min-width: 0; }
+.tl-body .track { margin-top: 6px; }
+.tl-tools .tl-info { margin-left: 8px; }
+.tl-tools .zoom { margin-left: auto; display: flex; align-items: center; gap: 2px; }
+.tl-tools .zoom input { width: 120px; }
+@media (max-width: 900px) { .tl-heads { width: 64px; } .tl-tools .zoom input { width: 70px; } }

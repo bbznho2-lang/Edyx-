@@ -3,12 +3,13 @@ import { sourceTime } from '../render/engine';
 import { overlayById } from '../render/overlays';
 import { seekTo } from '../render/engineRef';
 import { EFFECTS, TRANSITIONS } from './Panels';
-import { IconFrame, IconSlow, IconSplit, IconTrash } from './Icons';
+import { IconFrame, IconSlow, IconTrash } from './Icons';
+import { useState } from 'react';
+import { CURVES, curvePath, type CurveId } from '../render/speed';
 
 const fmtT = (t: number) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`;
 import type { Slot } from '../types';
 
-const SPEEDS: (Slot['speed'])[] = ['auto', 0.5, 0.75, 1, 1.5, 2];
 
 export function splitAt(id: string, t: number) {
   const st = useStore.getState();
@@ -61,13 +62,84 @@ function OverlayInspector({ id }: { id: string }) {
   );
 }
 
+type Tab = 'video' | 'speed' | 'anim';
+
+/** Velocidade estilo CapCut: Normal (um valor) ou Curva (a velocidade muda ao longo do corte). */
+function SpeedTab({ slot, set }: { slot: Slot; set: (p: Partial<Slot>) => void }) {
+  const clips = useStore((s) => s.clips);
+  const clip = clips.find((c) => c.id === slot.clipId);
+  const mode: 'normal' | 'curve' = slot.curve && slot.curve !== 'none' ? 'curve' : 'normal';
+  const dur = slot.end - slot.start;
+  const info = clip ? sourceTime(slot, clip, 0) : null;
+  const auto = slot.speed === 'auto';
+  const val = auto ? info?.rateValue ?? 1 : (slot.speed as number);
+  // slider em escala log: 0,1x … 4x
+  const toPos = (v: number) => Math.log2(v);
+  const fromPos = (x: number) => Math.round(2 ** x * 100) / 100;
+  return (
+    <>
+      <div className="seg">
+        <button aria-pressed={mode === 'normal'} onClick={() => set({ curve: 'none' })}>Normal</button>
+        <button aria-pressed={mode === 'curve'} onClick={() => set({ curve: slot.curve && slot.curve !== 'none' ? slot.curve : 'suave' })}>Curva</button>
+      </div>
+
+      {mode === 'normal' ? (
+        <div className="field">
+          <label htmlFor="spd">Velocidade: <b>{val.toFixed(2)}x</b>{auto ? ' (automática)' : ''}</label>
+          <input id="spd" type="range" min={-3.32} max={2} step={0.01} value={toPos(val)}
+            onChange={(e) => set({ speed: fromPos(+e.target.value) })} />
+          <div className="row" style={{ justifyContent: 'space-between' }}>
+            <span className="hint">0,1x</span><span className="hint">1x</span><span className="hint">4x</span>
+          </div>
+          <div className="seg">
+            {[0.25, 0.5, 0.75, 1, 1.5, 2].map((v) => <button key={v} aria-pressed={!auto && slot.speed === v} onClick={() => set({ speed: v })}>{v}x</button>)}
+          </div>
+          <label className="switch"><input type="checkbox" checked={auto} onChange={(e) => set({ speed: e.target.checked ? 'auto' : val })} />
+            <span>Automática: fica lenta só se a cena for mais curta que o corte</span></label>
+        </div>
+      ) : (
+        <div className="field">
+          <span className="lbl">Curvas</span>
+          <div className="curves">
+            {CURVES.filter((c) => c.id !== 'none').map((c) => (
+              <button key={c.id} className={`curve${slot.curve === c.id ? ' active' : ''}`} onClick={() => set({ curve: c.id as CurveId })} title={c.desc}>
+                <svg viewBox="0 0 80 36" aria-hidden="true"><path d={curvePath(c.id, 80, 36)} /></svg>
+                <span>{c.name}</span>
+              </button>
+            ))}
+          </div>
+          <p className="hint">{CURVES.find((c) => c.id === slot.curve)?.desc}. A velocidade muda aos poucos, sem tranco.</p>
+          <label htmlFor="spd2">Velocidade média: <b>{val.toFixed(2)}x</b></label>
+          <input id="spd2" type="range" min={-3.32} max={1} step={0.01} value={toPos(val)} onChange={(e) => set({ speed: fromPos(+e.target.value) })} />
+        </div>
+      )}
+
+      <label className="switch big">
+        <input type="checkbox" checked={!!slot.smooth} onChange={(e) => set({ smooth: e.target.checked })} />
+        <span><b>Câmera lenta suave</b><br /><span className="hint">Mistura os quadros pra câmera lenta não travar, como o "slow-mo suave" do CapCut.</span></span>
+      </label>
+
+      {clip && info && info.slowmo && (
+        <div className="callout row" style={{ alignItems: 'flex-start' }}>
+          <IconSlow size={18} />
+          <span>Corte de {dur.toFixed(1)}s usando {(info.rateValue * dur).toFixed(1)}s da cena{info.avail < dur && auto ? ' (a cena é curta, então fica lenta pra completar)' : ''}.</span>
+        </div>
+      )}
+      <button className="btn small" onClick={() => {
+        const { curve, speed, smooth } = slot;
+        useStore.getState().commit((r) => ({ ...r, slots: r.slots.map((x) => ({ ...x, curve, speed, smooth })) }));
+      }}>Usar essa velocidade em todos os cortes</button>
+    </>
+  );
+}
+
 export function Inspector() {
   const slots = useStore((s) => s.recipe.slots);
   const selId = useStore((s) => s.selectedSlotId);
   const clips = useStore((s) => s.clips);
   const scenes = useStore((s) => s.scenes);
-  const time = useStore((s) => s.time);
   const selOv = useStore((s) => s.selectedOverlayId);
+  const [tab, setTab] = useState<Tab>('video');
   const i = slots.findIndex((s) => s.id === selId);
   const slot = slots[i];
 
@@ -77,8 +149,8 @@ export function Inspector() {
       <aside className="inspector" aria-label="Ajustes">
         <div className="panel-head"><h2>Ajustes</h2></div>
         <div className="panel-body">
-          <p className="hint">Clique num corte da timeline pra lapidar: trocar a cena, o enquadramento, a velocidade, o efeito, a transição e o overlay.</p>
-          <div className="callout"><b>{slots.length} cortes</b> no edit. Atalhos: <b>espaço</b> toca e pausa, <b>Ctrl+Z</b> desfaz, <b>S</b> divide o corte na agulha, <b>Delete</b> apaga o corte selecionado. Arraste um corte sobre outro pra trocar as cenas.</div>
+          <p className="hint">Clique num corte da timeline pra ajustar a cena, o enquadramento, a velocidade, o efeito e a transição. Clique num bloco de overlay pra ajustar o overlay.</p>
+          <div className="callout"><b>{slots.length} cortes</b>. Atalhos: <b>espaço</b> toca e pausa, <b>Ctrl+Z</b> desfaz, <b>S</b> divide na agulha, <b>Delete</b> apaga o que estiver selecionado.</div>
         </div>
       </aside>
     );
@@ -88,9 +160,6 @@ export function Inspector() {
   const clip = clips.find((c) => c.id === slot.clipId);
   const scene = scenes.find((x) => x.id === slot.sceneId);
   const dur = slot.end - slot.start;
-  const info = clip ? sourceTime(slot, clip, 0) : null;
-  const avail = info?.avail ?? 0;
-  const rateShown = info?.rateValue ?? 1;
   const lo = scene ? scene.start : 0;
   const hi = scene ? Math.max(scene.start, scene.end - 0.3) : clip ? Math.max(0, clip.duration - 0.2) : 0;
   const fr = slot.frame ?? { x: 0, y: 0, zoom: 1 };
@@ -106,94 +175,77 @@ export function Inspector() {
             <span className="hint">{dur.toFixed(2)} s · {slot.start.toFixed(2)}s → {slot.end.toFixed(2)}s</span>
           </div>
         </div>
+        <div className="tabs" role="tablist">
+          {([['video', 'Vídeo'], ['speed', 'Velocidade'], ['anim', 'Animação']] as [Tab, string][]).map(([id, name]) => (
+            <button key={id} role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>{name}</button>
+          ))}
+        </div>
       </div>
       <div className="panel-body">
-        <div className="field">
-          <span className="lbl">Cena</span>
-          {clip ? (
-            <p className="hint" style={{ color: 'var(--text)' }}>
-              {clip.name}{scene ? ` · ${fmtT(scene.start)} a ${fmtT(scene.end)} (${(scene.end - scene.start).toFixed(1)}s)` : ''}
-            </p>
-          ) : <p className="hint">Sem cena. Escolha uma na aba Cenas.</p>}
-          <button className="btn small" onClick={() => useStore.getState().setLeftTab('scenes')}>Trocar cena</button>
-          {clip && hi > lo && (
-            <>
-              <label htmlFor="offset">Ponto de início: {fmtT(slot.clipOffset)}</label>
-              <input id="offset" type="range" min={lo} max={hi} step={0.05} value={Math.min(hi, Math.max(lo, slot.clipOffset))}
-                onChange={(e) => { set({ clipOffset: +e.target.value }); seekTo(slot.start + 0.01); }} />
-            </>
-          )}
-        </div>
-
-        {clip && (
-          <div className="field">
-            <span className="lbl row" style={{ justifyContent: 'space-between' }}>
-              <span className="row" style={{ gap: 6 }}><IconFrame size={16} /> Enquadramento</span>
-              <button className="btn small ghost" onClick={() => set({ frame: undefined })}>Centralizar</button>
-            </span>
-            <p className="hint">Arraste no preview pra mover a cena dentro do quadro.</p>
-            <label htmlFor="fz">Zoom: {Math.round(fr.zoom * 100)}%</label>
-            <input id="fz" type="range" min={1} max={3} step={0.01} value={fr.zoom} onChange={(e) => setFrame({ zoom: +e.target.value })} />
-            <label htmlFor="fx2">Horizontal</label>
-            <input id="fx2" type="range" min={-1} max={1} step={0.01} value={fr.x} onChange={(e) => setFrame({ x: +e.target.value })} />
-            <label htmlFor="fy">Vertical</label>
-            <input id="fy" type="range" min={-1} max={1} step={0.01} value={fr.y} onChange={(e) => setFrame({ y: +e.target.value })} />
-          </div>
+        {tab === 'video' && (
+          <>
+            <div className="field">
+              <span className="lbl">Cena</span>
+              {clip ? (
+                <p className="hint" style={{ color: 'var(--text)' }}>
+                  {clip.name}{scene ? ` · ${fmtT(scene.start)} a ${fmtT(scene.end)} (${(scene.end - scene.start).toFixed(1)}s)` : ''}
+                </p>
+              ) : <p className="hint">Sem cena. Escolha uma na aba Cenas.</p>}
+              <button className="btn small" onClick={() => useStore.getState().setLeftTab('scenes')}>Trocar cena</button>
+              {clip && hi > lo && (
+                <>
+                  <label htmlFor="offset">Ponto de início: {fmtT(slot.clipOffset)}</label>
+                  <input id="offset" type="range" min={lo} max={hi} step={0.05} value={Math.min(hi, Math.max(lo, slot.clipOffset))}
+                    onChange={(e) => { set({ clipOffset: +e.target.value }); seekTo(slot.start + 0.01); }} />
+                </>
+              )}
+            </div>
+            {clip && (
+              <div className="field">
+                <span className="lbl row" style={{ justifyContent: 'space-between' }}>
+                  <span className="row" style={{ gap: 6 }}><IconFrame size={16} /> Enquadramento</span>
+                  <button className="btn small ghost" onClick={() => set({ frame: undefined })}>Centralizar</button>
+                </span>
+                <p className="hint">Arraste no player pra mover a cena dentro do quadro.</p>
+                <label htmlFor="fz">Zoom: {Math.round(fr.zoom * 100)}%</label>
+                <input id="fz" type="range" min={1} max={3} step={0.01} value={fr.zoom} onChange={(e) => setFrame({ zoom: +e.target.value })} />
+                <label htmlFor="fx2">Horizontal</label>
+                <input id="fx2" type="range" min={-1} max={1} step={0.01} value={fr.x} onChange={(e) => setFrame({ x: +e.target.value })} />
+                <label htmlFor="fy">Vertical</label>
+                <input id="fy" type="range" min={-1} max={1} step={0.01} value={fr.y} onChange={(e) => setFrame({ y: +e.target.value })} />
+              </div>
+            )}
+          </>
         )}
 
-        <div className="field">
-          <span className="lbl">Velocidade</span>
-          <div className="seg tight">
-            {SPEEDS.map((sp) => (
-              <button key={String(sp)} aria-pressed={slot.speed === sp} onClick={() => set({ speed: sp })}>{sp === 'auto' ? 'Auto' : `${sp}x`}</button>
-            ))}
-          </div>
-          {clip && info?.slowmo && (
-            <div className="callout row" style={{ alignItems: 'flex-start' }}>
-              <IconSlow size={18} />
-              <span>A cena tem {avail.toFixed(1)}s a partir desse ponto e o corte pede {dur.toFixed(1)}s. Câmera lenta de <b>{rateShown.toFixed(2)}x</b> aplicada pra completar sem repetir imagem.</span>
+        {tab === 'speed' && <SpeedTab slot={slot} set={set} />}
+
+        {tab === 'anim' && (
+          <>
+            <div className="field">
+              <span className="lbl">Efeito</span>
+              <div className="grid2 tight">
+                {EFFECTS.map((e) => (
+                  <button key={e.id} className={`chip-card${slot.effect === e.id ? ' active' : ''}`} onClick={() => set({ effect: e.id })}>{e.name}</button>
+                ))}
+              </div>
+              {slot.effect !== 'none' && (
+                <>
+                  <label htmlFor="int">Intensidade: {Math.round(slot.intensity * 100)}%</label>
+                  <input id="int" type="range" min={0} max={2} step={0.05} value={slot.intensity} onChange={(e) => set({ intensity: +e.target.value })} />
+                </>
+              )}
             </div>
-          )}
-          {clip && !info?.slowmo && slot.speed === 'auto' && <p className="hint">Auto: se a cena for mais curta que o corte, o Edyx aplica câmera lenta sozinho.</p>}
-        </div>
-
-        <div className="field">
-          <label htmlFor="fx">Efeito</label>
-          <select id="fx" value={slot.effect} onChange={(e) => set({ effect: e.target.value as Slot['effect'] })}>
-            {EFFECTS.map((e) => <option key={e.id} value={e.id}>{e.name} · {e.desc}</option>)}
-          </select>
-          {slot.effect !== 'none' && (
-            <>
-              <label htmlFor="int">Intensidade: {Math.round(slot.intensity * 100)}%</label>
-              <input id="int" type="range" min={0} max={2} step={0.05} value={slot.intensity} onChange={(e) => set({ intensity: +e.target.value })} />
-            </>
-          )}
-        </div>
-
-        <div className="field">
-          <label htmlFor="tr">Transição pro próximo</label>
-          <select id="tr" value={slot.transitionOut} onChange={(e) => set({ transitionOut: e.target.value as Slot['transitionOut'] })}>
-            {TRANSITIONS.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-          </select>
-        </div>
-
-        <div className="field">
-          <span className="lbl">Overlay</span>
-          <p className="hint">Overlays ficam na própria faixa da timeline: arraste da biblioteca e estique o bloco pelo tempo que quiser.</p>
-          <button className="btn" onClick={() => useStore.getState().setLeftTab('overlays')}>Abrir overlays</button>
-        </div>
-
-        <div className="field">
-          <span className="lbl">Corte</span>
-          <div className="row" style={{ flexWrap: 'wrap' }}>
-            <button className="btn small" disabled={time <= slot.start + 0.1 || time >= slot.end - 0.1} onClick={() => splitAt(slot.id, time)}><IconSplit size={16} /> Dividir na agulha</button>
-            <button className="btn small" disabled={i === slots.length - 1} onClick={() => useStore.getState().commit((r) => {
-              const a = r.slots[i], b = r.slots[i + 1];
-              return { ...r, slots: [...r.slots.slice(0, i), { ...a, end: b.end, transitionOut: b.transitionOut }, ...r.slots.slice(i + 2)] };
-            })}>Juntar com o próximo</button>
-            <button className="btn small" disabled={slots.length < 2} onClick={() => deleteSlot(slot.id)}><IconTrash size={16} /> Apagar</button>
-          </div>
-        </div>
+            <div className="field">
+              <span className="lbl">Transição pro próximo corte</span>
+              <div className="grid2 tight">
+                {TRANSITIONS.map((t) => (
+                  <button key={t.id} className={`chip-card${slot.transitionOut === t.id ? ' active' : ''}`} onClick={() => set({ transitionOut: t.id })}>{t.name}</button>
+                ))}
+              </div>
+            </div>
+          </>
+        )}
       </div>
     </aside>
   );

@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { totalDuration, useStore } from '../store';
 import { Engine, slotAt } from '../render/engine';
 import { engineRef, fmt, seekTo } from '../render/engineRef';
-import { frameSize, ASPECTS } from '../types';
+import { frameSize, ASPECTS, type Aspect } from '../types';
 import { IconPause, IconPlay } from './Icons';
 
 export function Preview() {
@@ -68,19 +68,24 @@ export function Preview() {
 
   return (
     <section className="stage" aria-label="Preview">
-      <div className="stage-head">
-        <span>Player</span>
-        <span className="hint">{recipe.aspect} · {ASPECTS.find((a) => a.id === recipe.aspect)?.name} · arraste pra enquadrar</span>
-      </div>
+      <div className="stage-head"><span>Player</span><span className="hint">arraste a imagem pra enquadrar</span></div>
       <canvas ref={canvas} width={size.w} height={size.h} style={{ aspectRatio: `${size.w} / ${size.h}` }}
         className={size.w > size.h ? 'wide' : ''} onPointerDown={onPointerDown} />
-      <div className="transport">
-        <span>{fmt(time)}</span>
-        <button className="play" onClick={() => useStore.getState().setPlaying(!playing)} aria-label={playing ? 'Pausar' : 'Reproduzir'}>
-          {playing ? <IconPause /> : <IconPlay />}
-        </button>
-        <span>{fmt(dur)}</span>
-        <button className="btn small ghost" onClick={() => seekTo(0)}>Voltar ao início</button>
+      <div className="player-bar">
+        <span className="time"><b>{fmt(time)}</b> / {fmt(dur)}</span>
+        <div className="row" style={{ gap: 6 }}>
+          <button className="icon-btn" onClick={() => seekTo(0)} aria-label="Voltar ao início" title="Voltar ao início">⏮</button>
+          <button className="play" onClick={() => useStore.getState().setPlaying(!playing)} aria-label={playing ? 'Pausar' : 'Reproduzir'}>
+            {playing ? <IconPause /> : <IconPlay />}
+          </button>
+        </div>
+        <label className="ratio">
+          <span className="hint">Proporção</span>
+          <select value={recipe.aspect} aria-label="Proporção do quadro"
+            onChange={(e) => useStore.getState().commit((r) => ({ ...r, aspect: e.target.value as Aspect }))}>
+            {ASPECTS.map((a) => <option key={a.id} value={a.id}>{a.id} {a.name}</option>)}
+          </select>
+        </label>
       </div>
     </section>
   );

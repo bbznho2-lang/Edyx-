@@ -32,6 +32,8 @@ export type Slot = {
   transitionOut: TransitionId;
   text?: { content: string; anim: TextAnim };
   frame?: Frame;
+  curve?: import('./render/speed').CurveId; // curva de velocidade (slowed suave, montagem…)
+  smooth?: boolean;                          // câmera lenta suave: mistura quadros pra não travar
 };
 
 export type Recipe = {

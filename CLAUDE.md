@@ -23,6 +23,12 @@ Web app (PWA no futuro) em português do Brasil, com público global. Fluxo:
   o que a IA leu na referência e o que a pessoa pediu no `brief` (src/brief.ts).
 - Varredura de vídeo (`scanVideo`): toca acelerado (até 16x) com requestVideoFrameCallback e lê os quadros;
   cai pra busca quadro a quadro se o navegador não deixar.
+- Velocidade estilo CapCut (src/render/speed.ts): Normal (0,1x–4x) ou Curva (slowed suave, montagem, herói, bala,
+  salto, flash in/out), normalizada pra média 1. `smooth` = câmera lenta suave (mistura de quadros no render).
+- Cortes da referência refinados quadro a quadro (`refineCuts`) depois da leitura acelerada.
+- Layout do editor estilo CapCut: abas no topo do painel esquerdo (Cenas, Áudio, Texto, Overlays, Efeitos,
+  Transições, Filtros), player com proporção, painel direito com abas (Vídeo, Velocidade, Animação),
+  timeline com cabeçalho das faixas.
 - Overlays são blocos na faixa da timeline (`recipe.overlays`), com início e fim próprios (arrastar/esticar).
 - IA (src/ai.ts): modo local com a chave do próprio usuário no localStorage, chamando a API da Anthropic direto
   do navegador (`anthropic-dangerous-direct-browser-access`). Só pra uso local/teste. No app publicado, trocar

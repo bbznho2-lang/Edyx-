@@ -7,17 +7,18 @@ import { Preview } from './Preview';
 import { Timeline } from './Timeline';
 import { Inspector, splitAt, deleteSlot } from './Inspector';
 import { ExportModal } from './ExportModal';
-import { AudioPanel, EffectsPanel, ScenesPanel, OverlaysPanel, TextPanel } from './Panels';
-import { ASPECTS, type Aspect } from '../types';
-import { IconAudio, IconExport, IconFx, IconMedia, IconOverlay, IconText } from './Icons';
+import { AudioPanel, EffectsPanel, ScenesPanel, OverlaysPanel, TextPanel, TransitionsPanel, FiltersPanel } from './Panels';
+import { IconAudio, IconExport, IconFx, IconMedia, IconOverlay, IconText, IconTransition, IconFilter } from './Icons';
 import { slotAt } from '../render/engine';
 
 const TABS: { id: LeftTab; name: string; Icon: (p: { size?: number }) => JSX.Element }[] = [
   { id: 'scenes', name: 'Cenas', Icon: IconMedia },
+  { id: 'audio', name: 'Áudio', Icon: IconAudio },
+  { id: 'text', name: 'Texto', Icon: IconText },
   { id: 'overlays', name: 'Overlays', Icon: IconOverlay },
   { id: 'effects', name: 'Efeitos', Icon: IconFx },
-  { id: 'text', name: 'Texto', Icon: IconText },
-  { id: 'audio', name: 'Áudio', Icon: IconAudio },
+  { id: 'transitions', name: 'Transições', Icon: IconTransition },
+  { id: 'filters', name: 'Filtros', Icon: IconFilter },
 ];
 
 function Notice() {
@@ -34,7 +35,6 @@ function Notice() {
 export function Editor() {
   const tab = useStore((s) => s.leftTab);
   const reference = useStore((s) => s.reference);
-  const aspect = useStore((s) => s.recipe.aspect);
   const [exporting, setExporting] = useState(false);
   const [leaving, setLeaving] = useState(false);
 
@@ -56,7 +56,7 @@ export function Editor() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  const Panel = { scenes: ScenesPanel, overlays: OverlaysPanel, effects: EffectsPanel, text: TextPanel, audio: AudioPanel }[tab];
+  const Panel = { scenes: ScenesPanel, overlays: OverlaysPanel, effects: EffectsPanel, text: TextPanel, audio: AudioPanel, transitions: TransitionsPanel, filters: FiltersPanel }[tab];
 
   return (
     <div className="editor">
@@ -66,28 +66,20 @@ export function Editor() {
         </button>
         <span className="proj">{reference ? `Referência: ${reference.name}` : 'Edit em branco'}</span>
         <span className="spacer" />
-        <label className="row" style={{ gap: 6 }}>
-          <span className="hint">Formato</span>
-          <select value={aspect} aria-label="Formato do quadro"
-            onChange={(e) => useStore.getState().commit((r) => ({ ...r, aspect: e.target.value as Aspect }))}>
-            {ASPECTS.map((a) => <option key={a.id} value={a.id}>{a.id} · {a.name}</option>)}
-          </select>
-        </label>
         <AiButton />
         <ThemeToggle />
         <button className="btn primary" onClick={() => setExporting(true)}><IconExport size={18} /> Exportar</button>
       </header>
       <div className="workspace">
-        <nav className="rail" aria-label="Ferramentas">
-          {TABS.map(({ id, name, Icon }) => (
-            <button key={id} aria-pressed={tab === id} onClick={() => useStore.getState().setLeftTab(id)}><Icon size={22} />{name}</button>
-          ))}
-        </nav>
-        <section className="panel" aria-label={TABS.find((t) => t.id === tab)?.name}><Panel /></section>
+        <section className="panel" aria-label={TABS.find((t) => t.id === tab)?.name}>
+          <nav className="lp-tabs" aria-label="Ferramentas">
+            {TABS.map(({ id, name, Icon }) => (
+              <button key={id} aria-pressed={tab === id} onClick={() => useStore.getState().setLeftTab(id)}><Icon size={20} /><span>{name}</span></button>
+            ))}
+          </nav>
+          <Panel />
+        </section>
         <Preview />
-          <div className="mobile-tabs" role="tablist">
-        {TABS.map(({ id, name }) => <button key={id} className="chip" aria-pressed={tab === id} onClick={() => useStore.getState().setLeftTab(id)}>{name}</button>)}
-        </div>
         <Inspector />
       </div>
       <Timeline />

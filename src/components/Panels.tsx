@@ -237,37 +237,77 @@ export function OverlaysPanel() {
 export function EffectsPanel() {
   const sel = useStore((s) => s.selectedSlotId);
   const slot = useStore((s) => s.recipe.slots.find((x) => x.id === s.selectedSlotId));
-  const grade = useStore((s) => s.recipe.colorGrade);
   const set = (patch: any) => sel && useStore.getState().updateSlot(sel, patch);
   return (
     <>
-      <Head title="Efeitos e cor" />
+      <Head title="Efeitos" />
       <div className="panel-body">
-        <div className="field">
-          <span className="lbl">Cor do edit inteiro</span>
-          <div className="seg">
-            {GRADES.map((g) => (
-              <button key={g.id} aria-pressed={grade === g.id} onClick={() => useStore.getState().commit((r) => ({ ...r, colorGrade: g.id }))}>{g.name}</button>
-            ))}
-          </div>
-        </div>
-        <p className="hint">{sel ? 'Efeito do corte selecionado:' : 'Selecione um corte na timeline, ou arraste um efeito até ele.'}</p>
+        <p className="hint">{sel ? 'Clique pra aplicar no corte selecionado, ou arraste até qualquer corte.' : 'Arraste um efeito até um corte da timeline, ou selecione um corte e clique.'}</p>
         <div className="grid2">
           {EFFECTS.map((e) => (
             <button key={e.id} className={`card effect-card${slot?.effect === e.id ? ' active' : ''}`} draggable
               onDragStart={(ev) => ev.dataTransfer.setData('edyx/effect', e.id)} onClick={() => set({ effect: e.id })}>
+              <span className={`fx-thumb fx-${e.id}`} aria-hidden="true" />
               <strong style={{ fontSize: 13 }}>{e.name}</strong>
               <span className="hint">{e.desc}</span>
             </button>
           ))}
         </div>
-        <div className="field">
-          <span className="lbl">Transição pro próximo corte</span>
-          <div className="seg">
-            {TRANSITIONS.map((t) => (
-              <button key={t.id} aria-pressed={slot?.transitionOut === t.id} disabled={!slot} onClick={() => set({ transitionOut: t.id })}>{t.name}</button>
-            ))}
-          </div>
+      </div>
+    </>
+  );
+}
+
+/* ---------------- Transições ---------------- */
+export function TransitionsPanel() {
+  const sel = useStore((s) => s.selectedSlotId);
+  const slot = useStore((s) => s.recipe.slots.find((x) => x.id === s.selectedSlotId));
+  return (
+    <>
+      <Head title="Transições" />
+      <div className="panel-body">
+        <p className="hint">A transição acontece no fim do corte, na passagem pro próximo. {sel ? 'Clique pra usar no corte selecionado.' : 'Arraste até um corte da timeline.'}</p>
+        <div className="grid2">
+          {TRANSITIONS.map((t) => (
+            <button key={t.id} className={`card effect-card${slot?.transitionOut === t.id ? ' active' : ''}`} draggable
+              onDragStart={(ev) => ev.dataTransfer.setData('edyx/transition', t.id)}
+              onClick={() => sel && useStore.getState().updateSlot(sel, { transitionOut: t.id })}>
+              <span className={`fx-thumb tr-${t.id}`} aria-hidden="true" />
+              <strong style={{ fontSize: 13 }}>{t.name}</strong>
+            </button>
+          ))}
+        </div>
+        <button className="btn small" onClick={() => {
+          const id = useStore.getState().selectedSlotId;
+          const tr = useStore.getState().recipe.slots.find((x) => x.id === id)?.transitionOut;
+          if (tr) useStore.getState().commit((r) => ({ ...r, slots: r.slots.map((x, i) => (i < r.slots.length - 1 ? { ...x, transitionOut: tr } : x)) }));
+        }} disabled={!sel}>Usar essa transição em todos os cortes</button>
+      </div>
+    </>
+  );
+}
+
+/* ---------------- Filtros ---------------- */
+const GRADE_CSS: Record<string, string> = {
+  none: 'none', teal_orange: 'contrast(1.12) saturate(1.25) sepia(0.12) hue-rotate(-8deg)', bw: 'grayscale(1) contrast(1.25)',
+  vintage: 'sepia(0.45) contrast(0.95) saturate(0.85) brightness(1.03)', high_contrast: 'contrast(1.45) saturate(1.35)',
+};
+export function FiltersPanel() {
+  const grade = useStore((s) => s.recipe.colorGrade);
+  const thumb = useStore((s) => s.scenes.find((x) => x.enabled)?.thumb);
+  return (
+    <>
+      <Head title="Filtros" />
+      <div className="panel-body">
+        <p className="hint">O filtro vale pro edit inteiro.</p>
+        <div className="grid3">
+          {GRADES.map((g) => (
+            <button key={g.id} className={`card${grade === g.id ? ' active' : ''}`}
+              onClick={() => useStore.getState().commit((r) => ({ ...r, colorGrade: g.id }))}>
+              {thumb ? <img src={thumb} alt="" style={{ filter: GRADE_CSS[g.id] }} /> : <span className="filter-sample" style={{ filter: GRADE_CSS[g.id] }} />}
+              <span className="label">{g.name}</span>
+            </button>
+          ))}
         </div>
       </div>
     </>

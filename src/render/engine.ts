@@ -1,5 +1,6 @@
 import { frameSize, type AudioSource, type Clip, type ColorGrade, type Recipe, type Slot } from '../types';
 import { overlayById } from './overlays';
+import { curveAt } from './speed';
 
 const ease = (p: number) => (p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2);
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
@@ -22,15 +23,16 @@ export function sourceTime(slot: Slot, clip: Clip, local: number) {
   const p = clamp(local / dur, 0, 1);
   let src: number;
   let instRate = rate;
-  if (slot.effect === 'speed_ramp') {
-    const span = rate * dur;
-    src = slot.clipOffset + span * ease(p);
-    const dp = 0.01;
-    instRate = ((ease(clamp(p + dp, 0, 1)) - ease(p)) * span) / (dp * dur) || rate;
+  // curva de velocidade: o tempo da cena corre mais rápido ou mais devagar ao longo do corte, sem pulos
+  const curve = slot.curve && slot.curve !== 'none' ? slot.curve : slot.effect === 'speed_ramp' ? 'montagem' : undefined;
+  if (curve) {
+    const c = curveAt(curve, p);
+    src = slot.clipOffset + rate * dur * c.cum;
+    instRate = rate * c.mult;
   } else {
     src = slot.clipOffset + local * rate;
   }
-  return { src: clamp(src, 0, limit), rate: clamp(instRate, 0.0625, 4), slowmo: rate < 0.98, rateValue: rate, avail };
+  return { src: clamp(src, 0, limit), rate: clamp(instRate, 0.0625, 4), slowmo: rate < 0.98 || !!curve, rateValue: rate, avail, instRate };
 }
 
 export const slotAt = (r: Recipe, t: number) => {
@@ -44,6 +46,10 @@ export class Engine {
   canvas: HTMLCanvasElement;
   ctx: CanvasRenderingContext2D;
   private tmp = document.createElement('canvas');
+  // câmera lenta suave: guarda o quadro anterior pra misturar com o atual (frame blending)
+  private blendA = document.createElement('canvas');
+  private blendKey = '';
+  private blendT = -1;
   private videos = new Map<string, HTMLVideoElement>();
   audioEl?: HTMLAudioElement;
   private audioKey = '';
@@ -210,6 +216,10 @@ export class Engine {
       ctx.scale(scale * flip, scale);
       ctx.drawImage(v, -dw / 2, -dh / 2, dw, dh);
       ctx.restore();
+      // câmera lenta suave: mistura o quadro atual com o anterior, como o "frame blending" do CapCut
+      const inst = sourceTime(slot, clip, local).instRate;
+      if (slot.smooth && inst < 0.95) this.blend(slot.id, t, Math.min(0.6, 0.75 - inst * 0.5));
+      else this.blendKey = '';
     } else {
       ctx.filter = 'none';
       ctx.fillStyle = '#18181B';
@@ -283,6 +293,29 @@ export class Engine {
     if (prev?.transitionOut.startsWith('flash') && local < 0.12) { flash = 1 - local / 0.12; flashColor = prev.transitionOut === 'flash_black' ? '#000' : '#fff'; }
     if (flash > 0) { ctx.globalAlpha = clamp(flash, 0, 1); ctx.fillStyle = flashColor; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; }
     ctx.restore();
+  }
+
+  /**
+   * Mistura o quadro atual com o que já estava na tela. Na câmera lenta o vídeo repete quadros;
+   * com a mistura, a troca de um quadro pro outro fica gradual em vez de dar tranco.
+   */
+  private blend(key: string, t: number, amount: number) {
+    const W = this.canvas.width, H = this.canvas.height;
+    const prev = this.blendA;
+    if (prev.width !== W || prev.height !== H) { prev.width = W; prev.height = H; this.blendKey = ''; }
+    const continuous = key === this.blendKey && t >= this.blendT && t - this.blendT < 0.15;
+    if (continuous) {
+      this.ctx.save();
+      this.ctx.filter = 'none';
+      this.ctx.globalAlpha = amount;
+      this.ctx.drawImage(prev, 0, 0);
+      this.ctx.restore();
+    }
+    const pctx = prev.getContext('2d')!;
+    pctx.clearRect(0, 0, W, H);
+    pctx.drawImage(this.canvas, 0, 0);
+    this.blendKey = key;
+    this.blendT = t;
   }
 
   destroy() {

@@ -23,3 +23,5 @@ export const IconMagic = (p: P) => <S {...p}><path d="M4 20L16 8M14 4v3M18 8h3M1
 export const IconSlow = (p: P) => <S {...p}><circle cx="12" cy="13" r="8" /><path d="M12 9v4l2.5 2M9 2h6" /></S>;
 export const IconCheck = (p: P) => <S {...p}><path d="M5 12.5l4.5 4.5L19 7" /></S>;
 export const IconFrame = (p: P) => <S {...p}><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3" /><circle cx="12" cy="12" r="2.5" /></S>;
+export const IconTransition = (p: P) => <S {...p}><rect x="3" y="6" width="8" height="12" rx="2" /><rect x="13" y="6" width="8" height="12" rx="2" /><path d="M10 12h4" /></S>;
+export const IconFilter = (p: P) => <S {...p}><circle cx="9" cy="10" r="5" /><circle cx="15" cy="10" r="5" /><circle cx="12" cy="15" r="5" /></S>;

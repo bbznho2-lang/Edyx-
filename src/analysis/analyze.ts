@@ -111,14 +111,43 @@ export async function scanVideo(
   return { samples, duration };
 }
 
-/** Pontos de corte: onde a imagem muda de plano de uma amostra pra outra. */
-export function cutsFrom(samples: Sample[], threshold = 0.42, minGap = 0.25): number[] {
-  const cuts: number[] = [];
-  for (const s of samples) {
-    const last = cuts.length ? cuts[cuts.length - 1] : 0;
-    if (s.diff > threshold && s.t - last >= minGap && s.t > 0.05) cuts.push(+s.t.toFixed(3));
+/** Pontos de corte: onde a imagem muda de plano entre uma amostra e a anterior. `before` é a última amostra ainda do plano antigo. */
+export function cutsWithin(samples: Sample[], threshold = 0.42, minGap = 0.25): { t: number; before: number }[] {
+  const cuts: { t: number; before: number }[] = [];
+  for (let i = 1; i < samples.length; i++) {
+    const s = samples[i];
+    const last = cuts.length ? cuts[cuts.length - 1].t : 0;
+    if (s.diff > threshold && s.t - last >= minGap && s.t > 0.05) cuts.push({ t: s.t, before: samples[i - 1].t });
   }
   return cuts;
+}
+export const cutsFrom = (samples: Sample[], threshold = 0.42, minGap = 0.25) => cutsWithin(samples, threshold, minGap).map((c) => +c.t.toFixed(3));
+
+/**
+ * A leitura acelerada acha o corte com uns décimos de segundo de folga. Aqui cada corte é refinado
+ * quadro a quadro (busca binária entre a última amostra antiga e a primeira nova), pra bater com a música.
+ */
+export async function refineCuts(url: string, cuts: { t: number; before: number }[], onProgress: (p: number) => void): Promise<number[]> {
+  if (!cuts.length) return [];
+  const v = await loadVideo(url);
+  const c = document.createElement('canvas');
+  c.width = 64; c.height = 36;
+  const ctx = c.getContext('2d', { willReadFrequently: true })!;
+  const histAt = async (t: number) => { await seek(v, t); ctx.drawImage(v, 0, 0, 64, 36); return measure(ctx, 64, 36, null).hist; };
+  const dist = (a: Float32Array, b: Float32Array) => { let d = 0; for (let i = 0; i < a.length; i++) d += Math.abs(a[i] - b[i]); return d / (64 * 36 * 3); };
+  const out: number[] = [];
+  for (let k = 0; k < cuts.length; k++) {
+    let lo = cuts[k].before, hi = cuts[k].t;
+    const old = await histAt(lo);
+    while (hi - lo > 1 / 40) {
+      const mid = (lo + hi) / 2;
+      if (dist(await histAt(mid), old) > 0.3) hi = mid; else lo = mid;
+    }
+    out.push(+hi.toFixed(3));
+    onProgress((k + 1) / cuts.length);
+  }
+  v.src = '';
+  return out;
 }
 
 /** Flash branco/preto na troca de corte da referência (quadros quase brancos ou pretos perto do corte). */
@@ -186,8 +215,8 @@ export async function detectBeats(file: Blob): Promise<{ beats: number[]; bpm?: 
  * Monta a receita a partir da referência. Não inventa nada: efeito "nenhum" e corte seco,
  * a não ser o flash que aparece de verdade na troca de corte. A IA (se ativada) completa efeitos e velocidade.
  */
-export function buildRecipe(samples: Sample[], duration: number, beats: number[], bpm: number | undefined, aspect: Aspect): Recipe {
-  const cuts = cutsFrom(samples);
+export function buildRecipe(samples: Sample[], duration: number, beats: number[], bpm: number | undefined, aspect: Aspect, exactCuts?: number[]): Recipe {
+  const cuts = exactCuts ?? cutsFrom(samples);
   let bounds = [0, ...cuts.filter((c) => c > 0.15 && c < duration - 0.15), duration];
   if (bounds.length < 3) {
     const marks = beats.length > 4 ? beats.filter((_, i) => i % 2 === 0) : Array.from({ length: Math.floor(duration / 0.6) }, (_, i) => (i + 1) * 0.6);
@@ -245,11 +274,14 @@ export async function detectScenes(clip: Clip, onProgress: (p: number) => void):
       return null;
     },
   });
-  const cuts = cutsFrom(samples, 0.42, 0.6);
-  const bounds = [0, ...cuts, clip.duration];
+  // cada cena vai da primeira amostra do plano novo até a última amostra antes do próximo corte:
+  // assim nunca entra um quadro de outra cena, mesmo com a leitura acelerada
+  const cuts = cutsWithin(samples, 0.42, 0.6);
+  const starts = [0, ...cuts.map((c) => c.t + 0.04)];
+  const ends = [...cuts.map((c) => c.before - 0.04), clip.duration - 0.05];
   const scenes: Scene[] = [];
-  for (let i = 0; i < bounds.length - 1; i++) {
-    const start = bounds[i] + (i ? 0.12 : 0), end = bounds[i + 1] - 0.12;
+  for (let i = 0; i < starts.length; i++) {
+    const start = starts[i], end = ends[i];
     if (end - start < 0.6) continue;
     const pick = samples.find((s) => s.frame && s.t >= start && s.t < end);
     scenes.push({ id: uid(), clipId: clip.id, start: +start.toFixed(3), end: +end.toFixed(3), thumb: pick?.frame ?? clip.thumb, aiFrame: pick?.frame, enabled: true });

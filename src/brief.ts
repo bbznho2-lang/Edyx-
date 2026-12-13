@@ -51,6 +51,7 @@ export async function applyBrief(opts: { refFrames?: Sample[]; onProgress?: (lab
         ...s,
         effect: read[i]?.effect ?? s.effect,
         speed: read[i]?.speed ?? s.speed,
+        smooth: read[i]?.speed === 0.5 ? true : s.smooth,
         // flash que foi medido no vídeo vale mais que a opinião da IA
         transitionOut: s.transitionOut !== 'cut' ? s.transitionOut : read[i]?.transitionOut ?? s.transitionOut,
       })),
@@ -78,7 +79,7 @@ export async function applyBrief(opts: { refFrames?: Sample[]; onProgress?: (lab
   // 3. regras que não precisam de IA
   const cur = useStore.getState();
   let slots = assignScenes(cur.recipe.slots.map((s) => ({ ...s, sceneId: undefined })), cur.scenes);
-  if (r.speed) { slots = slots.map((s) => ({ ...s, speed: r.speed! })); report.push(r.speed < 1 ? 'Câmera lenta (0,5x) em todos os cortes.' : 'Cortes acelerados (1,5x).'); }
+  if (r.speed) { slots = slots.map((s) => ({ ...s, speed: r.speed!, smooth: r.speed! < 1 ? true : s.smooth })); report.push(r.speed < 1 ? 'Slowed suave (0,5x com quadros misturados) em todos os cortes.' : 'Cortes acelerados (1,5x).'); }
   if (r.plain) { slots = slots.map((s) => ({ ...s, effect: 'none' })); report.push('Sem efeitos a mais: só os cortes e o ritmo da referência.'); }
   const grade = r.grade ?? cur.recipe.colorGrade;
   if (r.grade) report.push(`Cor: ${r.grade === 'bw' ? 'preto e branco' : r.grade === 'vintage' ? 'vintage' : 'cinema'}.`);

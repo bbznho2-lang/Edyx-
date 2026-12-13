@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { useStore } from '../store';
-import { assignScenes, buildRecipe, detectBeats, detectScenes, readClip, recipeFromBpm, scanVideo } from '../analysis/analyze';
+import { assignScenes, buildRecipe, cutsWithin, detectBeats, detectScenes, readClip, recipeFromBpm, refineCuts, scanVideo } from '../analysis/analyze';
 import { hasAI } from '../ai';
 import { applyBrief } from '../brief';
 import { AiModal, BriefBox } from './Brief';
@@ -69,7 +69,8 @@ export function StartScreen() {
         keep: ai ? () => ({ w: 216, h: 384 }) : undefined,
       });
       if (duration > 180) throw new Error('O edit de referência pode ter até 3 minutos.');
-      s.setProgress('Ouvindo as batidas da música…', 0.27);
+      const exact = await refineCuts(refUrl, cutsWithin(refSamples), (p) => s.setProgress('Acertando cada corte no quadro exato…', 0.25 + p * 0.05));
+      s.setProgress('Ouvindo as batidas da música…', 0.3);
       const { beats, bpm: foundBpm } = await detectBeats(ref);
 
       // 2. as cenas da série: corta cada vídeo nos pontos de troca de plano
@@ -87,7 +88,7 @@ export function StartScreen() {
 
       // 3. a receita copia o edit; só a imagem vem das suas cenas
       s.setProgress('Montando o edit com as suas cenas…', 0.82);
-      const recipe = buildRecipe(refSamples, duration, beats, foundBpm, aspect);
+      const recipe = buildRecipe(refSamples, duration, beats, foundBpm, aspect, exact);
       recipe.slots = assignScenes(recipe.slots, scenes);
       s.setReference({ name: ref.name, url: refUrl, duration });
       s.addClips(clips);

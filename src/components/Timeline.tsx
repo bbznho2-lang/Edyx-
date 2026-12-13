@@ -6,7 +6,8 @@ import { seekTo } from '../render/engineRef';
 import { effectName } from './Panels';
 import { splitAt } from './Inspector';
 import { placeScene } from '../analysis/analyze';
-import { IconRedo, IconSplit, IconUndo } from './Icons';
+import { IconMedia, IconOverlay, IconRedo, IconSplit, IconText, IconTrash, IconUndo } from './Icons';
+import { deleteSlot } from './Inspector';
 import type { Recipe } from '../types';
 
 const MIN = 0.15;
@@ -85,6 +86,8 @@ export function Timeline() {
     const clip = e.dataTransfer.getData('edyx/clip');
     const ov = e.dataTransfer.getData('edyx/overlay');
     const fx = e.dataTransfer.getData('edyx/effect');
+    const tr = e.dataTransfer.getData('edyx/transition');
+    if (tr) st.updateSlot(id, { transitionOut: tr as any });
     const from = e.dataTransfer.getData('edyx/slot');
     const sceneId = e.dataTransfer.getData('edyx/scene');
     const scene = st.scenes.find((x) => x.id === sceneId);
@@ -148,6 +151,12 @@ export function Timeline() {
     window.addEventListener('pointerup', up);
   }
 
+  function deleteSelected() {
+    const st = useStore.getState();
+    if (st.selectedOverlayId) { const id = st.selectedOverlayId; st.commit((r) => ({ ...r, overlays: r.overlays.filter((o) => o.id !== id) })); st.selectOverlay(undefined); }
+    else if (st.selectedSlotId) deleteSlot(st.selectedSlotId);
+  }
+
   function snapAll() {
     useStore.getState().commit((r): Recipe => {
       if (!r.beats.length) return r;
@@ -179,12 +188,24 @@ export function Timeline() {
         <button className="icon-btn" onClick={() => useStore.getState().undo()} disabled={!canUndo} aria-label="Desfazer" title="Desfazer (Ctrl+Z)"><IconUndo size={18} /></button>
         <button className="icon-btn" onClick={() => useStore.getState().redo()} disabled={!canRedo} aria-label="Refazer" title="Refazer (Ctrl+Shift+Z)"><IconRedo size={18} /></button>
         <span className="sep" />
-        <button className="btn small ghost" onClick={() => recipe.slots[cur] && splitAt(recipe.slots[cur].id, time)}><IconSplit size={16} /> Dividir</button>
-        <button className="btn small ghost" onClick={snapAll} disabled={!recipe.beats.length}>Encaixar cortes na batida</button>
+        <button className="icon-btn" onClick={() => recipe.slots[cur] && splitAt(recipe.slots[cur].id, time)} aria-label="Dividir na agulha" title="Dividir (S)"><IconSplit size={18} /></button>
+        <button className="icon-btn" onClick={deleteSelected} aria-label="Apagar selecionado" title="Apagar (Delete)"><IconTrash size={18} /></button>
         <span className="sep" />
-        <button className="btn small ghost" onClick={() => { zoomed.current = true; setPps((p) => Math.max(30, p / 1.5)); }} aria-label="Afastar timeline">−</button>
-        <button className="btn small ghost" onClick={() => { zoomed.current = true; setPps((p) => Math.min(800, p * 1.5)); }} aria-label="Aproximar timeline">+</button>
-        <span className="hint" style={{ marginLeft: 'auto' }}>{recipe.slots.length} cortes{recipe.bpm ? ` · ${recipe.bpm} BPM` : ''} · arraste a borda de um corte pra mudar a duração</span>
+        <button className="btn small ghost" onClick={snapAll} disabled={!recipe.beats.length}>Encaixar na batida</button>
+        <span className="hint tl-info">{recipe.slots.length} cortes{recipe.bpm ? ` · ${recipe.bpm} BPM` : ''}</span>
+        <div className="zoom">
+          <button className="icon-btn" onClick={() => { zoomed.current = true; setPps((p) => Math.max(30, p / 1.4)); }} aria-label="Afastar timeline">−</button>
+          <input type="range" min={Math.log(30)} max={Math.log(800)} step={0.01} value={Math.log(pps)} aria-label="Zoom da timeline"
+            onChange={(e) => { zoomed.current = true; setPps(Math.exp(+e.target.value)); }} />
+          <button className="icon-btn" onClick={() => { zoomed.current = true; setPps((p) => Math.min(800, p * 1.4)); }} aria-label="Aproximar timeline">+</button>
+        </div>
+      </div>
+      <div className="tl-body">
+      <div className="tl-heads" aria-hidden="true">
+        <div style={{ height: 26 }} />
+        <div className="tl-head" style={{ height: 84 }}><IconMedia size={16} /> Vídeo</div>
+        <div className="tl-head" style={{ height: 40 }}><IconOverlay size={16} /> Overlay</div>
+        {recipe.slots.some((s) => s.text?.content) && <div className="tl-head" style={{ height: 32 }}><IconText size={16} /> Texto</div>}
       </div>
       <div className="tl-scroll" ref={scroller}>
         <div className="tl-inner" ref={inner} style={{ width }}>
@@ -193,7 +214,6 @@ export function Timeline() {
             {recipe.beats.map((b, k) => <span key={k} className="beat" style={{ left: b * pps }} />)}
           </div>
 
-          <div className="track-label">Vídeo</div>
           <div className="track" onPointerDown={(e) => { if (e.target === e.currentTarget) scrub(e); }}>
             {recipe.slots.map((s, idx) => {
               const clip = clips.find((c) => c.id === s.clipId);
@@ -221,7 +241,6 @@ export function Timeline() {
             })}
           </div>
 
-          <div className="track-label" style={{ marginTop: 6 }}>Overlays · arraste da biblioteca pra cá</div>
           <div className={`track ov-track${ovOver ? ' drop-over' : ''}`}
             onPointerDown={(e) => { if (e.target === e.currentTarget) { useStore.getState().selectOverlay(undefined); scrub(e); } }}
             onDragOver={(e) => { e.preventDefault(); setOvOver(true); }}
@@ -248,7 +267,6 @@ export function Timeline() {
 
           {recipe.slots.some((s) => s.text?.content) && (
             <>
-              <div className="track-label" style={{ marginTop: 6 }}>Texto</div>
               <div className="track small">
                 {recipe.slots.map((s) => s.text?.content ? (
                   <button key={s.id} className="ov-bar" style={{ left: s.start * pps, width: Math.max(6, (s.end - s.start) * pps - 3) }}
@@ -260,6 +278,7 @@ export function Timeline() {
 
           <div className="playhead" style={{ left: time * pps }} />
         </div>
+      </div>
       </div>
     </section>
   );
