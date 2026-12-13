@@ -1,0 +1,18 @@
+import { useEffect } from 'react';
+import { createRoot } from 'react-dom/client';
+import { useStore } from './store';
+import { StartScreen } from './components/StartScreen';
+import { Editor } from './components/Editor';
+import './styles.css';
+
+function App() {
+  const screen = useStore((s) => s.screen);
+  const theme = useStore((s) => s.theme);
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#000000' : '#FFFFFF');
+  }, [theme]);
+  return screen === 'editor' ? <Editor /> : <StartScreen />;
+}
+
+createRoot(document.getElementById('root')!).render(<App />);

@@ -1,0 +1,288 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useStore } from '../store';
+import { autoAssign, readClip } from '../analysis/analyze';
+import { OVERLAYS, OVERLAY_CATEGORIES } from '../render/overlays';
+import type { ColorGrade, EffectId, TextAnim, TransitionId } from '../types';
+import { IconClose, IconMagic, IconSearch, IconUpload } from './Icons';
+
+export const EFFECTS: { id: EffectId; name: string; desc: string }[] = [
+  { id: 'none', name: 'Nenhum', desc: 'Clipe limpo' },
+  { id: 'zoom_in', name: 'Zoom in', desc: 'Aproxima no ritmo' },
+  { id: 'zoom_out', name: 'Zoom out', desc: 'Afasta suave' },
+  { id: 'shake', name: 'Tremor', desc: 'Câmera tremendo' },
+  { id: 'speed_ramp', name: 'Velocidade', desc: 'Lento, rápido, lento' },
+  { id: 'glitch', name: 'Glitch', desc: 'Fatias deslocadas' },
+  { id: 'rgb_split', name: 'RGB', desc: 'Cores separadas' },
+  { id: 'blur_in', name: 'Desfoque', desc: 'Entra desfocado' },
+];
+export const TRANSITIONS: { id: TransitionId; name: string }[] = [
+  { id: 'cut', name: 'Corte seco' },
+  { id: 'flash_white', name: 'Flash branco' },
+  { id: 'flash_black', name: 'Flash preto' },
+  { id: 'blur', name: 'Desfoque' },
+  { id: 'glitch', name: 'Glitch' },
+];
+export const GRADES: { id: ColorGrade; name: string }[] = [
+  { id: 'none', name: 'Original' },
+  { id: 'teal_orange', name: 'Cinema' },
+  { id: 'bw', name: 'P&B' },
+  { id: 'vintage', name: 'Vintage' },
+  { id: 'high_contrast', name: 'Contraste' },
+];
+export const effectName = (id: EffectId) => EFFECTS.find((e) => e.id === id)?.name ?? id;
+
+function Head({ title, children }: { title: string; children?: React.ReactNode }) {
+  return <div className="panel-head"><h2>{title}</h2>{children}</div>;
+}
+
+/* ---------------- Mídia ---------------- */
+export function MediaPanel() {
+  const clips = useStore((s) => s.clips);
+  const sel = useStore((s) => s.selectedSlotId);
+  const input = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function add(files: FileList | null) {
+    if (!files?.length) return;
+    setBusy(true);
+    const out: import("../types").Clip[] = [];
+    for (const f of Array.from(files)) {
+      if (!f.type.startsWith('video/')) continue;
+      try { out.push(await readClip(f)); } catch {}
+    }
+    const st = useStore.getState();
+    st.addClips(out);
+    // encaixa sozinho nos slots vazios
+    st.commit((r) => ({ ...r, slots: autoAssign(r.slots, [...st.clips, ...out]) }));
+    setBusy(false);
+  }
+
+  function reshuffle() {
+    const st = useStore.getState();
+    st.commit((r) => ({ ...r, slots: autoAssign(r.slots.map((s) => ({ ...s, clipId: undefined, clipOffset: 0 })), st.clips) }));
+  }
+
+  return (
+    <>
+      <Head title="Seus clipes">
+        <button className="btn primary" onClick={() => input.current?.click()} disabled={busy}>
+          <IconUpload size={18} /> {busy ? 'Lendo clipes…' : 'Adicionar clipes'}
+        </button>
+        <input ref={input} type="file" accept="video/*" multiple hidden onChange={(e) => { add(e.target.files); e.target.value = ''; }} />
+      </Head>
+      <div className="panel-body"
+        onDragOver={(e) => e.preventDefault()}
+        onDrop={(e) => { e.preventDefault(); add(e.dataTransfer.files); }}>
+        {clips.length === 0 ? (
+          <p className="hint">Adicione os vídeos que vão entrar no edit. Eles são encaixados sozinhos nos cortes, e você troca arrastando pra timeline.</p>
+        ) : (
+          <>
+            <p className="hint">{sel ? 'Clique num clipe pra colocar no corte selecionado, ou arraste pra qualquer corte.' : 'Arraste um clipe pra um corte da timeline.'}</p>
+            <div className="grid3">
+              {clips.map((c) => (
+                <div key={c.id} className="card" draggable
+                  onDragStart={(e) => e.dataTransfer.setData('edyx/clip', c.id)}>
+                  <button style={{ all: 'unset', cursor: 'pointer' }} aria-label={`Colocar ${c.name} no corte selecionado`}
+                    onClick={() => { const id = useStore.getState().selectedSlotId; if (id) useStore.getState().updateSlot(id, { clipId: c.id, clipOffset: 0 }); }}>
+                    <img src={c.thumb} alt="" />
+                  </button>
+                  <span className="badge">{c.duration.toFixed(1)}s</span>
+                  <button className="x" aria-label={`Remover ${c.name}`} onClick={() => useStore.getState().removeClip(c.id)}><IconClose size={14} /></button>
+                </div>
+              ))}
+            </div>
+            <button className="btn" onClick={reshuffle}><IconMagic size={18} /> Redistribuir clipes</button>
+          </>
+        )}
+      </div>
+    </>
+  );
+}
+
+/* ---------------- Overlays ---------------- */
+function drawScene(c: CanvasRenderingContext2D, w: number, h: number) {
+  const g = c.createLinearGradient(0, 0, 0, h);
+  g.addColorStop(0, '#3a3f58'); g.addColorStop(0.6, '#8a6a7a'); g.addColorStop(1, '#2a2420');
+  c.fillStyle = g; c.fillRect(0, 0, w, h);
+  c.fillStyle = '#15131a';
+  c.beginPath(); c.arc(w / 2, h * 0.62, w * 0.18, 0, 7); c.fill();
+  c.fillRect(w * 0.28, h * 0.72, w * 0.44, h * 0.3);
+}
+
+export function OverlaysPanel() {
+  const [q, setQ] = useState('');
+  const [cat, setCat] = useState<(typeof OVERLAY_CATEGORIES)[number]>('Todos');
+  const sel = useStore((s) => s.selectedSlotId);
+  const slots = useStore((s) => s.recipe.slots);
+  const current = slots.find((s) => s.id === sel)?.overlay?.id;
+  const list = useMemo(() => {
+    const n = q.trim().toLowerCase();
+    return OVERLAYS.filter((o) => (cat === 'Todos' || o.category === cat) && (!n || `${o.name} ${o.tags}`.toLowerCase().includes(n)));
+  }, [q, cat]);
+  const refs = useRef(new Map<string, HTMLCanvasElement>());
+
+  useEffect(() => {
+    let raf = 0;
+    const start = performance.now();
+    const loop = () => {
+      const t = (performance.now() - start) / 1000;
+      refs.current.forEach((cv, id) => {
+        const o = OVERLAYS.find((x) => x.id === id);
+        const c = cv.getContext('2d');
+        if (!o || !c) return;
+        drawScene(c, cv.width, cv.height);
+        o.draw(c, cv.width, cv.height, t, 1);
+      });
+      raf = requestAnimationFrame(loop);
+    };
+    raf = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(raf);
+  }, []);
+
+  function apply(id: string) {
+    const st = useStore.getState();
+    const target = st.selectedSlotId ?? st.recipe.slots[0]?.id;
+    if (!target) return;
+    if (!st.selectedSlotId) st.select(target);
+    const slot = st.recipe.slots.find((s) => s.id === target);
+    st.updateSlot(target, { overlay: slot?.overlay?.id === id ? undefined : { id, opacity: slot?.overlay?.opacity ?? 0.8 } });
+  }
+  function applyAll(id: string) {
+    useStore.getState().commit((r) => ({ ...r, slots: r.slots.map((s) => ({ ...s, overlay: { id, opacity: s.overlay?.opacity ?? 0.8 } })) }));
+  }
+
+  return (
+    <>
+      <Head title="Overlays">
+        <label className="search">
+          <IconSearch size={18} />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar: luz, vhs, grão, glitch…" aria-label="Buscar overlays" />
+        </label>
+        <div className="chips" role="group" aria-label="Categorias">
+          {OVERLAY_CATEGORIES.map((c) => (
+            <button key={c} className="chip" aria-pressed={cat === c} onClick={() => setCat(c)}>{c}</button>
+          ))}
+        </div>
+      </Head>
+      <div className="panel-body">
+        <p className="hint">{sel ? 'Clique pra colocar no corte selecionado (clique de novo pra tirar) ou arraste pra qualquer corte.' : 'Selecione um corte na timeline, ou arraste o overlay até ele.'}</p>
+        <div className="grid2">
+          {list.map((o) => (
+            <div key={o.id} className={`card${current === o.id ? ' active' : ''}`} draggable onDragStart={(e) => e.dataTransfer.setData('edyx/overlay', o.id)}>
+              <button style={{ all: 'unset', cursor: 'pointer', display: 'block' }} onClick={() => apply(o.id)} aria-label={`Aplicar ${o.name}`}>
+                <canvas width={90} height={160} ref={(el) => { if (el) refs.current.set(o.id, el); else refs.current.delete(o.id); }} />
+                <div className="label">{o.name}</div>
+              </button>
+              <button className="btn small ghost" style={{ margin: '0 6px 6px' }} onClick={() => applyAll(o.id)}>Usar em todos</button>
+            </div>
+          ))}
+        </div>
+        {list.length === 0 && <p className="hint">Nenhum overlay com esse nome. Tente "luz", "retrô" ou "glitch".</p>}
+      </div>
+    </>
+  );
+}
+
+/* ---------------- Efeitos ---------------- */
+export function EffectsPanel() {
+  const sel = useStore((s) => s.selectedSlotId);
+  const slot = useStore((s) => s.recipe.slots.find((x) => x.id === s.selectedSlotId));
+  const grade = useStore((s) => s.recipe.colorGrade);
+  const set = (patch: any) => sel && useStore.getState().updateSlot(sel, patch);
+  return (
+    <>
+      <Head title="Efeitos e cor" />
+      <div className="panel-body">
+        <div className="field">
+          <span className="lbl">Cor do edit inteiro</span>
+          <div className="seg">
+            {GRADES.map((g) => (
+              <button key={g.id} aria-pressed={grade === g.id} onClick={() => useStore.getState().commit((r) => ({ ...r, colorGrade: g.id }))}>{g.name}</button>
+            ))}
+          </div>
+        </div>
+        <p className="hint">{sel ? 'Efeito do corte selecionado:' : 'Selecione um corte na timeline, ou arraste um efeito até ele.'}</p>
+        <div className="grid2">
+          {EFFECTS.map((e) => (
+            <button key={e.id} className={`card effect-card${slot?.effect === e.id ? ' active' : ''}`} draggable
+              onDragStart={(ev) => ev.dataTransfer.setData('edyx/effect', e.id)} onClick={() => set({ effect: e.id })}>
+              <strong style={{ fontSize: 13 }}>{e.name}</strong>
+              <span className="hint">{e.desc}</span>
+            </button>
+          ))}
+        </div>
+        <div className="field">
+          <span className="lbl">Transição pro próximo corte</span>
+          <div className="seg">
+            {TRANSITIONS.map((t) => (
+              <button key={t.id} aria-pressed={slot?.transitionOut === t.id} disabled={!slot} onClick={() => set({ transitionOut: t.id })}>{t.name}</button>
+            ))}
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}
+
+/* ---------------- Texto ---------------- */
+export function TextPanel() {
+  const sel = useStore((s) => s.selectedSlotId);
+  const slot = useStore((s) => s.recipe.slots.find((x) => x.id === s.selectedSlotId));
+  const [draft, setDraft] = useState('');
+  useEffect(() => setDraft(slot?.text?.content ?? ''), [sel]);
+  const anims: { id: TextAnim; name: string }[] = [{ id: 'pop', name: 'Pop' }, { id: 'fade', name: 'Suave' }, { id: 'type', name: 'Digitando' }];
+  const save = (content: string, anim?: TextAnim) => sel && useStore.getState().updateSlot(sel, { text: content ? { content, anim: anim ?? slot?.text?.anim ?? 'pop' } : undefined });
+  return (
+    <>
+      <Head title="Texto" />
+      <div className="panel-body">
+        {!sel ? <p className="hint">Selecione um corte na timeline pra escrever um texto nele.</p> : (
+          <>
+            <div className="field">
+              <label htmlFor="txt">Texto do corte</label>
+              <input id="txt" type="text" value={draft} maxLength={40} placeholder="Ex.: POV: verão 2026"
+                onChange={(e) => setDraft(e.target.value)} onBlur={() => save(draft)} onKeyDown={(e) => e.key === 'Enter' && save(draft)} />
+            </div>
+            <div className="field">
+              <span className="lbl">Animação</span>
+              <div className="seg">
+                {anims.map((a) => <button key={a.id} aria-pressed={(slot?.text?.anim ?? 'pop') === a.id} onClick={() => save(draft, a.id)}>{a.name}</button>)}
+              </div>
+            </div>
+            {slot?.text && <button className="btn small" onClick={() => { setDraft(''); save(''); }}>Remover texto</button>}
+          </>
+        )}
+      </div>
+    </>
+  );
+}
+
+/* ---------------- Áudio ---------------- */
+export function AudioPanel() {
+  const audio = useStore((s) => s.audio);
+  const reference = useStore((s) => s.reference);
+  const bpm = useStore((s) => s.recipe.bpm);
+  const input = useRef<HTMLInputElement>(null);
+  return (
+    <>
+      <Head title="Áudio" />
+      <div className="panel-body">
+        <div className="field">
+          <span className="lbl">Trilha do edit</span>
+          <div className="seg">
+            <button aria-pressed={audio.kind === 'reference'} disabled={!reference} onClick={() => useStore.getState().setAudio({ kind: 'reference' })}>Da referência</button>
+            <button aria-pressed={audio.kind === 'file'} onClick={() => input.current?.click()}>{audio.kind === 'file' ? audio.name : 'Outra música'}</button>
+            <button aria-pressed={audio.kind === 'none'} onClick={() => useStore.getState().setAudio({ kind: 'none' })}>Sem som</button>
+          </div>
+          <input ref={input} type="file" accept="audio/*,video/*" hidden onChange={(e) => {
+            const f = e.target.files?.[0];
+            if (f) useStore.getState().setAudio({ kind: 'file', url: URL.createObjectURL(f), name: f.name });
+            e.target.value = '';
+          }} />
+        </div>
+        {bpm && <p className="hint">Ritmo detectado: <b>{bpm} BPM</b>. As batidas aparecem como marcas na régua da timeline.</p>}
+        <div className="callout">Use só músicas que você tem direito de usar. Ao postar, prefira o som oficial da própria rede (TikTok, Reels) pra evitar bloqueio.</div>
+      </div>
+    </>
+  );
+}

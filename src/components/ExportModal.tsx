@@ -1,0 +1,98 @@
+import { useEffect, useRef, useState } from 'react';
+import { useStore } from '../store';
+import { exportVideo } from '../render/engine';
+
+export function ExportModal({ onClose }: { onClose: () => void }) {
+  const [quality, setQuality] = useState<'720p' | '1080p'>('1080p');
+  const [state, setState] = useState<'idle' | 'running' | 'done' | 'error'>('idle');
+  const [progress, setProgress] = useState(0);
+  const [result, setResult] = useState<{ url: string; ext: string; blob: Blob }>();
+  const [saver, setSaver] = useState<any>(null);
+  const [saveMsg, setSaveMsg] = useState('');
+  // Dentro do Claude o download passa pela capacidade "downloads"; fora dele, link normal.
+  useEffect(() => {
+    const c = (window as any).claude;
+    if (c?.use) c.use('downloads').then((d: any) => setSaver(d)).catch(() => {});
+  }, []);
+  async function save() {
+    if (!saver || !result) return;
+    try { await saver.save({ filename: `edyx-edit.${result.ext}`, data: result.blob }); setSaveMsg('Vídeo salvo.'); }
+    catch (e: any) { setSaveMsg(e?.code === 'declined' ? 'Download cancelado.' : 'Não deu pra salvar aqui. Abra o Edyx no navegador do computador.'); }
+  }
+  const [msg, setMsg] = useState('');
+  const signal = useRef({ cancelled: false });
+  const empty = useStore((s) => s.recipe.slots.filter((x) => !x.clipId).length);
+
+  async function run() {
+    const st = useStore.getState();
+    st.setPlaying(false);
+    signal.current = { cancelled: false };
+    setState('running');
+    setProgress(0);
+    try {
+      const { blob, ext } = await exportVideo(
+        { recipe: st.recipe, clips: st.clips, audio: st.audio, referenceUrl: st.reference?.url },
+        quality, setProgress, signal.current,
+      );
+      setResult({ url: URL.createObjectURL(blob), ext, blob });
+      setState('done');
+    } catch (e: any) {
+      if (signal.current.cancelled) { setState('idle'); return; }
+      setMsg(e?.message ?? 'Não deu pra exportar neste navegador.');
+      setState('error');
+    }
+  }
+
+  return (
+    <div className="modal-back" role="dialog" aria-modal="true" aria-labelledby="exp-title" onClick={(e) => e.target === e.currentTarget && state !== 'running' && onClose()}>
+      <div className="modal">
+        <h2 id="exp-title">Exportar edit</h2>
+        {state === 'idle' && (
+          <>
+            <div className="field">
+              <span className="lbl">Qualidade (vertical 9:16)</span>
+              <div className="seg">
+                <button aria-pressed={quality === '720p'} onClick={() => setQuality('720p')}>720p · mais rápido</button>
+                <button aria-pressed={quality === '1080p'} onClick={() => setQuality('1080p')}>1080p · melhor</button>
+              </div>
+            </div>
+            {empty > 0 && <div className="callout">{empty} corte(s) estão sem clipe e vão sair vazios.</div>}
+            <p className="hint">O vídeo é montado no seu aparelho, em tempo real: um edit de 30 s leva uns 30 s. Deixe esta aba aberta até terminar.</p>
+            <div className="row" style={{ justifyContent: 'flex-end' }}>
+              <button className="btn ghost" onClick={onClose}>Cancelar</button>
+              <button className="btn primary" onClick={run}>Exportar</button>
+            </div>
+          </>
+        )}
+        {state === 'running' && (
+          <>
+            <div className="progress" role="progressbar" aria-valuenow={Math.round(progress * 100)} aria-valuemin={0} aria-valuemax={100}><div style={{ width: `${progress * 100}%` }} /></div>
+            <p className="hint">Montando… {Math.round(progress * 100)}%</p>
+            <div className="row" style={{ justifyContent: 'flex-end' }}>
+              <button className="btn" onClick={() => (signal.current.cancelled = true)}>Cancelar</button>
+            </div>
+          </>
+        )}
+        {state === 'done' && result && (
+          <>
+            {saveMsg && <p className="hint" role="status">{saveMsg}</p>}
+            <video src={result.url} controls playsInline style={{ width: '100%', maxHeight: '50vh', borderRadius: 12, background: '#000' }} />
+            <div className="row" style={{ justifyContent: 'flex-end' }}>
+              <button className="btn ghost" onClick={onClose}>Fechar</button>
+              {saver
+                ? <button className="btn primary" onClick={save}>Baixar .{result.ext}</button>
+                : <a className="btn primary" href={result.url} download={`edyx-edit.${result.ext}`} style={{ textDecoration: 'none' }}>Baixar .{result.ext}</a>}
+            </div>
+          </>
+        )}
+        {state === 'error' && (
+          <>
+            <p role="alert">{msg}</p>
+            <p className="hint">Use o Chrome ou o Edge no computador ou no Android.</p>
+            <div className="row" style={{ justifyContent: 'flex-end' }}><button className="btn" onClick={() => setState('idle')}>Tentar de novo</button></div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
