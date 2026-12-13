@@ -358,3 +358,8 @@ textarea { width: 100%; border-radius: 10px; border: 1px solid var(--border); ba
 @keyframes fxwhipy { 0% { transform: translateY(0); filter: blur(0); } 45% { transform: translateY(-160%); filter: blur(2px); } 55% { transform: translateY(160%); filter: blur(2px); } 100% { transform: translateY(0); filter: blur(0); } }
 @keyframes fxspin { 0% { transform: none; } 50% { transform: rotate(180deg) scale(0.6); } 100% { transform: rotate(360deg); } }
 @keyframes fxfade { from { opacity: 1; } to { opacity: 0.15; } }
+
+/* celular: aviso pequeno embaixo, sem cobrir o player */
+@media (max-width: 900px) {
+  .notice { top: auto; bottom: 12px; font-size: 12px; line-height: 1.4; max-height: 30vh; overflow: auto; padding: 8px 6px 8px 12px; }
+}

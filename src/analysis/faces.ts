@@ -14,10 +14,19 @@ export function loadFaceModels(): Promise<void> {
     loading = (async () => {
       api = await import('@vladmandic/face-api');
       await api.tf.ready();
+      // os pesos vêm em base64 (.bin.txt): todo lugar onde o Edyx é publicado serve .txt
       const url = new URL('models/', document.baseURI).href;
-      await api.nets.ssdMobilenetv1.loadFromUri(url);
-      await api.nets.faceLandmark68Net.loadFromUri(url);
-      await api.nets.faceRecognitionNet.loadFromUri(url);
+      const load = async (net: { loadFromWeightMap: (m: any) => void }, name: string) => {
+        const manifest = await (await fetch(url + name + '-weights_manifest.json')).json();
+        const bin = atob((await (await fetch(url + name + '.bin.txt')).text()).trim());
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        const specs = manifest.flatMap((g: { weights: unknown[] }) => g.weights);
+        net.loadFromWeightMap(api.tf.io.decodeWeights(bytes.buffer, specs));
+      };
+      await load(api.nets.ssdMobilenetv1 as any, 'ssd_mobilenetv1_model');
+      await load(api.nets.faceLandmark68Net as any, 'face_landmark_68_model');
+      await load(api.nets.faceRecognitionNet as any, 'face_recognition_model');
     })().catch((e) => { loading = null; throw e; });
   }
   return loading;

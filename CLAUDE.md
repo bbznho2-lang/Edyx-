@@ -50,6 +50,12 @@ Web app (PWA no futuro) em português do Brasil, com público global. Fluxo:
 - Servidor (próximas fases) = só Supabase (Auth, Postgres com RLS, Edge Functions) + Stripe (assinatura mensal,
   trimestral e anual). Chave da Claude API só em secret do Supabase.
 
+## Publicação e celular
+- `base: './'` e `server.host: true` no vite.config.ts: abre de qualquer endereço e, no `npm run dev`, pelo Wi-Fi.
+- Demo publicada como artifact de vários arquivos (dist inteiro). Arquivos binários sem extensão servida ficam em
+  base64: public/models/*.bin.txt (carregados com loadFromWeightMap em faces.ts) e public/tesseract/*.gz.txt
+  (o worker public/tesseract/edyx-worker.js decodifica; createWorker com workerBlobURL: false).
+
 ## Stack
 Vite + React 18 + TypeScript + Zustand. CSS puro com variáveis (src/styles.css). Fonte Sora.
 `npm run dev` · `npm run build` · `npm run build:single` (um único index.html, usado na demo).

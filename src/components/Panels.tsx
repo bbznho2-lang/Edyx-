@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore, uid } from '../store';
 import { assignScenes, detectScenes, placeScene, readClip } from '../analysis/analyze';
 import { OVERLAYS, OVERLAY_CATEGORIES } from '../render/overlays';
+import { slotAt } from '../render/engine';
+import { seekTo } from '../render/engineRef';
 import type { ColorGrade, EffectId, TextAnim, TransitionId } from '../types';
 import { BriefBox } from './Brief';
 import { CharacterBox, openSceneFaces } from './Character';
@@ -31,6 +33,8 @@ export function ScenesPanel() {
   const sel = useStore((s) => s.selectedSlotId);
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState('');
+  const [placed, setPlaced] = useState('');
+  useEffect(() => { if (!placed) return; const id = setTimeout(() => setPlaced(''), 2500); return () => clearTimeout(id); }, [placed]);
   const inEdit = useMemo(() => new Set(slots.map((s) => s.sceneId)), [slots]);
   const enabled = scenes.filter((s) => s.enabled).length;
 
@@ -56,13 +60,32 @@ export function ScenesPanel() {
     st.commit((r) => ({ ...r, slots: assignScenes(r.slots.map((x) => ({ ...x, sceneId: undefined })), st.scenes) }));
   }
 
+  /** Toque numa cena: vai pro corte selecionado ou, sem seleção, pro corte onde a agulha está. */
   function place(sceneId: string) {
     const st = useStore.getState();
     if (st.picking) { openSceneFaces(sceneId); return; }
-    const id = st.selectedSlotId;
     const scene = st.scenes.find((x) => x.id === sceneId);
-    if (!id || !scene) return;
-    st.commit((r) => ({ ...r, slots: r.slots.map((x) => (x.id === id ? placeScene(x, scene) : x)) }));
+    if (!scene || !st.recipe.slots.length) return;
+    const id = st.selectedSlotId ?? st.recipe.slots[slotAt(st.recipe, st.time)]?.id;
+    const n = st.recipe.slots.findIndex((x) => x.id === id);
+    if (n < 0) return;
+    st.commit((r) => ({ ...r, slots: r.slots.map((x) => (x.id === id ? placeScene(x, { ...scene, enabled: true }) : x)) }));
+    if (!scene.enabled) st.toggleScene(scene.id);
+    st.select(id);
+    seekTo(st.recipe.slots[n].start + 0.01);
+    setBusy('');
+    setPlaced(`Cena colocada no corte ${n + 1}.`);
+  }
+
+  /** Tirar uma cena troca só os cortes que usavam ela; usar de novo não mexe no edit. */
+  function toggle(sceneId: string) {
+    const st = useStore.getState();
+    st.toggleScene(sceneId);
+    const now = useStore.getState();
+    const sc = now.scenes.find((x) => x.id === sceneId);
+    if (sc && !sc.enabled && now.recipe.slots.some((x) => x.sceneId === sceneId)) {
+      now.commit((r) => ({ ...r, slots: assignScenes(r.slots.map((x) => (x.sceneId === sceneId ? { ...x, sceneId: undefined } : x)), now.scenes, true) }));
+    }
   }
 
   return (
@@ -82,7 +105,8 @@ export function ScenesPanel() {
           <p className="hint">Adicione episódios ou trechos da série. O Edyx corta em cenas e coloca uma diferente em cada corte do edit.</p>
         ) : (
           <>
-            <p className="hint"><b>{scenes.length} cenas</b> em {clips.length} vídeo(s) · {enabled} marcadas. Desmarque as que não combinam com o seu pedido e clique em Redistribuir. {sel ? 'Clique numa cena pra colocar no corte selecionado.' : 'Ou arraste uma cena até um corte.'}</p>
+            <p className="hint"><b>{scenes.length} cenas</b> em {clips.length} vídeo(s) · {enabled} marcadas. Toque numa cena pra colocar {sel ? 'no corte selecionado' : 'no corte onde está a agulha'} (ou arraste até um corte). O ✓ tira a cena do edit.</p>
+            {placed && <p className="hint" role="status" style={{ color: 'var(--accent)', fontWeight: 700 }}>{placed}</p>}
             <div className="row" style={{ flexWrap: 'wrap' }}>
               <button className="btn small primary" onClick={redistribute}><IconMagic size={16} /> Redistribuir cenas</button>
               <button className="btn small" onClick={() => useStore.setState({ scenes: scenes.map((x) => ({ ...x, enabled: true })) })}>Marcar todas</button>
@@ -96,7 +120,7 @@ export function ScenesPanel() {
                     <img src={sc.thumb} alt="" />
                   </button>
                   <span className={`badge${sc.enabled ? '' : ' off'}`}>{(sc.end - sc.start).toFixed(1)}s</span>
-                  <button className="toggle" onClick={() => useStore.getState().toggleScene(sc.id)}
+                  <button className="toggle" onClick={() => toggle(sc.id)}
                     aria-label={sc.enabled ? `Tirar a cena ${i + 1}` : `Usar a cena ${i + 1}`} title={sc.enabled ? 'Tirar' : 'Usar'}>
                     {sc.enabled ? <IconCheck size={14} /> : <IconClose size={14} />}
                   </button>

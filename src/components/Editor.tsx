@@ -23,6 +23,12 @@ const TABS: { id: LeftTab; name: string; Icon: (p: { size?: number }) => JSX.Ele
 
 function Notice() {
   const notice = useStore((s) => s.notice);
+  // some sozinho depois de um tempo (a não ser que ainda esteja lendo algo: "…")
+  useEffect(() => {
+    if (!notice.length || notice.some((n) => n.endsWith('…') || /\d+ de \d+ cortes$/.test(n))) return;
+    const id = setTimeout(() => useStore.getState().setNotice([]), 9000);
+    return () => clearTimeout(id);
+  }, [notice]);
   if (!notice.length) return null;
   return (
     <div className="notice" role="status">

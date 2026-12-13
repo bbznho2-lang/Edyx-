@@ -37,7 +37,8 @@ export async function readReferenceTexts(
   const nWorkers = Math.min(2, Math.max(1, (navigator.hardwareConcurrency ?? 2) - 1));
   for (let i = 0; i < nWorkers; i++) {
     const w = await T.createWorker(['por', 'eng'], 1, {
-      workerPath: base() + 'worker.min.js',
+      workerPath: base() + 'edyx-worker.js',
+      workerBlobURL: false, // o worker abre direto do arquivo, então acha o worker.min.js ao lado
       corePath: base(),
       langPath: base(),
       gzip: true,
