@@ -62,7 +62,8 @@ export type Scene = {
   start: number;
   end: number;
   thumb: string;
-  aiFrame?: string;  // quadro 320x180 pra IA reconhecer personagens
+  aiFrame?: string;  // quadro pra IA reconhecer personagens
+  frames?: string[]; // quadros 640x360 da cena (rostos)
   enabled: boolean;
 };
 

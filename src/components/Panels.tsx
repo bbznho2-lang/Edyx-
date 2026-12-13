@@ -4,6 +4,7 @@ import { assignScenes, detectScenes, placeScene, readClip } from '../analysis/an
 import { OVERLAYS, OVERLAY_CATEGORIES } from '../render/overlays';
 import type { ColorGrade, EffectId, TextAnim, TransitionId } from '../types';
 import { BriefBox } from './Brief';
+import { CharacterBox, openSceneFaces } from './Character';
 import { IconCheck, IconClose, IconMagic, IconSearch, IconUpload } from './Icons';
 
 export const EFFECTS: { id: EffectId; name: string; desc: string }[] = [
@@ -74,6 +75,7 @@ export function ScenesPanel() {
 
   function place(sceneId: string) {
     const st = useStore.getState();
+    if (st.picking) { openSceneFaces(sceneId); return; }
     const id = st.selectedSlotId;
     const scene = st.scenes.find((x) => x.id === sceneId);
     if (!id || !scene) return;
@@ -92,6 +94,7 @@ export function ScenesPanel() {
         onDragOver={(e) => e.preventDefault()}
         onDrop={(e) => { if (e.dataTransfer.files.length) { e.preventDefault(); add(e.dataTransfer.files); } }}>
         <BriefBox withApply id="brief2" />
+        {scenes.length > 0 && <CharacterBox />}
         {scenes.length === 0 ? (
           <p className="hint">Adicione episódios ou trechos da série. O Edyx corta em cenas e coloca uma diferente em cada corte do edit.</p>
         ) : (

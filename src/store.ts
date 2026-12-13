@@ -27,6 +27,10 @@ type State = {
   previewOverlay?: { id: string };
   selectedOverlayId?: string;
   aiOpen: boolean;
+  people: import('./analysis/faces').Person[];
+  picking: boolean;
+  pickSceneId?: string;
+  faceBusy: string;
   notice: string[];
 
   setScreen: (s: Screen) => void;
@@ -116,7 +120,7 @@ export const useStore = create<State>((set, get) => ({
   addScenes: (s) => set({ scenes: [...get().scenes, ...s] }),
   toggleScene: (id) => set({ scenes: get().scenes.map((s) => (s.id === id ? { ...s, enabled: !s.enabled } : s)) }),
   setBrief: (brief) => set({ brief }),
-  reset: () => set({ clips: [], scenes: [], reference: undefined, selectedSlotId: undefined, selectedOverlayId: undefined, time: 0, playing: false, past: [], future: [], audio: { kind: 'none' } }),
+  reset: () => set({ people: [], picking: false, pickSceneId: undefined, clips: [], scenes: [], reference: undefined, selectedSlotId: undefined, selectedOverlayId: undefined, time: 0, playing: false, past: [], future: [], audio: { kind: 'none' } }),
   setAudio: (audio) => set({ audio }),
   select: (selectedSlotId) => set({ selectedSlotId, selectedOverlayId: selectedSlotId ? undefined : get().selectedOverlayId }),
   setLeftTab: (leftTab) => set({ leftTab }),
@@ -127,6 +131,9 @@ export const useStore = create<State>((set, get) => ({
   selectOverlay: (selectedOverlayId) => set({ selectedOverlayId, selectedSlotId: selectedOverlayId ? undefined : get().selectedSlotId }),
   setAiOpen: (aiOpen) => set({ aiOpen }),
   aiOpen: false,
+  people: [],
+  picking: false,
+  faceBusy: '',
   notice: [],
   setNotice: (notice) => set({ notice }),
 }));

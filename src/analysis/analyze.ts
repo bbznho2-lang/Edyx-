@@ -24,23 +24,41 @@ function seek(v: HTMLVideoElement, t: number): Promise<void> {
 }
 
 /** Uma amostra da varredura: tempo, quanto mudou desde a anterior (0..2), brilho médio (0..1) e, se pedido, o quadro. */
-export type Sample = { t: number; diff: number; luma: number; frame?: string };
+export type Sample = { t: number; diff: number; layout: number; luma: number; frame?: string };
 
 const BINS = 16;
+/**
+ * Mede a troca de plano por dois jeitos: as cores (histograma) e a posição das coisas (imagem em blocos 8x8).
+ * Só as cores não bastam: plano e contraplano na mesma sala têm as mesmas cores.
+ */
 function measure(ctx: CanvasRenderingContext2D, w: number, h: number, prev: Float32Array | null) {
   const d = ctx.getImageData(0, 0, w, h).data;
-  const hist = new Float32Array(BINS * 3);
+  const hist = new Float32Array(BINS * 3 + 64);
   let lum = 0;
-  for (let i = 0; i < d.length; i += 4) {
+  const bw = w / 8, bh = h / 8;
+  for (let i = 0, p = 0; i < d.length; i += 4, p++) {
     hist[(d[i] * BINS) >> 8]++;
     hist[BINS + ((d[i + 1] * BINS) >> 8)]++;
     hist[2 * BINS + ((d[i + 2] * BINS) >> 8)]++;
-    lum += 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
+    const l = 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
+    lum += l;
+    const x = p % w, y = (p / w) | 0;
+    hist[BINS * 3 + ((y / bh) | 0) * 8 + ((x / bw) | 0)] += l;
   }
   const n = w * h;
+  const per = n / 64;
   let diff = 0;
-  if (prev) { for (let i = 0; i < hist.length; i++) diff += Math.abs(hist[i] - prev[i]); diff /= n * 3; }
-  return { hist, diff, luma: lum / n / 255 };
+  if (prev) {
+    let hd = 0;
+    for (let i = 0; i < BINS * 3; i++) hd += Math.abs(hist[i] - prev[i]);
+    hd /= n * 3; // 0..2
+    let bd = 0;
+    for (let i = BINS * 3; i < hist.length; i++) bd += Math.abs(hist[i] - prev[i]) / per;
+    bd /= 64 * 255; // 0..1: quanto a imagem mudou de lugar
+    diff = hd;
+    return { hist, diff, layout: bd, luma: lum / n / 255 };
+  }
+  return { hist, diff, layout: 0, luma: lum / n / 255 };
 }
 
 /**
@@ -69,8 +87,8 @@ export async function scanVideo(
     ctx.drawImage(v, 0, 0, c.width, c.height);
     const m = measure(ctx, c.width, c.height, prev);
     prev = m.hist;
-    const s: Sample = { t, diff: m.diff, luma: m.luma };
-    const want = opts.keep?.(t, m.diff);
+    const s: Sample = { t, diff: m.diff, layout: m.layout, luma: m.luma };
+    const want = opts.keep?.(t, m.diff + m.layout);
     if (want) {
       shot.width = want.w; shot.height = want.h;
       const k = want.cover ? Math.max(want.w / v.videoWidth, want.h / v.videoHeight) : Math.min(want.w / v.videoWidth, want.h / v.videoHeight);
@@ -112,12 +130,20 @@ export async function scanVideo(
 }
 
 /** Pontos de corte: onde a imagem muda de plano entre uma amostra e a anterior. `before` é a última amostra ainda do plano antigo. */
-export function cutsWithin(samples: Sample[], threshold = 0.42, minGap = 0.25): { t: number; before: number }[] {
-  const cuts: { t: number; before: number }[] = [];
+export function cutsWithin(samples: Sample[], threshold = 0.42, minGap = 0.25): { t: number; before: number; score: number }[] {
+  const cuts: { t: number; before: number; score: number }[] = [];
+  const score = samples.map((s) => s.diff + s.layout);
   for (let i = 1; i < samples.length; i++) {
     const s = samples[i];
     const last = cuts.length ? cuts[cuts.length - 1].t : 0;
-    if (s.diff > threshold && s.t - last >= minGap && s.t > 0.05) cuts.push({ t: s.t, before: samples[i - 1].t });
+    if (s.t - last < minGap || s.t <= 0.05) continue;
+    // mudança comparada com o normal daquele trecho: numa cena parada, um salto pequeno já é corte;
+    // numa cena com muito movimento, precisa ser um salto bem maior
+    const around: number[] = [];
+    for (let k = Math.max(1, i - 8); k <= Math.min(samples.length - 1, i + 8); k++) if (k !== i) around.push(score[k]);
+    around.sort((a, b) => a - b);
+    const typical = around.length ? around[Math.floor(around.length / 2)] : 0;
+    if (s.diff > threshold || (score[i] > 0.15 && score[i] > typical * 4 + 0.05)) cuts.push({ t: s.t, before: samples[i - 1].t, score: score[i] });
   }
   return cuts;
 }
@@ -127,14 +153,14 @@ export const cutsFrom = (samples: Sample[], threshold = 0.42, minGap = 0.25) => 
  * A leitura acelerada acha o corte com uns décimos de segundo de folga. Aqui cada corte é refinado
  * quadro a quadro (busca binária entre a última amostra antiga e a primeira nova), pra bater com a música.
  */
-export async function refineCuts(url: string, cuts: { t: number; before: number }[], onProgress: (p: number) => void): Promise<number[]> {
+export async function refineCuts(url: string, cuts: { t: number; before: number; score: number }[], onProgress: (p: number) => void): Promise<number[]> {
   if (!cuts.length) return [];
   const v = await loadVideo(url);
   const c = document.createElement('canvas');
   c.width = 64; c.height = 36;
   const ctx = c.getContext('2d', { willReadFrequently: true })!;
   const histAt = async (t: number) => { await seek(v, t); ctx.drawImage(v, 0, 0, 64, 36); return measure(ctx, 64, 36, null).hist; };
-  const dist = (a: Float32Array, b: Float32Array) => { let d = 0; for (let i = 0; i < a.length; i++) d += Math.abs(a[i] - b[i]); return d / (64 * 36 * 3); };
+  const changed = async (t: number, old: Float32Array, need: number) => { await seek(v, t); ctx.drawImage(v, 0, 0, 64, 36); const m = measure(ctx, 64, 36, old); return m.diff + m.layout > need; };
   const out: number[] = [];
   for (let k = 0; k < cuts.length; k++) {
     // começa um pouco antes da amostra antiga: a leitura acelerada às vezes só percebe o corte depois
@@ -143,7 +169,7 @@ export async function refineCuts(url: string, cuts: { t: number; before: number 
     const old = await histAt(lo);
     while (hi - lo > 1 / 40) {
       const mid = (lo + hi) / 2;
-      if (dist(await histAt(mid), old) > 0.3) hi = mid; else lo = mid;
+      if (await changed(mid, old, cuts[k].score * 0.5)) hi = mid; else lo = mid;
     }
     out.push(+hi.toFixed(3));
     onProgress((k + 1) / cuts.length);
@@ -266,13 +292,14 @@ export async function readClip(file: File): Promise<Clip> {
  */
 export async function detectScenes(clip: Clip, onProgress: (p: number) => void): Promise<Scene[]> {
   const step = clip.duration > 600 ? 0.25 : clip.duration > 120 ? 0.15 : 0.1;
-  // guarda um quadro ~0,4 s depois do início de cada cena (miniatura e imagem pra IA)
-  let lastCut = 0, wantAt = 0.4;
+  // guarda 2 quadros de cada cena (0,4 s e 1,6 s depois do corte): miniatura, rostos e IA
+  let lastCut = 0;
+  let wants = [0.4, 1.6];
   const { samples } = await scanVideo(clip.url, onProgress, {
     step,
     keep: (t, diff) => {
-      if (diff > 0.42 && t - lastCut >= 0.6) { lastCut = t; wantAt = t + 0.4; }
-      if (t >= wantAt) { wantAt = Infinity; return { w: 320, h: 180 }; }
+      if (diff > 0.3 && t - lastCut >= 0.6) { lastCut = t; wants = [t + 0.4, t + 1.6]; }
+      if (wants.length && t >= wants[0]) { wants.shift(); return { w: 640, h: 360 }; }
       return null;
     },
   });
@@ -285,8 +312,8 @@ export async function detectScenes(clip: Clip, onProgress: (p: number) => void):
   for (let i = 0; i < starts.length; i++) {
     const start = starts[i], end = ends[i];
     if (end - start < 0.6) continue;
-    const pick = samples.find((s) => s.frame && s.t >= start && s.t < end);
-    scenes.push({ id: uid(), clipId: clip.id, start: +start.toFixed(3), end: +end.toFixed(3), thumb: pick?.frame ?? clip.thumb, aiFrame: pick?.frame, enabled: true });
+    const frames = samples.filter((s) => s.frame && s.t >= start && s.t < end).map((s) => s.frame!);
+    scenes.push({ id: uid(), clipId: clip.id, start: +start.toFixed(3), end: +end.toFixed(3), thumb: frames[0] ?? clip.thumb, aiFrame: frames[0], frames, enabled: true });
   }
   return scenes;
 }

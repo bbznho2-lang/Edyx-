@@ -1,0 +1,85 @@
+// Reconhecimento de rosto no navegador, sem IA paga e sem servidor (@vladmandic/face-api).
+// A pessoa marca o rosto do personagem numa cena; o Edyx compara com os rostos de todas as cenas.
+// Os modelos ficam em public/models e são carregados só quando essa função é usada.
+import type { Scene } from '../types';
+
+export type Face = { sceneId: string; descriptor: Float32Array; crop: string };
+
+let api: any = null;
+let loading: Promise<void> | null = null;
+const index = new Map<string, Face[]>(); // cena → rostos encontrados
+
+export function loadFaceModels(): Promise<void> {
+  if (!loading) {
+    loading = (async () => {
+      api = await import('@vladmandic/face-api');
+      await api.tf.ready();
+      const url = new URL('models/', document.baseURI).href;
+      await api.nets.ssdMobilenetv1.loadFromUri(url);
+      await api.nets.faceLandmark68Net.loadFromUri(url);
+      await api.nets.faceRecognitionNet.loadFromUri(url);
+    })().catch((e) => { loading = null; throw e; });
+  }
+  return loading;
+}
+
+function loadImg(src: string): Promise<HTMLImageElement> {
+  return new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
+}
+
+/** Recorta o rosto (com folga) pra mostrar na tela. */
+function cropFace(img: HTMLImageElement, box: { x: number; y: number; width: number; height: number }) {
+  const c = document.createElement('canvas');
+  c.width = 96; c.height = 96;
+  const pad = box.width * 0.35;
+  const x = Math.max(0, box.x - pad), y = Math.max(0, box.y - pad);
+  const w = Math.min(img.width - x, box.width + pad * 2), h = Math.min(img.height - y, box.height + pad * 2);
+  c.getContext('2d')!.drawImage(img, x, y, w, h, 0, 0, 96, 96);
+  return c.toDataURL('image/jpeg', 0.8);
+}
+
+/** Acha os rostos das cenas que ainda não foram analisadas. */
+export async function indexScenes(scenes: Scene[], onProgress: (p: number) => void) {
+  await loadFaceModels();
+  const opts = new api.SsdMobilenetv1Options({ minConfidence: 0.5, maxResults: 6 });
+  const todo = scenes.filter((s) => !index.has(s.id));
+  for (let k = 0; k < todo.length; k++) {
+    const s = todo[k];
+    const faces: Face[] = [];
+    for (const src of s.frames ?? (s.aiFrame ? [s.aiFrame] : [])) {
+      const img = await loadImg(src);
+      const found = await api.detectAllFaces(img, opts).withFaceLandmarks().withFaceDescriptors();
+      for (const f of found) {
+        if (f.detection.box.width < 24) continue; // rosto pequeno demais pra comparar
+        faces.push({ sceneId: s.id, descriptor: f.descriptor, crop: cropFace(img, f.detection.box) });
+      }
+    }
+    index.set(s.id, faces);
+    onProgress((k + 1) / todo.length);
+  }
+}
+
+export const facesOf = (sceneId: string) => index.get(sceneId) ?? [];
+
+function dist(a: ArrayLike<number>, b: ArrayLike<number>) {
+  let s = 0;
+  for (let i = 0; i < a.length; i++) s += (a[i] - b[i]) ** 2;
+  return Math.sqrt(s);
+}
+
+/** Um personagem: vários exemplos do rosto dele (quanto mais exemplos, mais certeiro). */
+export type Person = { id: string; crop: string; samples: number[][] };
+
+/** O rosto pertence a esse personagem? Menor distância = mais parecido. */
+export const closeness = (p: Person, d: ArrayLike<number>) => Math.min(...p.samples.map((s) => dist(s, d)));
+
+/** Cenas onde o personagem aparece. mode "all": todos os personagens juntos na mesma cena. */
+export function scenesWith(people: Person[], scenes: Scene[], threshold: number, mode: 'any' | 'all') {
+  const hit = new Set<string>();
+  for (const s of scenes) {
+    const faces = facesOf(s.id);
+    const present = people.map((p) => faces.some((f) => closeness(p, f.descriptor) < threshold));
+    if (mode === 'all' ? present.every(Boolean) : present.some(Boolean)) hit.add(s.id);
+  }
+  return hit;
+}
