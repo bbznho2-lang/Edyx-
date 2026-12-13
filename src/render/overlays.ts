@@ -4,7 +4,7 @@
 export type OverlayDef = {
   id: string;
   name: string;
-  category: 'Luz' | 'Textura' | 'Retrô' | 'Glitch' | 'Moldura';
+  category: 'Luz' | 'Partículas' | 'Movimento' | 'Textura' | 'Retrô' | 'Glitch' | 'Moldura';
   tags: string;
   draw: (ctx: CanvasRenderingContext2D, w: number, h: number, t: number, a: number) => void;
 };
@@ -192,7 +192,7 @@ export const OVERLAYS: OverlayDef[] = [
       g.addColorStop(0, '#ff7a3d'); g.addColorStop(0.5, '#ff3d7f'); g.addColorStop(1, '#5b21b6');
       c.fillStyle = g; c.fillRect(0, 0, w, h); c.restore();
     } },
-  { id: 'snow', name: 'Neve', category: 'Textura', tags: 'textura neve inverno flocos partículas natal',
+  { id: 'snow', name: 'Neve', category: 'Partículas', tags: 'textura neve inverno flocos partículas natal',
     draw: (c, w, h, t, a) => {
       const r = rand(5);
       c.save(); c.globalAlpha = 0.85 * a; c.fillStyle = '#fff';
@@ -228,7 +228,193 @@ export const OVERLAYS: OverlayDef[] = [
       }
       c.restore();
     } },
+  // ---- estilo After Effects ----
+  { id: 'light_sweep', name: 'Brilho que passa', category: 'Luz', tags: 'luz brilho reflexo passando faixa shine sweep',
+    draw: (c, w, h, t, a) => {
+      const cyc = (t % 2.2) / 2.2; // passa a cada 2,2 s
+      const x = -w * 0.6 + cyc * w * 2.2;
+      c.save(); c.globalCompositeOperation = 'screen'; c.globalAlpha = a;
+      c.translate(x, h / 2); c.rotate(-0.35);
+      const g = c.createLinearGradient(-w * 0.18, 0, w * 0.18, 0);
+      g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(0.5, 'rgba(255,255,255,0.55)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+      c.fillStyle = g; c.fillRect(-w * 0.18, -h, w * 0.36, h * 2);
+      c.restore();
+    } },
+  { id: 'god_rays', name: 'Raios de luz', category: 'Luz', tags: 'luz raios sol feixe god rays céu divino',
+    draw: (c, w, h, t, a) => {
+      const ox = w * 0.15, oy = -h * 0.05, L = Math.hypot(w, h) * 1.2;
+      c.save(); c.globalCompositeOperation = 'screen';
+      for (let i = 0; i < 9; i++) {
+        const ang = 0.35 + i * 0.11 + Math.sin(t * 0.4 + i) * 0.025, spread = 0.025 + (i % 3) * 0.012;
+        const g = c.createLinearGradient(ox, oy, ox + Math.cos(ang) * L, oy + Math.sin(ang) * L);
+        g.addColorStop(0, `rgba(255,240,210,${0.32 * a * (0.6 + 0.4 * Math.sin(t * 1.3 + i * 2))})`); g.addColorStop(1, 'rgba(255,240,210,0)');
+        c.fillStyle = g; c.beginPath(); c.moveTo(ox, oy);
+        c.lineTo(ox + Math.cos(ang - spread) * L, oy + Math.sin(ang - spread) * L);
+        c.lineTo(ox + Math.cos(ang + spread) * L, oy + Math.sin(ang + spread) * L); c.closePath(); c.fill();
+      }
+      c.restore();
+    } },
+  { id: 'flicker', name: 'Luz piscando', category: 'Luz', tags: 'luz piscar flicker lâmpada falha terror exposição',
+    draw: (c, w, h, t, a) => {
+      const r = rand(Math.floor(t * 18));
+      const v = r();
+      c.save();
+      if (v > 0.82) { c.globalCompositeOperation = 'screen'; c.globalAlpha = 0.35 * a; c.fillStyle = '#fff'; }
+      else if (v < 0.12) { c.globalAlpha = 0.45 * a; c.fillStyle = '#000'; }
+      else { c.restore(); return; }
+      c.fillRect(0, 0, w, h); c.restore();
+    } },
+  { id: 'camera_flash', name: 'Flash de câmera', category: 'Luz', tags: 'luz flash câmera paparazzi foto fama clique',
+    draw: (c, w, h, t, a) => {
+      c.save(); c.globalCompositeOperation = 'screen';
+      for (let i = 0; i < 3; i++) {
+        const slot = Math.floor(t * 1.7 + i * 0.37), r = rand(slot * 7 + i);
+        const ph = ((t * 1.7 + i * 0.37) % 1);
+        if (r() > 0.55 || ph > 0.18) continue;
+        const x = r() * w, y = r() * h * 0.8, k = 1 - ph / 0.18;
+        const g = c.createRadialGradient(x, y, 0, x, y, w * 0.55);
+        g.addColorStop(0, `rgba(255,255,255,${0.95 * a * k})`); g.addColorStop(0.3, `rgba(220,235,255,${0.35 * a * k})`); g.addColorStop(1, 'rgba(0,0,0,0)');
+        c.fillStyle = g; c.fillRect(0, 0, w, h);
+      }
+      c.restore();
+    } },
+  { id: 'lightning', name: 'Relâmpago', category: 'Luz', tags: 'luz raio relâmpago tempestade energia trovão',
+    draw: (c, w, h, t, a) => {
+      const cyc = t % 2.6, slot = Math.floor(t / 2.6);
+      if (cyc > 0.25) return;
+      const k = cyc < 0.06 || (cyc > 0.12 && cyc < 0.17) ? 1 : 0.35;
+      const r = rand(slot * 13 + 3);
+      c.save(); c.globalCompositeOperation = 'screen';
+      c.globalAlpha = 0.28 * a * k; c.fillStyle = '#cfe0ff'; c.fillRect(0, 0, w, h);
+      c.globalAlpha = a * k; c.strokeStyle = '#eef4ff'; c.lineWidth = 3 * (w / 540); c.shadowColor = '#9cc0ff'; c.shadowBlur = 18 * (w / 540);
+      let x = w * (0.25 + r() * 0.5), y = 0;
+      c.beginPath(); c.moveTo(x, y);
+      while (y < h * 0.75) { x += (r() - 0.5) * w * 0.12; y += h * (0.04 + r() * 0.05); c.lineTo(x, y); }
+      c.stroke(); c.restore();
+    } },
+  { id: 'embers', name: 'Brasas', category: 'Partículas', tags: 'partículas brasa fogo faísca laranja quente cinzas',
+    draw: (c, w, h, t, a) => {
+      const r = rand(21), u = w / 540;
+      c.save(); c.globalCompositeOperation = 'screen';
+      for (let i = 0; i < 45; i++) {
+        const sp = 40 + r() * 90, x0 = r() * w, y0 = r() * h, s = (1 + r() * 2.5) * u, ph = r() * 6.28;
+        const y = h - ((h - y0 + t * sp * u) % (h * 1.1)), x = x0 + Math.sin(t * 1.5 + ph) * 18 * u;
+        c.globalAlpha = a * (0.5 + 0.5 * Math.sin(t * 6 + ph));
+        c.fillStyle = i % 3 ? '#ff8a2a' : '#ffd27a'; c.shadowColor = '#ff6a00'; c.shadowBlur = 8 * u;
+        c.beginPath(); c.arc(x, y, s, 0, 7); c.fill();
+      }
+      c.restore();
+    } },
+  { id: 'dust_light', name: 'Poeira na luz', category: 'Partículas', tags: 'partículas poeira flutuando luz sonho dreamy brilho',
+    draw: (c, w, h, t, a) => {
+      const r = rand(33), u = w / 540;
+      c.save(); c.globalCompositeOperation = 'screen';
+      for (let i = 0; i < 55; i++) {
+        const x = (r() * w + Math.sin(t * 0.3 + i) * 30 * u + t * 6 * u) % w, y = (r() * h + Math.cos(t * 0.25 + i * 1.3) * 25 * u) % h;
+        const s = (0.8 + r() * 2.2) * u;
+        c.globalAlpha = a * (0.3 + 0.5 * Math.abs(Math.sin(t * 0.9 + i)));
+        c.fillStyle = '#fff6e0'; c.beginPath(); c.arc(x, y, s, 0, 7); c.fill();
+      }
+      c.restore();
+    } },
+  { id: 'rain', name: 'Chuva', category: 'Partículas', tags: 'partículas chuva gotas triste noite tempestade',
+    draw: (c, w, h, t, a) => {
+      const r = rand(8), u = w / 540;
+      c.save(); c.strokeStyle = 'rgba(210,225,255,0.55)'; c.lineWidth = 1.2 * u; c.globalAlpha = a;
+      c.beginPath();
+      for (let i = 0; i < 90; i++) {
+        const sp = 700 + r() * 500, x0 = r() * w * 1.2, y0 = r() * h, len = (14 + r() * 22) * u;
+        const y = (y0 + t * sp * u) % (h + len), x = x0 - (y / h) * w * 0.12;
+        c.moveTo(x, y - len); c.lineTo(x - len * 0.12, y);
+      }
+      c.stroke(); c.restore();
+    } },
+  { id: 'hearts', name: 'Corações', category: 'Partículas', tags: 'partículas coração amor romance casal ship',
+    draw: (c, w, h, t, a) => {
+      const r = rand(44), u = w / 540;
+      c.save();
+      for (let i = 0; i < 16; i++) {
+        const sp = 30 + r() * 50, x0 = r() * w, y0 = r() * h, s = (8 + r() * 14) * u, ph = r() * 6.28;
+        const y = h - ((h - y0 + t * sp * u) % (h * 1.15)), x = x0 + Math.sin(t + ph) * 20 * u;
+        c.globalAlpha = a * 0.75; c.fillStyle = i % 2 ? '#ff4d7d' : '#ff9ab5';
+        c.beginPath(); c.moveTo(x, y + s * 0.3);
+        c.bezierCurveTo(x - s, y - s * 0.4, x - s * 0.5, y - s, x, y - s * 0.45);
+        c.bezierCurveTo(x + s * 0.5, y - s, x + s, y - s * 0.4, x, y + s * 0.3); c.fill();
+      }
+      c.restore();
+    } },
+  { id: 'speed_lines', name: 'Linhas de velocidade', category: 'Movimento', tags: 'movimento velocidade linhas anime impacto foco zoom',
+    draw: (c, w, h, t, a) => {
+      const r = rand(Math.floor(t * 14)), cx = w / 2, cy = h / 2, R = Math.hypot(w, h) / 2;
+      c.save(); c.globalAlpha = 0.6 * a; c.fillStyle = '#fff';
+      for (let i = 0; i < 70; i++) {
+        const ang = r() * Math.PI * 2, inner = R * (0.45 + r() * 0.25), sp = 0.004 + r() * 0.01;
+        c.beginPath();
+        c.moveTo(cx + Math.cos(ang - sp) * R * 1.1, cy + Math.sin(ang - sp) * R * 1.1);
+        c.lineTo(cx + Math.cos(ang) * inner, cy + Math.sin(ang) * inner);
+        c.lineTo(cx + Math.cos(ang + sp) * R * 1.1, cy + Math.sin(ang + sp) * R * 1.1); c.fill();
+      }
+      c.restore();
+    } },
+  { id: 'wind_streaks', name: 'Rastros de vento', category: 'Movimento', tags: 'movimento vento rastro velocidade passando lateral',
+    draw: (c, w, h, t, a) => {
+      const r = rand(17), u = w / 540;
+      c.save(); c.globalCompositeOperation = 'screen';
+      for (let i = 0; i < 14; i++) {
+        const sp = 900 + r() * 900, y = r() * h, len = (80 + r() * 160) * u, off = r() * w * 3;
+        const x = ((t * sp * u + off) % (w * 3)) - w;
+        const g = c.createLinearGradient(x - len, 0, x, 0);
+        g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(1, `rgba(255,255,255,${0.5 * a})`);
+        c.fillStyle = g; c.fillRect(x - len, y, len, 2 * u);
+      }
+      c.restore();
+    } },
+  { id: 'fog', name: 'Névoa', category: 'Textura', tags: 'textura névoa fumaça neblina mistério sonho',
+    draw: (c, w, h, t, a) => {
+      const r = rand(61);
+      c.save(); c.globalCompositeOperation = 'screen';
+      for (let i = 0; i < 7; i++) {
+        const x = ((r() * w + t * (12 + r() * 20) * (w / 540)) % (w * 1.6)) - w * 0.3, y = h * (0.35 + r() * 0.7), rad = w * (0.35 + r() * 0.35);
+        const g = c.createRadialGradient(x, y, 0, x, y, rad);
+        g.addColorStop(0, `rgba(220,225,235,${0.22 * a})`); g.addColorStop(1, 'rgba(220,225,235,0)');
+        c.fillStyle = g; c.fillRect(0, 0, w, h);
+      }
+      c.restore();
+    } },
+  { id: 'halftone', name: 'Retícula', category: 'Textura', tags: 'textura pontos retícula quadrinho pop art halftone',
+    draw: (c, w, h, _t, a) => {
+      const step = 9 * (w / 540);
+      c.save(); c.globalCompositeOperation = 'multiply'; c.globalAlpha = 0.35 * a; c.fillStyle = '#000';
+      for (let y = 0; y < h; y += step) for (let x = (y / step) % 2 ? step / 2 : 0; x < w; x += step) {
+        c.beginPath(); c.arc(x, y, step * 0.22, 0, 7); c.fill();
+      }
+      c.restore();
+    } },
+  { id: 'tv_static', name: 'Chiado de TV', category: 'Retrô', tags: 'retrô chiado estática tv ruído sem sinal',
+    draw: (c, w, h, t, a) => {
+      c.save(); c.globalCompositeOperation = 'overlay'; c.globalAlpha = 0.3 * a;
+      c.imageSmoothingEnabled = false; c.drawImage(noise(t * 2), 0, 0, w, h);
+      c.restore();
+    } },
+  { id: 'digital_tear', name: 'Rasgo digital', category: 'Glitch', tags: 'glitch rasgo distorção imagem deslocada tremido digital',
+    draw: (c, w, h, t, a) => {
+      const r = rand(Math.floor(t * 12));
+      if (r() > 0.55) return;
+      const src = c.canvas;
+      for (let i = 0; i < 4; i++) {
+        const y = r() * h, hh = (4 + r() * 28) * (w / 540), dx = (r() - 0.5) * 50 * (w / 540) * a;
+        c.drawImage(src, 0, y, w, hh, dx, y, w, hh);
+      }
+    } },
+  { id: 'neon_border', name: 'Borda neon', category: 'Moldura', tags: 'moldura neon borda brilho contorno cor',
+    draw: (c, w, h, t, a) => {
+      const u = w / 540, m = 14 * u;
+      c.save(); c.globalAlpha = a * (0.75 + 0.25 * Math.sin(t * 4));
+      c.strokeStyle = `hsl(${(t * 40) % 360},100%,62%)`; c.lineWidth = 4 * u; c.shadowColor = c.strokeStyle as string; c.shadowBlur = 22 * u;
+      c.strokeRect(m, m, w - 2 * m, h - 2 * m); c.restore();
+    } },
+
 ];
 
 export const overlayById = (id?: string) => OVERLAYS.find((o) => o.id === id);
-export const OVERLAY_CATEGORIES = ['Todos', 'Luz', 'Textura', 'Retrô', 'Glitch', 'Moldura'] as const;
+export const OVERLAY_CATEGORIES = ['Todos', 'Luz', 'Partículas', 'Movimento', 'Textura', 'Retrô', 'Glitch', 'Moldura'] as const;

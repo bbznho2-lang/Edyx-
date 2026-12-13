@@ -64,8 +64,9 @@ export async function matchScenes(brief: string, scenes: Scene[], onProgress: (p
   return keep;
 }
 
-const EFFECTS: EffectId[] = ['none', 'zoom_in', 'zoom_out', 'shake', 'speed_ramp', 'glitch', 'rgb_split', 'blur_in', 'beat_pulse', 'spin_in', 'mirror'];
-const TRANS: TransitionId[] = ['cut', 'flash_white', 'flash_black', 'blur', 'glitch'];
+import { EFFECTS as FX_LIST, TRANSITIONS as TR_LIST } from './render/fx';
+const EFFECTS: EffectId[] = FX_LIST.map((e) => e.id);
+const TRANS: TransitionId[] = TR_LIST.map((t) => t.id);
 
 /**
  * Olha 3 quadros de cada corte da referência e diz o que aconteceu ali: efeito, velocidade (slowed) e transição.

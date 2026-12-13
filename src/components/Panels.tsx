@@ -7,26 +7,9 @@ import { BriefBox } from './Brief';
 import { CharacterBox, openSceneFaces } from './Character';
 import { IconCheck, IconClose, IconMagic, IconSearch, IconUpload } from './Icons';
 
-export const EFFECTS: { id: EffectId; name: string; desc: string }[] = [
-  { id: 'none', name: 'Nenhum', desc: 'Clipe limpo' },
-  { id: 'zoom_in', name: 'Zoom in', desc: 'Aproxima no ritmo' },
-  { id: 'zoom_out', name: 'Zoom out', desc: 'Afasta suave' },
-  { id: 'shake', name: 'Tremor', desc: 'Câmera tremendo' },
-  { id: 'speed_ramp', name: 'Velocidade', desc: 'Lento, rápido, lento' },
-  { id: 'glitch', name: 'Glitch', desc: 'Fatias deslocadas' },
-  { id: 'rgb_split', name: 'RGB', desc: 'Cores separadas' },
-  { id: 'blur_in', name: 'Desfoque', desc: 'Entra desfocado' },
-  { id: 'beat_pulse', name: 'Batida', desc: 'Zoom em cada batida' },
-  { id: 'spin_in', name: 'Giro', desc: 'Entra girando' },
-  { id: 'mirror', name: 'Espelho', desc: 'Imagem invertida' },
-];
-export const TRANSITIONS: { id: TransitionId; name: string }[] = [
-  { id: 'cut', name: 'Corte seco' },
-  { id: 'flash_white', name: 'Flash branco' },
-  { id: 'flash_black', name: 'Flash preto' },
-  { id: 'blur', name: 'Desfoque' },
-  { id: 'glitch', name: 'Glitch' },
-];
+export { EFFECTS, TRANSITIONS } from '../render/fx';
+import { EFFECTS, TRANSITIONS } from '../render/fx';
+
 export const GRADES: { id: ColorGrade; name: string }[] = [
   { id: 'none', name: 'Original' },
   { id: 'teal_orange', name: 'Cinema' },
@@ -246,16 +229,21 @@ export function EffectsPanel() {
       <Head title="Efeitos" />
       <div className="panel-body">
         <p className="hint">{sel ? 'Clique pra aplicar no corte selecionado, ou arraste até qualquer corte.' : 'Arraste um efeito até um corte da timeline, ou selecione um corte e clique.'}</p>
-        <div className="grid2">
-          {EFFECTS.map((e) => (
-            <button key={e.id} className={`card effect-card${slot?.effect === e.id ? ' active' : ''}`} draggable
-              onDragStart={(ev) => ev.dataTransfer.setData('edyx/effect', e.id)} onClick={() => set({ effect: e.id })}>
-              <span className={`fx-thumb fx-${e.id}`} aria-hidden="true" />
-              <strong style={{ fontSize: 13 }}>{e.name}</strong>
-              <span className="hint">{e.desc}</span>
-            </button>
-          ))}
-        </div>
+        {[...new Set(EFFECTS.map((e) => e.group))].map((g) => (
+          <div key={g} className="fx-group">
+            <span className="lbl">{g}</span>
+            <div className="grid2">
+              {EFFECTS.filter((e) => e.group === g).map((e) => (
+                <button key={e.id} className={`card effect-card${slot?.effect === e.id ? ' active' : ''}`} draggable
+                  onDragStart={(ev) => ev.dataTransfer.setData('edyx/effect', e.id)} onClick={() => set({ effect: e.id })}>
+                  <span className={`fx-thumb fx-${e.id}`} aria-hidden="true" />
+                  <strong style={{ fontSize: 13 }}>{e.name}</strong>
+                  <span className="hint">{e.desc}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        ))}
       </div>
     </>
   );
@@ -270,16 +258,21 @@ export function TransitionsPanel() {
       <Head title="Transições" />
       <div className="panel-body">
         <p className="hint">A transição acontece no fim do corte, na passagem pro próximo. {sel ? 'Clique pra usar no corte selecionado.' : 'Arraste até um corte da timeline.'}</p>
-        <div className="grid2">
-          {TRANSITIONS.map((t) => (
-            <button key={t.id} className={`card effect-card${slot?.transitionOut === t.id ? ' active' : ''}`} draggable
-              onDragStart={(ev) => ev.dataTransfer.setData('edyx/transition', t.id)}
-              onClick={() => sel && useStore.getState().updateSlot(sel, { transitionOut: t.id })}>
-              <span className={`fx-thumb tr-${t.id}`} aria-hidden="true" />
-              <strong style={{ fontSize: 13 }}>{t.name}</strong>
-            </button>
-          ))}
-        </div>
+        {[...new Set(TRANSITIONS.map((t) => t.group))].map((g) => (
+          <div key={g} className="fx-group">
+            <span className="lbl">{g}</span>
+            <div className="grid2">
+              {TRANSITIONS.filter((t) => t.group === g).map((t) => (
+                <button key={t.id} className={`card effect-card${slot?.transitionOut === t.id ? ' active' : ''}`} draggable
+                  onDragStart={(ev) => ev.dataTransfer.setData('edyx/transition', t.id)}
+                  onClick={() => sel && useStore.getState().updateSlot(sel, { transitionOut: t.id })}>
+                  <span className={`fx-thumb tr-${t.id}`} aria-hidden="true" />
+                  <strong style={{ fontSize: 13 }}>{t.name}</strong>
+                </button>
+              ))}
+            </div>
+          </div>
+        ))}
         <button className="btn small" onClick={() => {
           const id = useStore.getState().selectedSlotId;
           const tr = useStore.getState().recipe.slots.find((x) => x.id === id)?.transitionOut;

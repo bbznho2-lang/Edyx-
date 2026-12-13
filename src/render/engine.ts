@@ -1,9 +1,8 @@
-import { frameSize, type AudioSource, type Clip, type ColorGrade, type Recipe, type Slot } from '../types';
+import { frameSize, type AudioSource, type Clip, type ColorGrade, type Recipe, type Slot, type TransitionId } from '../types';
 import { overlayById } from './overlays';
 import { curveAt } from './speed';
+import { DIR, NEEDS_SNAP, TRANS_DUR, clamp, easeIn, easeInOut, easeOut } from './fx';
 
-const ease = (p: number) => (p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2);
-const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 
 const GRADE: Record<ColorGrade, string> = {
   none: '',
@@ -36,12 +35,12 @@ export function sourceTime(slot: Slot, clip: Clip, local: number) {
 }
 
 /**
- * Cada clipe tem 4 "decks" (4 <video> do mesmo arquivo). O corte i usa o deck i % 4, e os três cortes seguintes
- * ficam esperando já parados no quadro certo. Assim, na hora do corte a imagem troca na hora, sem esperar o
- * vídeo pular de um ponto do episódio pro outro (era isso que deixava o edit fora do ritmo).
+ * 4 "decks" (4 <video>) servem o edit todo, de qualquer episódio. O corte i usa o deck i % 4, e os três
+ * cortes seguintes ficam esperando já carregados e parados no quadro certo. Assim, na hora do corte a imagem
+ * troca na hora, sem esperar o vídeo pular de um ponto do episódio pro outro. Com poucos players fixos,
+ * muitos episódios não pesam no navegador.
  */
 const DECKS = 4;
-const deckKey = (clipId: string, i: number) => `${clipId}#${i % DECKS}`;
 
 export const slotAt = (r: Recipe, t: number) => {
   const i = r.slots.findIndex((s) => t >= s.start && t < s.end);
@@ -58,8 +57,43 @@ export class Engine {
   private blendA = document.createElement('canvas');
   private blendKey = '';
   private blendT = -1;
-  private videos = new Map<string, HTMLVideoElement>();
+  private decks: HTMLVideoElement[] = [];
+  /** quando cada deck começou a buscar o quadro (pra destravar busca presa) */
+  private seekAt = new WeakMap<HTMLVideoElement, { t: number; to: number }>();
+  private holdSince = 0;
+  // último quadro do corte que sai (transições de duas imagens: empurrar, dissolver)
+  private snap = document.createElement('canvas');
+  private snapKey = '';
+  // travadinha: quadro segurado
+  private stutter = document.createElement('canvas');
+  private stutterKey = '';
+  private chans = [document.createElement('canvas'), document.createElement('canvas'), document.createElement('canvas')];
   audioEl?: HTMLAudioElement;
+  /**
+   * No export a música toca pelo Web Audio (relógio exato, começa na hora). Com o <audio> do preview, voltar a
+   * tocar depois de uma espera demora alguns décimos e o vídeo exportado saía mais curto que o edit.
+   */
+  webAudio?: { ctx: AudioContext; buffer: AudioBuffer; dest: AudioNode };
+  private waSrc?: AudioBufferSourceNode;
+  private waStartedAt = 0;
+  private startAudio(at: number) {
+    if (this.webAudio) {
+      this.stopAudio();
+      const { ctx, buffer, dest } = this.webAudio;
+      const src = ctx.createBufferSource();
+      src.buffer = buffer;
+      src.connect(dest);
+      src.start(ctx.currentTime, Math.min(at, buffer.duration));
+      this.waSrc = src;
+      this.waStartedAt = ctx.currentTime;
+      return;
+    }
+    if (this.audioEl) { this.audioEl.currentTime = at; this.audioEl.play().catch(() => {}); }
+  }
+  private stopAudio() {
+    if (this.waSrc) { try { this.waSrc.stop(); } catch { /* já parou */ } this.waSrc.disconnect(); this.waSrc = undefined; }
+    this.audioEl?.pause();
+  }
   private audioKey = '';
   private raf = 0;
   private t0 = 0;
@@ -76,17 +110,14 @@ export class Engine {
   /** Garante um <video> por clipe e o <audio> da trilha. */
   sync() {
     const { clips, audio, referenceUrl } = this.get();
-    for (const c of clips) {
-      for (let d = 0; d < DECKS; d++) {
-        const key = deckKey(c.id, d);
-        if (this.videos.has(key)) continue;
-        const v = document.createElement('video');
-        v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = c.url;
-        v.addEventListener('loadeddata', () => !this.playing && this.drawStill(this.lastT));
-        this.videos.set(key, v);
-      }
+    while (this.decks.length < DECKS) {
+      const v = document.createElement('video');
+      v.muted = true; v.playsInline = true; v.preload = 'auto';
+      v.addEventListener('loadeddata', () => !this.playing && this.drawStill(this.lastT));
+      this.decks.push(v);
     }
-    for (const key of [...this.videos.keys()]) if (!clips.find((c) => key.startsWith(c.id + '#'))) { this.videos.get(key)!.src = ''; this.videos.delete(key); }
+    // deck com um vídeo que saiu do projeto: esvazia
+    for (const v of this.decks) if (v.dataset.url && !clips.find((c) => c.url === v.dataset.url)) { v.removeAttribute('src'); v.dataset.url = ''; v.load(); }
     const url = audio.kind === 'reference' ? referenceUrl : audio.kind === 'file' ? audio.url : undefined;
     const key = url ?? '';
     if (key !== this.audioKey) {
@@ -96,9 +127,35 @@ export class Engine {
     }
   }
 
+  /** O deck do corte i, já com o vídeo certo carregado. */
+  private deck(i: number, clip: Clip) {
+    const v = this.decks[i % DECKS];
+    if (v.dataset.url !== clip.url) { v.dataset.url = clip.url; v.src = clip.url; }
+    return v;
+  }
+
+  /** Pede o quadro `to`; se a busca travar (acontece com muitos vídeos abertos), pede de novo ou recarrega. */
+  private seekTo(v: HTMLVideoElement, to: number) {
+    const now = performance.now();
+    const s = this.seekAt.get(v);
+    if (v.seeking && s && Math.abs(s.to - to) < 0.04) {
+      // busca lenta é normal em vídeo pesado: só recarrega se ficar presa de verdade
+      if (now - s.t > 10000) { const url = v.dataset.url ?? ''; v.src = url; this.seekAt.set(v, { t: now, to }); }
+      return;
+    }
+    if (v.readyState < 1) return;
+    v.currentTime = to;
+    this.seekAt.set(v, { t: now, to });
+  }
+
   waitReady(): Promise<void> {
-    const vs = [...this.videos.values()];
-    return Promise.all(vs.map((v) => (v.readyState >= 2 ? null : new Promise((r) => v.addEventListener('loadeddata', r, { once: true }))))).then(() => undefined);
+    const { recipe, clips } = this.get();
+    const vs: HTMLVideoElement[] = [];
+    for (let i = 0; i < Math.min(DECKS, recipe.slots.length); i++) {
+      const clip = clips.find((c) => c.id === recipe.slots[i].clipId);
+      if (clip) vs.push(this.deck(i, clip));
+    }
+    return Promise.all(vs.map((v) => (v.readyState >= 2 ? null : new Promise((r) => { v.addEventListener('loadeddata', r, { once: true }); setTimeout(r, 8000); })))).then(() => undefined);
   }
 
   get duration() {
@@ -118,6 +175,7 @@ export class Engine {
 
   private now() {
     if (this.holding || this.resuming) return this.startAt;
+    if (this.waSrc && this.webAudio) return this.startAt + (this.webAudio.ctx.currentTime - this.waStartedAt);
     if (this.audioEl && !this.audioEl.paused) return this.audioEl.currentTime;
     return this.startAt + (performance.now() - this.t0) / 1000;
   }
@@ -130,17 +188,20 @@ export class Engine {
     this.resuming = false;
     this.startAt = from;
     this.t0 = performance.now();
-    if (this.audioEl) { this.audioEl.currentTime = from; this.audioEl.play().catch(() => {}); }
+    this.startAudio(from);
     const loop = () => {
       if (!this.playing) return;
       const t = this.now();
       if (t >= this.duration) { this.stop(); this.lastT = this.duration; this.onTime?.(this.duration); this.onEnd?.(); return; }
-      const ready = this.syncVideos(t, !this.holding);
+      if (this.resuming) { this.raf = requestAnimationFrame(loop); return; }
+      // segurando há muito tempo (vídeo com defeito): segue mesmo assim pra não travar o edit
+      const ready = this.syncVideos(t, !this.holding) || (this.holding && performance.now() - this.holdSince > 3000);
       if (!ready) {
         if (!this.holding) {
           this.holding = true;
+          this.holdSince = performance.now();
           this.startAt = t;
-          this.audioEl?.pause();
+          this.stopAudio();
           this.onHold?.(true);
         }
         this.raf = requestAnimationFrame(loop);
@@ -148,11 +209,16 @@ export class Engine {
       }
       if (this.holding) {
         this.holding = false;
-        const go = () => { this.resuming = false; this.t0 = performance.now(); this.onHold?.(false); };
-        if (this.audioEl) {
+        let done = false;
+        const go = () => { if (done) return; done = true; this.resuming = false; this.t0 = performance.now(); this.onHold?.(false); };
+        if (this.webAudio) {
+          this.startAudio(this.startAt); // começa na hora: grava e toca juntos
+          go();
+        } else if (this.audioEl) {
           this.resuming = true;
           this.audioEl.currentTime = this.startAt;
           this.audioEl.play().then(go, go);
+          setTimeout(go, 500); // se a música demorar pra voltar, segue no relógio
         } else go();
         this.syncVideos(this.startAt, true);
       }
@@ -169,8 +235,8 @@ export class Engine {
     this.holding = false;
     this.resuming = false;
     cancelAnimationFrame(this.raf);
-    this.audioEl?.pause();
-    this.videos.forEach((v) => v.pause());
+    this.stopAudio();
+    this.decks.forEach((v) => v.pause());
   }
 
   /** Quadro parado (ao arrastar a agulha ou editar). */
@@ -181,12 +247,24 @@ export class Engine {
     const i = slotAt(recipe, t);
     const slot = recipe.slots[i];
     const clip = slot && clips.find((c) => c.id === slot.clipId);
-    const v = clip && this.videos.get(deckKey(clip.id, i));
+    const v = clip && this.deck(i, clip);
+    // parado no meio de um "empurrar" ou "dissolver": prepara o último quadro do corte anterior
+    const ps = recipe.slots[i - 1];
+    if (slot && ps && NEEDS_SNAP.has(ps.transitionOut) && t - slot.start < TRANS_DUR[ps.transitionOut].in && this.snapKey !== ps.id) {
+      const pc = clips.find((c) => c.id === ps.clipId);
+      if (pc) {
+        const pv = this.deck(i - 1, pc);
+        const at = sourceTime(ps, pc, ps.end - ps.start - 0.02).src;
+        const after = () => { if (this.playing) return; this.draw(ps.end - 0.02); this.draw(this.lastT); };
+        if (Math.abs(pv.currentTime - at) > 0.02 || pv.readyState < 2) { pv.addEventListener('seeked', after, { once: true }); this.seekTo(pv, at); }
+        else after();
+      }
+    }
     if (slot && clip && v) {
       const { src } = sourceTime(slot, clip, t - slot.start);
       if (Math.abs(v.currentTime - src) > 0.02) {
         v.addEventListener('seeked', () => !this.playing && this.draw(this.lastT), { once: true });
-        v.currentTime = src;
+        this.seekTo(v, src);
       }
     }
     this.draw(t);
@@ -197,31 +275,27 @@ export class Engine {
     const { recipe, clips } = this.get();
     const i = slotAt(recipe, t);
     const slot = recipe.slots[i];
-    const active = slot?.clipId ? deckKey(slot.clipId, i) : '';
-    // os próximos cortes já ficam parados no primeiro quadro deles
-    const waiting = new Set<string>();
-    for (let j = i + 1; j <= i + DECKS - 1 && j < recipe.slots.length; j++) {
+    // os próximos cortes já ficam carregados e parados no primeiro quadro deles
+    // (enquanto o corte atual ainda busca o quadro dele, ele tem prioridade)
+    const cur = slot && clips.find((c) => c.id === slot.clipId);
+    const curBusy = !!cur && this.deck(i, cur).seeking;
+    for (let j = i + 1; !curBusy && j <= i + DECKS - 1 && j < recipe.slots.length; j++) {
       const next = recipe.slots[j];
       const clip = next.clipId && clips.find((c) => c.id === next.clipId);
       if (!clip) continue;
-      const key = deckKey(clip.id, j);
-      if (key === active) continue;
-      waiting.add(key);
-      const nv = this.videos.get(key);
-      if (!nv || nv.readyState < 1) continue;
+      const nv = this.deck(j, clip);
       if (!nv.paused) nv.pause();
       const at = sourceTime(next, clip, 0).src;
-      if (!nv.seeking && Math.abs(nv.currentTime - at) > 0.04) nv.currentTime = at;
+      if (Math.abs(nv.currentTime - at) > 0.04 || nv.seeking) this.seekTo(nv, at);
     }
-    this.videos.forEach((v, key) => { if (key !== active && !waiting.has(key) && !v.paused) v.pause(); });
-    if (!slot || !active) return true;
+    if (!slot) return true;
     const clip = clips.find((c) => c.id === slot.clipId);
-    const v = this.videos.get(active);
-    if (!clip || !v) return true;
+    if (!clip) { this.decks[i % DECKS]?.pause(); return true; }
+    const v = this.deck(i, clip);
     const { src, rate } = sourceTime(slot, clip, t - slot.start);
     const drift = src - v.currentTime;
-    if (Math.abs(drift) > 0.25 || (!playing && Math.abs(drift) > 0.02)) {
-      if (!v.seeking) v.currentTime = src;
+    if (Math.abs(drift) > 0.25 || (!playing && Math.abs(drift) > 0.02) || v.seeking) {
+      this.seekTo(v, src);
       v.playbackRate = rate;
     } else {
       // corrige pequenos atrasos sem pular: acelera ou freia um pouco o vídeo
@@ -236,54 +310,118 @@ export class Engine {
     const { recipe, clips, previewOverlay } = this.get();
     const { ctx } = this;
     const W = this.canvas.width, H = this.canvas.height, k = Math.min(W, H) / 540;
-    ctx.save();
-    ctx.fillStyle = '#000';
-    ctx.fillRect(0, 0, W, H);
     const i = slotAt(recipe, t);
     const slot = recipe.slots[i];
-    if (!slot) { ctx.restore(); return; }
+    if (!slot) { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H); return; }
     const prev = recipe.slots[i - 1];
+    const next = recipe.slots[i + 1];
     const dur = slot.end - slot.start;
     const local = t - slot.start;
     const p = clamp(local / dur, 0, 1);
     const I = slot.intensity;
     const clip = clips.find((c) => c.id === slot.clipId);
-    const v = clip && this.videos.get(deckKey(clip.id, i));
-    // tocando: se o vídeo do corte ainda está pulando pro ponto certo, segura o quadro anterior
-    // em vez de mostrar uma imagem velha ou uma tela preta
-    if (this.playing && v && clip && (v.seeking || v.readyState < 2 || Math.abs(v.currentTime - sourceTime(slot, clip, local).src) > 0.3)) {
-      ctx.restore();
-      return;
+    const v = clip && this.deck(i, clip);
+    // tocando: se o vídeo do corte ainda está pulando pro ponto certo, segura o quadro que já está na tela
+    if (this.playing && v && clip && (v.seeking || v.readyState < 2 || Math.abs(v.currentTime - sourceTime(slot, clip, local).src) > 0.3)) return;
+    ctx.save();
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, W, H);
+
+    // transição: um pedaço no fim deste corte (saída) e um no começo (entrada, vindo do corte anterior)
+    const outT: TransitionId = next ? slot.transitionOut : 'cut';
+    const inT: TransitionId = prev ? prev.transitionOut : 'cut';
+    const outD = Math.min(TRANS_DUR[outT]?.out ?? 0, dur * 0.45);
+    const inD = Math.min(TRANS_DUR[inT]?.in ?? 0, dur * 0.45);
+    const outP = outD > 0 && local > dur - outD ? (local - (dur - outD)) / outD : -1; // 0 → 1 até o corte
+    const inP = inD > 0 && local < inD ? local / inD : -1; // 0 → 1 depois do corte
+
+    // batida mais recente dentro do corte (efeitos no ritmo)
+    let lastBeat = -1;
+    for (const b of recipe.beats) { if (b <= t && b >= slot.start - 0.01) lastBeat = b; if (b > t) break; }
+    const sinceBeat = lastBeat < 0 ? 9 : t - lastBeat;
+
+    let scale = 1, dx = 0, dy = 0, rot = 0, flip = 1, blur = 0, tile = false;
+    let bright = 1, contrast = 1, sat = 1, zblur = 0;
+    let mblur: [number, number] | null = null;
+    switch (slot.effect) {
+      case 'zoom_in': scale = 1 + 0.1 * I * easeInOut(p); break;
+      case 'zoom_out': scale = 1 + 0.1 * I * (1 - easeInOut(p)); break;
+      case 'zoom_slow': scale = 1 + 0.06 * I * p; break;
+      case 'zoom_punch': scale = 1 + 0.14 * I * Math.exp(-local * 9); break;
+      case 'speed_ramp': scale = 1 + 0.04 * I * Math.sin(p * Math.PI); break;
+      case 'beat_pulse': scale = 1.02 + 0.08 * I * Math.exp(-sinceBeat * 9); break;
+      case 'radial_blur': zblur = 0.8 * I * Math.exp(-local * 7); scale = 1 + 0.05 * I * Math.exp(-local * 5); break;
+      case 'shake': {
+        const a = 7 * I * k * (1 - p * 0.5);
+        dx = Math.sin(t * 53) * a; dy = Math.cos(t * 41) * a; scale = 1.04; break;
+      }
+      case 'shake_soft': {
+        const a = 3.5 * I * k;
+        dx = (Math.sin(t * 7.1) + 0.6 * Math.sin(t * 13.7)) * a; dy = (Math.cos(t * 6.3) + 0.5 * Math.sin(t * 11.9)) * a;
+        rot = 0.004 * I * Math.sin(t * 5.3); scale = 1.03; break;
+      }
+      case 'shake_beat': {
+        const amp = Math.exp(-sinceBeat * 10);
+        dx = Math.sin(t * 61) * 10 * I * k * amp; dy = Math.cos(t * 47) * 10 * I * k * amp;
+        rot = 0.012 * I * amp * Math.sin(t * 39); scale = 1.04; break;
+      }
+      case 'sway': rot = 0.022 * I * Math.sin(t * 2.4); dx = 6 * k * I * Math.sin(t * 1.7); scale = 1.05; break;
+      case 'strobe': bright = 1 + 0.7 * I * Math.exp(-sinceBeat * 12); break;
+      case 'contrast_pop': contrast = 1 + 0.35 * I * Math.exp(-sinceBeat * 8); sat = 1 + 0.4 * I * Math.exp(-sinceBeat * 8); break;
+      case 'blur_in': if (p < 0.3) blur = 10 * I * (1 - p / 0.3); break;
+      case 'spin_in': {
+        const q = easeInOut(clamp(p / 0.35, 0, 1));
+        rot = (1 - q) * 0.25 * I; scale = 1 + 0.2 * I * (1 - q) + 0.03; tile = true; break;
+      }
+      case 'mirror': flip = -1; break;
     }
 
-    // filtro: cor + desfoques de entrada/saída
-    let blur = 0;
-    if (slot.effect === 'blur_in' && p < 0.3) blur = 14 * I * (1 - p / 0.3);
-    if (slot.transitionOut === 'blur' && p > 0.85) blur = Math.max(blur, 16 * ((p - 0.85) / 0.15));
-    if (prev?.transitionOut === 'blur' && p < 0.12) blur = Math.max(blur, 16 * (1 - p / 0.12));
-    ctx.filter = [GRADE[recipe.colorGrade], blur > 0.3 ? `blur(${(blur * k).toFixed(1)}px)` : ''].join(' ').trim() || 'none';
+    // saída
+    if (outP >= 0) {
+      const e = easeIn(outP), d = DIR[outT];
+      if (d && outT.startsWith('whip')) { dx += d[0] * e * W * 0.5; dy += d[1] * e * H * 0.5; mblur = [d[0] * outP, d[1] * outP]; tile = true; }
+      if (outT === 'zoom_thru') { scale *= 1 + 0.5 * e; zblur = Math.max(zblur, outP); }
+      if (outT === 'zoom_back') { scale *= 1 - 0.3 * e; zblur = Math.max(zblur, outP * 0.6); tile = true; }
+      if (outT === 'spin') { rot += e * 0.5; scale *= 1 + 0.15 * outP; zblur = Math.max(zblur, outP * 0.5); tile = true; }
+      if (outT === 'blur') blur = Math.max(blur, 16 * outP);
+      if (outT === 'exposure') bright *= 1 + 2.2 * outP * outP;
+      if (outT === 'shake') { dx += Math.sin(t * 67) * 6 * k * outP; dy += Math.cos(t * 53) * 6 * k * outP; }
+    }
+    // entrada
+    if (inP >= 0) {
+      const r = 1 - easeOut(inP), d = DIR[inT];
+      if (d && inT.startsWith('whip')) { dx -= d[0] * r * W * 0.5; dy -= d[1] * r * H * 0.5; mblur = [d[0] * (1 - inP), d[1] * (1 - inP)]; tile = true; }
+      if (d && inT.startsWith('push')) { dx -= d[0] * r * W; dy -= d[1] * r * H; if (inP < 0.8) mblur = [d[0] * 0.5 * (1 - inP), d[1] * 0.5 * (1 - inP)]; if (this.snapKey !== prev?.id) tile = true; }
+      if (inT === 'zoom_thru') { scale *= 1 + 0.5 * r; zblur = Math.max(zblur, 1 - inP); }
+      if (inT === 'zoom_back') { scale *= 1 - 0.3 * r; zblur = Math.max(zblur, (1 - inP) * 0.6); tile = true; }
+      if (inT === 'spin') { rot -= r * 0.5; scale *= 1 + 0.15 * (1 - inP); zblur = Math.max(zblur, (1 - inP) * 0.5); tile = true; }
+      if (inT === 'blur') blur = Math.max(blur, 16 * (1 - inP));
+      if (inT === 'exposure') bright *= 1 + 2.2 * (1 - inP) * (1 - inP);
+      if (inT === 'shake') {
+        const a = 18 * k * (1 - inP) * (1 - inP);
+        dx += Math.sin(t * 67) * a; dy += Math.cos(t * 53) * a; rot += 0.02 * (1 - inP) * Math.sin(t * 41); scale *= 1.05;
+      }
+    }
+
+    const filters = [GRADE[recipe.colorGrade]];
+    if (blur > 0.3) filters.push(`blur(${(blur * k).toFixed(1)}px)`);
+    if (bright !== 1) filters.push(`brightness(${bright.toFixed(3)})`);
+    if (contrast !== 1) filters.push(`contrast(${contrast.toFixed(3)})`);
+    if (sat !== 1) filters.push(`saturate(${sat.toFixed(3)})`);
+    ctx.filter = filters.join(' ').trim() || 'none';
 
     if (v && clip && v.readyState >= 2) {
-      let scale = 1, dx = 0, dy = 0, rot = 0, flip = 1;
-      if (slot.effect === 'zoom_in') scale = 1 + 0.18 * I * ease(p);
-      if (slot.effect === 'zoom_out') scale = 1 + 0.18 * I * (1 - ease(p));
-      if (slot.effect === 'speed_ramp') scale = 1 + 0.06 * I * Math.sin(p * Math.PI);
-      if (slot.effect === 'shake') {
-        const a = 14 * I * k * (1 - p * 0.5);
-        dx = Math.sin(t * 53) * a; dy = Math.cos(t * 41) * a; scale = 1.06;
-      }
-      if (slot.effect === 'beat_pulse') {
-        // "soco" de zoom em cada batida dentro do corte
-        let last = -1;
-        for (const b of recipe.beats) { if (b <= t && b >= slot.start - 0.01) last = b; if (b > t) break; }
-        const since = last < 0 ? 9 : t - last;
-        scale = 1.04 + 0.14 * I * Math.exp(-since * 9);
-      }
-      if (slot.effect === 'mirror') flip = -1;
-      if (slot.effect === 'spin_in') {
-        const q = ease(clamp(p / 0.35, 0, 1));
-        rot = (1 - q) * 0.4 * I;
-        scale = 1 + 0.35 * I * (1 - q) + 0.05;
+      // travadinha: segura o quadro e só troca 8 vezes por segundo (posterize time)
+      let src: CanvasImageSource = v;
+      if (slot.effect === 'stutter') {
+        const key = `${slot.id}:${Math.floor(local * 8)}`;
+        if (key !== this.stutterKey || !this.stutter.width) {
+          const sw = Math.min(clip.width, 1920), sh = Math.round((clip.height * sw) / clip.width);
+          if (this.stutter.width !== sw || this.stutter.height !== sh) { this.stutter.width = sw; this.stutter.height = sh; }
+          this.stutter.getContext('2d')!.drawImage(v, 0, 0, sw, sh);
+          this.stutterKey = key;
+        }
+        src = this.stutter;
       }
       // enquadramento: zoom extra e posição da cena dentro do quadro
       const fr = slot.frame ?? { x: 0, y: 0, zoom: 1 };
@@ -294,11 +432,24 @@ export class Engine {
       ctx.translate(W / 2 + dx + panX, H / 2 + dy + panY);
       if (rot) ctx.rotate(rot);
       ctx.scale(scale * flip, scale);
-      ctx.drawImage(v, -dw / 2, -dh / 2, dw, dh);
+      ctx.drawImage(src, -dw / 2, -dh / 2, dw, dh);
+      // bordas espelhadas (como o "Motion Tile" do After Effects): nada de borda preta ao deslizar, girar ou afastar
+      if (tile) {
+        for (let gx = -1; gx <= 1; gx++) for (let gy = -1; gy <= 1; gy++) {
+          if (!gx && !gy) continue;
+          ctx.save();
+          ctx.translate(gx * dw, gy * dh);
+          ctx.scale(gx ? -1 : 1, gy ? -1 : 1);
+          ctx.drawImage(src, -dw / 2, -dh / 2, dw, dh);
+          ctx.restore();
+        }
+      }
       ctx.restore();
-      // câmera lenta suave: mistura o quadro atual com o anterior, como o "frame blending" do CapCut
+      ctx.filter = 'none';
+      // câmera lenta suave e rastro: misturam o quadro atual com os anteriores
       const inst = sourceTime(slot, clip, local).instRate;
-      if (slot.smooth && inst < 0.95) this.blend(slot.id, t, Math.min(0.6, 0.75 - inst * 0.5));
+      if (slot.effect === 'echo') this.blend(slot.id, t, clamp(0.55 * I, 0.15, 0.8));
+      else if (slot.smooth && inst < 0.95) this.blend(slot.id, t, Math.min(0.6, 0.75 - inst * 0.5));
       else this.blendKey = '';
     } else {
       ctx.filter = 'none';
@@ -312,26 +463,71 @@ export class Engine {
     }
     ctx.filter = 'none';
 
+    // empurrar e dissolver: o último quadro do corte anterior junto com o novo
+    if (inP >= 0 && NEEDS_SNAP.has(inT) && prev && this.snapKey === prev.id) {
+      const d = DIR[inT];
+      ctx.save();
+      if (d) {
+        const r = 1 - easeOut(inP);
+        // o quadro que sai anda junto, colado no novo
+        ctx.drawImage(this.snap, (-r + 1) * d[0] * W, (-r + 1) * d[1] * H);
+      }
+      ctx.restore();
+    }
+    if (inP >= 0 && inT === 'dissolve' && prev && this.snapKey === prev.id) {
+      ctx.save();
+      ctx.globalAlpha = 1 - easeInOut(inP);
+      ctx.drawImage(this.snap, 0, 0);
+      ctx.restore();
+    }
+
+    // desfoque de movimento (direcional) e zoom blur (radial)
+    if (mblur && Math.hypot(mblur[0], mblur[1]) > 0.03) this.smear(mblur[0], mblur[1]);
+    if (zblur > 0.03) this.radial(zblur);
+    if (slot.effect === 'glow') this.bloom(0.35 * I, k);
+
+    // guarda o fim deste corte pra transição de duas imagens do próximo
+    if (NEEDS_SNAP.has(outT) && local > dur - 0.15) {
+      if (this.snap.width !== W || this.snap.height !== H) { this.snap.width = W; this.snap.height = H; }
+      const sctx = this.snap.getContext('2d')!;
+      sctx.clearRect(0, 0, W, H);
+      sctx.drawImage(this.canvas, 0, 0);
+      this.snapKey = slot.id;
+    }
+
     // efeitos de pós sobre o quadro
-    const glitchNow = slot.effect === 'glitch' || (slot.transitionOut === 'glitch' && p > 0.85) || (prev?.transitionOut === 'glitch' && p < 0.1);
+    const glitchNow = slot.effect === 'glitch' || (outT === 'glitch' && outP >= 0) || (inT === 'glitch' && inP >= 0);
     if (slot.effect === 'rgb_split' || glitchNow) {
       this.tmp.width = W; this.tmp.height = H;
       const tctx = this.tmp.getContext('2d')!;
       tctx.drawImage(this.canvas, 0, 0);
-      const off = (slot.effect === 'rgb_split' ? 6 : 10) * I * k * (glitchNow ? 1 + Math.sin(t * 70) : 1);
+      const off = (slot.effect === 'rgb_split' && !glitchNow ? 3.5 : 6) * (slot.effect === 'rgb_split' || slot.effect === 'glitch' ? I : 1) * k * (glitchNow ? 1 + Math.sin(t * 70) : 1);
+      // aberração cromática de verdade: separa os canais vermelho, verde e azul e desloca vermelho e azul
+      const chan = (i: number, color: string) => {
+        const c = this.chans[i];
+        if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
+        const cc = c.getContext('2d')!;
+        cc.globalCompositeOperation = 'source-over';
+        cc.drawImage(this.tmp, 0, 0);
+        cc.globalCompositeOperation = 'multiply';
+        cc.fillStyle = color;
+        cc.fillRect(0, 0, W, H);
+        return c;
+      };
+      const R = chan(0, '#f00'), G = chan(1, '#0f0'), B = chan(2, '#00f');
       ctx.save();
-      ctx.globalCompositeOperation = 'screen';
-      ctx.globalAlpha = 0.45;
-      ctx.filter = 'hue-rotate(110deg) saturate(2)';
-      ctx.drawImage(this.tmp, off, 0);
-      ctx.filter = 'hue-rotate(-110deg) saturate(2)';
-      ctx.drawImage(this.tmp, -off, 0);
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, W, H);
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.drawImage(G, 0, 0);
+      ctx.drawImage(R, off, 0);
+      ctx.drawImage(B, -off, 0);
       ctx.restore();
       if (glitchNow) {
         let seed = Math.floor(t * 20) * 9301 + 49297;
         const r = () => ((seed = (seed * 9301 + 49297) % 233280) / 233280);
-        for (let n = 0; n < 6; n++) {
-          const y = r() * H, hh = (8 + r() * 50) * k, sx = (r() - 0.5) * 60 * k * I;
+        for (let n = 0; n < 5; n++) {
+          const y = r() * H, hh = (6 + r() * 40) * k, sx = (r() - 0.5) * 36 * k;
           ctx.drawImage(this.tmp, 0, y, W, hh, sx, y, W, hh);
         }
       }
@@ -349,7 +545,7 @@ export class Engine {
     if (slot.text?.content) {
       const txt = slot.text;
       let shown = txt.content, alpha = 1, sc = 1;
-      if (txt.anim === 'pop') { const q = clamp(local / 0.18, 0, 1); sc = 0.6 + 0.4 * ease(q) + 0.08 * Math.sin(q * Math.PI); }
+      if (txt.anim === 'pop') { const q = clamp(local / 0.18, 0, 1); sc = 0.6 + 0.4 * easeInOut(q) + 0.08 * Math.sin(q * Math.PI); }
       if (txt.anim === 'fade') alpha = clamp(local / 0.25, 0, 1) * clamp((dur - local) / 0.2, 0, 1);
       if (txt.anim === 'type') shown = txt.content.slice(0, Math.ceil(txt.content.length * clamp(local / (dur * 0.6), 0, 1)));
       const size = txt.size ? txt.size * H : 46 * k;
@@ -373,12 +569,62 @@ export class Engine {
       ctx.restore();
     }
 
-    // transições de flash
+    // flashes
     let flash = 0, flashColor = '#fff';
-    if (slot.transitionOut.startsWith('flash') && p > 0.88) { flash = (p - 0.88) / 0.12; flashColor = slot.transitionOut === 'flash_black' ? '#000' : '#fff'; }
-    if (prev?.transitionOut.startsWith('flash') && local < 0.12) { flash = 1 - local / 0.12; flashColor = prev.transitionOut === 'flash_black' ? '#000' : '#fff'; }
+    const flashOf = (tr: TransitionId, q: number, entering: boolean) => {
+      if (tr === 'flash_white' || tr === 'flash_black') { flash = entering ? 1 - q : q; flashColor = tr === 'flash_black' ? '#000' : '#fff'; }
+      if (tr === 'double_flash') { flash = Math.sin(q * Math.PI) * 0.95; flashColor = '#fff'; } // um flash antes e outro depois do corte
+      if (tr === 'exposure') { flash = 0.45 * (entering ? (1 - q) * (1 - q) : q * q); flashColor = '#fff'; }
+    };
+    if (outP >= 0) flashOf(outT, outP, false);
+    if (inP >= 0) flashOf(inT, inP, true);
     if (flash > 0) { ctx.globalAlpha = clamp(flash, 0, 1); ctx.fillStyle = flashColor; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; }
     ctx.restore();
+  }
+
+  /** Desfoque de movimento numa direção (whip): cópias do quadro arrastadas e transparentes. */
+  private smear(x: number, y: number) {
+    const W = this.canvas.width, H = this.canvas.height;
+    this.tmp.width = W; this.tmp.height = H;
+    this.tmp.getContext('2d')!.drawImage(this.canvas, 0, 0);
+    const len = Math.hypot(x, y), step = 0.011 * Math.max(W, H) * len;
+    const ux = x / len, uy = y / len;
+    this.ctx.save();
+    for (let n = 1; n <= 8; n++) {
+      this.ctx.globalAlpha = 0.24;
+      for (const sgn of [-1, 1]) this.ctx.drawImage(this.tmp, ux * step * n * sgn * 0.5, uy * step * n * sgn * 0.5);
+    }
+    this.ctx.restore();
+  }
+
+  /** Zoom blur (desfoque radial): cópias do quadro ampliadas a partir do centro. */
+  private radial(amount: number) {
+    const W = this.canvas.width, H = this.canvas.height;
+    this.tmp.width = W; this.tmp.height = H;
+    this.tmp.getContext('2d')!.drawImage(this.canvas, 0, 0);
+    this.ctx.save();
+    for (let n = 1; n <= 5; n++) {
+      const s = 1 + 0.025 * n * clamp(amount, 0, 1.5);
+      this.ctx.globalAlpha = 0.3;
+      this.ctx.drawImage(this.tmp, (W - W * s) / 2, (H - H * s) / 2, W * s, H * s);
+    }
+    this.ctx.restore();
+  }
+
+  /** Glow (bloom): uma cópia clara e desfocada somada por cima. */
+  private bloom(amount: number, k: number) {
+    const W = this.canvas.width, H = this.canvas.height;
+    // em tamanho reduzido: desfoque largo fica barato
+    const w = Math.round(W / 4), h = Math.round(H / 4);
+    this.tmp.width = w; this.tmp.height = h;
+    const tctx = this.tmp.getContext('2d')!;
+    tctx.filter = `brightness(1.25) blur(${(4 * k).toFixed(1)}px)`;
+    tctx.drawImage(this.canvas, 0, 0, w, h);
+    this.ctx.save();
+    this.ctx.globalCompositeOperation = 'screen';
+    this.ctx.globalAlpha = clamp(amount, 0, 0.8);
+    this.ctx.drawImage(this.tmp, 0, 0, W, H);
+    this.ctx.restore();
   }
 
   /**
@@ -406,8 +652,8 @@ export class Engine {
 
   destroy() {
     this.stop();
-    this.videos.forEach((v) => (v.src = ''));
-    this.videos.clear();
+    this.decks.forEach((v) => { v.removeAttribute('src'); v.load(); });
+    this.decks = [];
   }
 }
 
@@ -430,11 +676,19 @@ export async function exportVideo(
   await eng.waitReady();
   const stream = canvas.captureStream(30);
   let ac: AudioContext | undefined;
-  if (eng.audioEl) {
+  const audioUrl = snap.audio.kind === 'reference' ? snap.referenceUrl : snap.audio.kind === 'file' ? snap.audio.url : undefined;
+  if (audioUrl) {
     ac = new AudioContext();
-    const src = ac.createMediaElementSource(eng.audioEl);
+    await ac.resume().catch(() => {});
     const dest = ac.createMediaStreamDestination();
-    src.connect(dest);
+    try {
+      const buffer = await ac.decodeAudioData(await (await fetch(audioUrl)).arrayBuffer());
+      eng.webAudio = { ctx: ac, buffer, dest };
+      eng.audioEl = undefined;
+    } catch {
+      // não deu pra decodificar: usa o <audio> mesmo
+      if (eng.audioEl) ac.createMediaElementSource(eng.audioEl).connect(dest);
+    }
     dest.stream.getAudioTracks().forEach((tr) => stream.addTrack(tr));
   }
   const types = ['video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];

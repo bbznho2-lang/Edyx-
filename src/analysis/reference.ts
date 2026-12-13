@@ -3,7 +3,7 @@
 // - tremor: mede o deslocamento entre quadros seguidos e quanto ele troca de direção
 // - slowed: câmera lenta repete quadros (ou quase não muda de um quadro pro outro)
 // - preto e branco: saturação média muito baixa no vídeo todo
-import type { EffectId, Slot } from '../types';
+import type { EffectId, Slot, TransitionId } from '../types';
 import { loadVideo } from './analyze';
 
 const W = 54, H = 96; // pequeno e em pé: rápido e suficiente pra medir movimento
@@ -21,7 +21,7 @@ function seek(v: HTMLVideoElement, t: number): Promise<void> {
 /** Diferença média entre duas imagens, comparando só o miolo (sem as bordas). */
 function sad(a: Gray, b: Gray, dx = 0, dy = 0) {
   let s = 0, n = 0;
-  const m = 6;
+  const m = Math.max(6, Math.abs(dx), Math.abs(dy));
   for (let y = m; y < H - m; y++) {
     for (let x = m; x < W - m; x++) {
       const yb = y + dy, xb = x + dx;
@@ -32,7 +32,19 @@ function sad(a: Gray, b: Gray, dx = 0, dy = 0) {
   return s / n;
 }
 
-export type RefRead = { effect: EffectId; speed: 'auto' | number; smooth?: boolean }[];
+export type RefRead = { effect: EffectId; speed: 'auto' | number; smooth?: boolean; transitionOut?: TransitionId }[];
+
+/** Quanto a imagem tem de borda na horizontal e na vertical (desfoque de movimento apaga as bordas na direção do movimento). */
+const BW = 135, BH = 240; // maior: desfoque de movimento aparece melhor
+function edges(g: Gray) {
+  let gx = 0, gy = 0;
+  for (let y = 1; y < BH - 1; y++) for (let x = 1; x < BW - 1; x++) {
+    const i = y * BW + x;
+    gx += Math.abs(g[i + 1] - g[i - 1]);
+    gy += Math.abs(g[i + BW] - g[i - BW]);
+  }
+  return { gx: gx + 1, gy: gy + 1 };
+}
 
 export async function readReferenceLocal(url: string, slots: Slot[], onProgress: (p: number) => void):
   Promise<{ perSlot: RefRead; bw: boolean; summary: { zoom: number; shake: number; slow: number } }> {
@@ -66,6 +78,18 @@ export async function readReferenceLocal(url: string, slots: Slot[], onProgress:
     return toGray(sctx.getImageData(0, 0, W, H).data);
   };
 
+  const big = document.createElement('canvas');
+  big.width = BW; big.height = BH;
+  const bctx = big.getContext('2d', { willReadFrequently: true })!;
+  /** Quadro pequeno (movimento) e maior (nitidez), da mesma busca no vídeo. */
+  const grab2 = async (t: number) => {
+    await seek(v, t);
+    ctx.drawImage(v, 0, 0, W, H);
+    bctx.drawImage(v, 0, 0, BW, BH);
+    const d = bctx.getImageData(0, 0, BW, BH).data, g = new Float32Array(BW * BH);
+    for (let i = 0, j = 0; i < d.length; i += 4, j++) g[j] = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+    return { small: toGray(ctx.getImageData(0, 0, W, H).data), big: g };
+  };
   const out: RefRead = [];
   let zoomN = 0, shakeN = 0, slowN = 0;
   for (let k = 0; k < slots.length; k++) {
@@ -119,10 +143,63 @@ export async function readReferenceLocal(url: string, slots: Slot[], onProgress:
       }
       if (effect === 'none' && shifts.length > 3 && flips / (shifts.length - 1) > 0.45 && mag / shifts.length > 1.2) effect = 'shake';
     }
+    // --- a passagem pro próximo corte, lida quadro a quadro: flash (simples, duplo, preto) ou passar pro lado (whip)
+    let transitionOut: TransitionId | undefined;
+    if (k < slots.length - 1) {
+      const nx = slots[k + 1];
+      const fr: Gray[] = [], frBig: Gray[] = [];
+      for (let j = -4; j <= 4; j++) { const q = await grab2(s.end + (j + 0.5) / 30); fr.push(q.small); frBig.push(q.big); }
+      const lum = fr.map((g) => { let t = 0; for (let i = 0; i < g.length; i++) t += g[i]; return t / g.length; });
+      const runs = (test: (x: number) => boolean) => { let n = 0, on = false; for (const x of lum) { const v = test(x); if (v && !on) n++; on = v; } return n; };
+      const white = runs((x) => x > 200), black = runs((x) => x < 12);
+      const normal = lum.filter((x) => x >= 12 && x <= 200);
+      if (white >= 2) transitionOut = 'double_flash';
+      else if (white === 1) transitionOut = 'flash_white';
+      else if (black >= 1 && normal.length && Math.max(...normal) > 40) transitionOut = 'flash_black';
+      else if (d >= 0.2 && nx.end - nx.start >= 0.2) {
+        const b1 = edges((await grab2(s.start + d * 0.5)).big), b2 = edges((await grab2(nx.start + (nx.end - nx.start) * 0.5)).big);
+        // cada quadro comparado com o meio do próprio corte: perdeu nitidez e as bordas sumiram numa direção só?
+        const rA = b1.gx / b1.gy, rB = b2.gx / b2.gy;
+        let found: { j: number; ratio: number } | undefined;
+        let lowN = 0, highN = 0;
+        frBig.forEach((g, j) => {
+          const e = edges(g), r = e.gx / e.gy;
+          const ratio = r < Math.min(rA, rB) ? r / Math.min(rA, rB) : r > Math.max(rA, rB) ? r / Math.max(rA, rB) : 1;
+          if (ratio < 0.85) lowN++;
+          if (ratio > 1.18) highN++;
+          const strength = Math.abs(Math.log(ratio));
+          if ((ratio < 0.72 || ratio > 1.4) && (!found || strength > Math.abs(Math.log(found.ratio)))) found = { j, ratio };
+        });
+        // whip dura pelo menos 2 quadros borrados na mesma direção
+        if (found && (found.ratio < 1 ? lowN : highN) < 2) found = undefined;
+        if (found) {
+          const ratio = found.ratio;
+          // direção: deslocamento entre dois quadros borrados seguidos (os dois são do mesmo whip)
+          const blurred = frBig.map((g) => {
+            const e = edges(g), r = e.gx / e.gy;
+            const q = r < Math.min(rA, rB) ? r / Math.min(rA, rB) : r > Math.max(rA, rB) ? r / Math.max(rA, rB) : 1;
+            return ratio < 1 ? q < 0.85 : q > 1.18;
+          });
+          let bx = 0, by = 0;
+          for (let j = 0; j < fr.length - 1; j++) {
+            if (!blurred[j] || !blurred[j + 1]) continue;
+            let be = Infinity;
+            for (let dy = -10; dy <= 10; dy++) for (let dx = -10; dx <= 10; dx++) {
+              const err = sad(fr[j + 1], fr[j], dx, dy) + (Math.abs(dx) + Math.abs(dy)) * 0.02;
+              if (err < be) { be = err; bx = dx; by = dy; }
+            }
+            break;
+          }
+          if (ratio < 1 && Math.abs(bx) >= 2) transitionOut = bx > 0 ? 'whip_left' : 'whip_right';
+          else if (ratio > 1 && Math.abs(by) >= 2) transitionOut = by > 0 ? 'whip_up' : 'whip_down';
+        }
+      }
+      if (!transitionOut) transitionOut = 'cut';
+    }
     if (effect === 'zoom_in' || effect === 'zoom_out') zoomN++;
     if (effect === 'shake') shakeN++;
     if (speed === 0.5) slowN++;
-    out.push({ effect, speed, smooth });
+    out.push(transitionOut ? { effect, speed, smooth, transitionOut } : { effect, speed, smooth });
     onProgress((k + 1) / slots.length);
   }
   v.src = '';

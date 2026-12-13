@@ -1,8 +1,14 @@
 export type EffectId =
-  | 'none' | 'zoom_in' | 'zoom_out' | 'shake' | 'speed_ramp'
-  | 'glitch' | 'rgb_split' | 'blur_in' | 'beat_pulse' | 'mirror' | 'spin_in';
+  | 'none' | 'zoom_in' | 'zoom_out' | 'zoom_slow' | 'zoom_punch' | 'radial_blur'
+  | 'shake' | 'shake_soft' | 'shake_beat' | 'sway' | 'speed_ramp'
+  | 'glitch' | 'rgb_split' | 'blur_in' | 'beat_pulse' | 'mirror' | 'spin_in'
+  | 'strobe' | 'contrast_pop' | 'glow' | 'echo' | 'stutter';
 
-export type TransitionId = 'cut' | 'flash_white' | 'flash_black' | 'blur' | 'glitch';
+export type TransitionId =
+  | 'cut' | 'flash_white' | 'flash_black' | 'double_flash' | 'exposure'
+  | 'whip_left' | 'whip_right' | 'whip_up' | 'whip_down'
+  | 'push_left' | 'push_right' | 'push_up' | 'push_down'
+  | 'zoom_thru' | 'zoom_back' | 'spin' | 'shake' | 'blur' | 'glitch' | 'dissolve';
 
 export type ColorGrade = 'none' | 'teal_orange' | 'bw' | 'vintage' | 'high_contrast';
 

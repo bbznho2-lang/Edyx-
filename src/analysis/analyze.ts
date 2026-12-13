@@ -180,8 +180,16 @@ export async function refineCuts(url: string, cuts: { t: number; before: number;
 
 /** Flash branco/preto na troca de corte da referência (quadros quase brancos ou pretos perto do corte). */
 export function flashAt(samples: Sample[], t: number): TransitionId {
-  const near = samples.filter((s) => Math.abs(s.t - t) <= 0.18);
-  if (near.some((s) => s.luma > 0.85)) return 'flash_white';
+  const near = samples.filter((s) => Math.abs(s.t - t) <= 0.25);
+  // dois picos de branco separados por um quadro escuro = flash duplo
+  let peaks = 0, wasBright = false;
+  for (const s of near) {
+    const bright = s.luma > 0.8;
+    if (bright && !wasBright) peaks++;
+    wasBright = bright;
+  }
+  if (peaks >= 2) return 'double_flash';
+  if (near.some((s) => s.luma > 0.85 && Math.abs(s.t - t) <= 0.18)) return 'flash_white';
   if (near.some((s) => s.luma < 0.04) && samples.some((s) => s.luma > 0.1)) return 'flash_black';
   return 'cut';
 }

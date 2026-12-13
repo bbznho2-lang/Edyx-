@@ -319,3 +319,42 @@ textarea { width: 100%; border-radius: 10px; border: 1px solid var(--border); ba
 .person .x { position: absolute; top: -6px; right: -6px; width: 20px; height: 20px; border-radius: 99px; border: 0; background: var(--text); color: var(--bg); display: flex; align-items: center; justify-content: center; }
 .face { padding: 0; border: 2px solid transparent; border-radius: 14px; background: none; }
 .face:hover { border-color: var(--accent); }
+
+/* grupos de efeitos e transições */
+.fx-group { display: grid; gap: 8px; margin-bottom: 14px; }
+.fx-group > .lbl { font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+.fx-zoom_slow::after { animation: fxz 3s linear infinite; }
+.fx-zoom_punch::after { animation: fxpunch 1.2s cubic-bezier(.2,.8,.2,1) infinite; }
+.fx-radial_blur::after { animation: fxpunch 1.2s ease-out infinite; box-shadow: 0 0 0 3px var(--accent-soft), 0 0 0 7px var(--accent-soft); }
+.fx-shake_soft::after { animation: fxs 0.8s ease-in-out infinite; }
+.fx-shake_beat::after { animation: fxbeat 0.9s ease-out infinite; }
+.fx-sway::after { animation: fxsway 1.6s ease-in-out infinite alternate; }
+.fx-strobe::after, .tr-exposure::after { animation: fxbright 0.9s ease-out infinite; }
+.fx-contrast_pop::after { animation: fxbright 0.9s ease-out infinite; border-width: 3px; }
+.fx-glow::after { box-shadow: 0 0 12px 3px var(--accent); }
+.fx-echo::after { box-shadow: -5px 0 0 -1px var(--accent-soft), -10px 0 0 -2px var(--accent-soft); animation: fxslide 1.4s ease-in-out infinite alternate; }
+.fx-stutter::after { animation: fxslide 1.4s steps(5) infinite alternate; }
+.tr-double_flash::after { animation: fxdouble 1.2s linear infinite; }
+.tr-whip_left::after { animation: fxwhipx 1.1s cubic-bezier(.6,0,.4,1) infinite; }
+.tr-whip_right::after { animation: fxwhipx 1.1s cubic-bezier(.6,0,.4,1) infinite reverse; }
+.tr-whip_up::after { animation: fxwhipy 1.1s cubic-bezier(.6,0,.4,1) infinite; }
+.tr-whip_down::after { animation: fxwhipy 1.1s cubic-bezier(.6,0,.4,1) infinite reverse; }
+.tr-push_left::after { animation: fxwhipx 1.4s ease-in-out infinite; filter: none; }
+.tr-push_right::after { animation: fxwhipx 1.4s ease-in-out infinite reverse; }
+.tr-push_up::after { animation: fxwhipy 1.4s ease-in-out infinite; }
+.tr-push_down::after { animation: fxwhipy 1.4s ease-in-out infinite reverse; }
+.tr-zoom_thru::after { animation: fxz 0.9s ease-in infinite; }
+.tr-zoom_back::after { animation: fxz 0.9s ease-in infinite reverse; }
+.tr-spin::after { animation: fxspin 1s ease-in-out infinite; }
+.tr-shake::after { animation: fxbeat 0.9s ease-out infinite; }
+.tr-dissolve::after { animation: fxfade 1.6s ease-in-out infinite alternate; }
+@keyframes fxpunch { 0% { transform: scale(1.35); } 60%, 100% { transform: scale(1); } }
+@keyframes fxbeat { 0% { transform: translate(3px,-2px) rotate(2deg); } 10% { transform: translate(-3px,2px) rotate(-2deg); } 20% { transform: translate(2px,1px); } 35%, 100% { transform: none; } }
+@keyframes fxsway { from { transform: rotate(-4deg); } to { transform: rotate(4deg); } }
+@keyframes fxbright { 0% { background: var(--accent); } 50%, 100% { background: transparent; } }
+@keyframes fxslide { from { transform: translateX(-6px); } to { transform: translateX(6px); } }
+@keyframes fxdouble { 0%, 18%, 36%, 100% { background: transparent; } 8%, 28% { background: var(--text); } }
+@keyframes fxwhipx { 0% { transform: translateX(0); filter: blur(0); } 45% { transform: translateX(-140%); filter: blur(2px); } 55% { transform: translateX(140%); filter: blur(2px); } 100% { transform: translateX(0); filter: blur(0); } }
+@keyframes fxwhipy { 0% { transform: translateY(0); filter: blur(0); } 45% { transform: translateY(-160%); filter: blur(2px); } 55% { transform: translateY(160%); filter: blur(2px); } 100% { transform: translateY(0); filter: blur(0); } }
+@keyframes fxspin { 0% { transform: none; } 50% { transform: rotate(180deg) scale(0.6); } 100% { transform: rotate(360deg); } }
+@keyframes fxfade { from { opacity: 1; } to { opacity: 0.15; } }

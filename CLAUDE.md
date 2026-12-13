@@ -23,9 +23,15 @@ Web app (PWA no futuro) em português do Brasil, com público global. Fluxo:
   o que a IA leu na referência e o que a pessoa pediu no `brief` (src/brief.ts).
 - Leitura da referência sem IA (src/analysis/reference.ts): zoom in/out (escalas), tremor (deslocamento que troca
   de direção), slowed (quadros repetidos num corte com movimento), preto e branco (saturação), flash (brilho).
-- Sincronia: cada clipe tem 4 "decks" (<video>) no engine; os próximos cortes ficam parados no quadro certo.
-  Se o quadro do corte não estiver pronto, o relógio e a música seguram (no export a gravação pausa): a imagem
-  nunca sai do ritmo da referência.
+- Sincronia: 4 "decks" (<video>) fixos servem o edit todo (corte i usa o deck i % 4, qualquer episódio); os próximos
+  cortes ficam carregados e parados no quadro certo. Se o quadro do corte não estiver pronto, o relógio e a música
+  seguram (no export a gravação pausa). No export a música toca pelo Web Audio (AudioBufferSourceNode), que volta
+  na hora certa depois de uma espera; o <audio> atrasava e encurtava o vídeo.
+- Efeitos e transições estilo After Effects/TikTok em src/render/fx.ts (listas, grupos, durações). Sutis com
+  intensidade 1. Transições têm parte de saída (fim do corte) e de entrada (começo do próximo); empurrar e
+  dissolver usam o último quadro do corte anterior (snap). Bordas espelhadas (motion tile) ao deslizar/girar.
+- Leitura da referência também acha a passagem entre cortes quadro a quadro: flash branco/preto/duplo e
+  whip (passar pro lado: imagem borrada numa direção + deslocamento).
 - Textos da referência: OCR no navegador (src/analysis/text.ts, tesseract.js, motor e idiomas por/eng em
   public/tesseract). Roda depois que o editor abre e copia texto, posição, tamanho e cor pro mesmo corte.
   "sem texto"/"sem legenda" no brief desliga.

@@ -18,3 +18,6 @@ export const fmt = (t: number) => {
   const m = Math.floor(t / 60), s = t - m * 60;
   return `${m}:${s.toFixed(1).padStart(4, '0')}`;
 };
+
+// acesso pra testes automáticos no navegador
+if (typeof window !== 'undefined') (window as any).__seekTo = seekTo;
