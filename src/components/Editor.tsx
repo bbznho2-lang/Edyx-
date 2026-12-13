@@ -4,7 +4,7 @@ import { Logo } from './Logo';
 import { ThemeToggle } from './StartScreen';
 import { Preview } from './Preview';
 import { Timeline } from './Timeline';
-import { Inspector, splitAt } from './Inspector';
+import { Inspector, splitAt, deleteSlot } from './Inspector';
 import { ExportModal } from './ExportModal';
 import { AudioPanel, EffectsPanel, MediaPanel, OverlaysPanel, TextPanel } from './Panels';
 import { IconAudio, IconExport, IconFx, IconMedia, IconOverlay, IconText } from './Icons';
@@ -29,7 +29,9 @@ export function Editor() {
       const el = e.target as HTMLElement;
       if (el.closest('input, select, textarea')) return;
       const st = useStore.getState();
-      if (e.code === 'Space') { e.preventDefault(); st.setPlaying(!st.playing); }
+      // espaço com um botão focado clicaria nele também: tira o foco antes
+      if (e.code === 'Space') { e.preventDefault(); if (el.closest('button')) (el as HTMLElement).blur(); st.setPlaying(!st.playing); }
+      else if ((e.key === 'Delete' || e.key === 'Backspace') && st.selectedSlotId) { e.preventDefault(); deleteSlot(st.selectedSlotId); }
       else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? st.redo() : st.undo(); }
       else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); st.redo(); }
       else if (e.key.toLowerCase() === 's' && !e.ctrlKey && !e.metaKey) { const s = st.recipe.slots[slotAt(st.recipe, st.time)]; if (s) splitAt(s.id, st.time); }

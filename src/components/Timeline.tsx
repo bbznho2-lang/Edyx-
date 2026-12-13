@@ -22,6 +22,7 @@ export function Timeline() {
   const scroller = useRef<HTMLDivElement>(null);
   const [dropId, setDropId] = useState<string>();
   const inner = useRef<HTMLDivElement>(null);
+  const resizing = useRef(false);
   const dur = totalDuration(recipe);
   const width = Math.max(dur * pps + 40, 300);
 
@@ -48,6 +49,7 @@ export function Timeline() {
 
   function resize(e: React.PointerEvent, idx: number) {
     e.stopPropagation();
+    resizing.current = true;
     const st = useStore.getState();
     const before = st.recipe;
     const s0 = before.slots[idx];
@@ -62,6 +64,7 @@ export function Timeline() {
       useStore.setState({ recipe: { ...before, slots } });
     };
     const up = () => {
+      resizing.current = false;
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
       const s = useStore.getState();
@@ -78,7 +81,15 @@ export function Timeline() {
     const clip = e.dataTransfer.getData('edyx/clip');
     const ov = e.dataTransfer.getData('edyx/overlay');
     const fx = e.dataTransfer.getData('edyx/effect');
+    const from = e.dataTransfer.getData('edyx/slot');
     const slot = st.recipe.slots.find((s) => s.id === id);
+    if (from && from !== id) {
+      // arrastar um corte sobre outro troca os clipes entre eles
+      st.commit((r) => {
+        const a = r.slots.find((s) => s.id === from)!, b = r.slots.find((s) => s.id === id)!;
+        return { ...r, slots: r.slots.map((s) => s.id === from ? { ...s, clipId: b.clipId, clipOffset: b.clipOffset } : s.id === id ? { ...s, clipId: a.clipId, clipOffset: a.clipOffset } : s) };
+      });
+    }
     if (clip) st.updateSlot(id, { clipId: clip, clipOffset: 0 });
     if (ov) st.updateSlot(id, { overlay: { id: ov, opacity: slot?.overlay?.opacity ?? 0.8 } });
     if (fx) st.updateSlot(id, { effect: fx as any });
@@ -132,7 +143,7 @@ export function Timeline() {
           </div>
 
           <div className="track-label">Vídeo</div>
-          <div className="track">
+          <div className="track" onPointerDown={(e) => { if (e.target === e.currentTarget) scrub(e); }}>
             {recipe.slots.map((s, idx) => {
               const clip = clips.find((c) => c.id === s.clipId);
               const slow = clip ? sourceTime(s, clip, 0).slowmo : false;
@@ -140,6 +151,8 @@ export function Timeline() {
                 <div key={s.id}
                   className={`slot${selId === s.id ? ' sel' : ''}${dropId === s.id ? ' drop-over' : ''}`}
                   style={{ left: s.start * pps, width: Math.max(6, (s.end - s.start) * pps - 3) }}
+                  draggable
+                  onDragStart={(e) => { if (resizing.current) { e.preventDefault(); return; } e.dataTransfer.setData('edyx/slot', s.id); }}
                   onDragOver={(e) => { e.preventDefault(); setDropId(s.id); }}
                   onDragLeave={() => setDropId(undefined)}
                   onDrop={(e) => onDrop(e, s.id)}>

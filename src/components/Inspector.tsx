@@ -20,6 +20,17 @@ export function splitAt(id: string, t: number) {
   });
 }
 
+export function deleteSlot(id: string) {
+  const st = useStore.getState();
+  if (st.recipe.slots.length < 2) return;
+  st.commit((r) => {
+    const rem = r.slots.filter((s) => s.id !== id);
+    let t = 0;
+    return { ...r, slots: rem.map((s) => { const d = s.end - s.start; const n = { ...s, start: t, end: t + d }; t += d; return n; }) };
+  });
+  st.select(undefined);
+}
+
 export function Inspector() {
   const slots = useStore((s) => s.recipe.slots);
   const selId = useStore((s) => s.selectedSlotId);
@@ -34,7 +45,7 @@ export function Inspector() {
         <div className="panel-head"><h2>Ajustes</h2></div>
         <div className="panel-body">
           <p className="hint">Clique num corte da timeline pra lapidar: trocar o clipe, o trecho, a velocidade, o efeito, a transição e o overlay.</p>
-          <div className="callout"><b>{slots.length} cortes</b> no edit. Atalhos: <b>espaço</b> toca e pausa, <b>Ctrl+Z</b> desfaz, <b>S</b> divide o corte na agulha.</div>
+          <div className="callout"><b>{slots.length} cortes</b> no edit. Atalhos: <b>espaço</b> toca e pausa, <b>Ctrl+Z</b> desfaz, <b>S</b> divide o corte na agulha, <b>Delete</b> apaga o corte selecionado. Arraste um corte sobre outro pra trocar os clipes.</div>
         </div>
       </aside>
     );
@@ -77,7 +88,7 @@ export function Inspector() {
 
         <div className="field">
           <span className="lbl">Velocidade</span>
-          <div className="seg">
+          <div className="seg tight">
             {SPEEDS.map((sp) => (
               <button key={String(sp)} aria-pressed={slot.speed === sp} onClick={() => set({ speed: sp })}>{sp === 'auto' ? 'Auto' : `${sp}x`}</button>
             ))}
@@ -135,15 +146,7 @@ export function Inspector() {
               const a = r.slots[i], b = r.slots[i + 1];
               return { ...r, slots: [...r.slots.slice(0, i), { ...a, end: b.end, transitionOut: b.transitionOut }, ...r.slots.slice(i + 2)] };
             })}>Juntar com o próximo</button>
-            <button className="btn small" disabled={slots.length < 2} onClick={() => {
-              const st = useStore.getState();
-              st.commit((r) => {
-                const rem = r.slots.filter((s) => s.id !== slot.id);
-                let t = 0;
-                return { ...r, slots: rem.map((s) => { const d = s.end - s.start; const n = { ...s, start: t, end: t + d }; t += d; return n; }) };
-              });
-              st.select(undefined);
-            }}><IconTrash size={16} /> Apagar</button>
+            <button className="btn small" disabled={slots.length < 2} onClick={() => deleteSlot(slot.id)}><IconTrash size={16} /> Apagar</button>
           </div>
         </div>
       </div>

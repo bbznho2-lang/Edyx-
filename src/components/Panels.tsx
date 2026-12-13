@@ -14,6 +14,9 @@ export const EFFECTS: { id: EffectId; name: string; desc: string }[] = [
   { id: 'glitch', name: 'Glitch', desc: 'Fatias deslocadas' },
   { id: 'rgb_split', name: 'RGB', desc: 'Cores separadas' },
   { id: 'blur_in', name: 'Desfoque', desc: 'Entra desfocado' },
+  { id: 'beat_pulse', name: 'Batida', desc: 'Zoom em cada batida' },
+  { id: 'spin_in', name: 'Giro', desc: 'Entra girando' },
+  { id: 'mirror', name: 'Espelho', desc: 'Imagem invertida' },
 ];
 export const TRANSITIONS: { id: TransitionId; name: string }[] = [
   { id: 'cut', name: 'Corte seco' },
@@ -147,6 +150,12 @@ export function OverlaysPanel() {
     const slot = st.recipe.slots.find((s) => s.id === target);
     st.updateSlot(target, { overlay: slot?.overlay?.id === id ? undefined : { id, opacity: slot?.overlay?.opacity ?? 0.8 } });
   }
+  // passar o mouse mostra o overlay no preview, sem aplicar
+  function hoverIn(id: string) {
+    const st = useStore.getState();
+    const target = st.selectedSlotId ?? st.recipe.slots.find((s) => st.time >= s.start && st.time < s.end)?.id;
+    if (target) st.setPreviewOverlay({ slotId: target, id });
+  }
   function applyAll(id: string) {
     useStore.getState().commit((r) => ({ ...r, slots: r.slots.map((s) => ({ ...s, overlay: { id, opacity: s.overlay?.opacity ?? 0.8 } })) }));
   }
@@ -165,10 +174,11 @@ export function OverlaysPanel() {
         </div>
       </Head>
       <div className="panel-body">
-        <p className="hint">{sel ? 'Clique pra colocar no corte selecionado (clique de novo pra tirar) ou arraste pra qualquer corte.' : 'Selecione um corte na timeline, ou arraste o overlay até ele.'}</p>
+        <p className="hint">Passe o mouse pra ver no preview. {sel ? 'Clique pra colocar no corte selecionado (clique de novo pra tirar) ou arraste pra qualquer corte.' : 'Selecione um corte na timeline, ou arraste o overlay até ele.'}</p>
         <div className="grid2">
           {list.map((o) => (
-            <div key={o.id} className={`card${current === o.id ? ' active' : ''}`} draggable onDragStart={(e) => e.dataTransfer.setData('edyx/overlay', o.id)}>
+            <div key={o.id} className={`card${current === o.id ? ' active' : ''}`} draggable onDragStart={(e) => e.dataTransfer.setData('edyx/overlay', o.id)}
+              onMouseEnter={() => hoverIn(o.id)} onMouseLeave={() => useStore.getState().setPreviewOverlay(undefined)}>
               <button style={{ all: 'unset', cursor: 'pointer', display: 'block' }} onClick={() => apply(o.id)} aria-label={`Aplicar ${o.name}`}>
                 <canvas width={90} height={160} ref={(el) => { if (el) refs.current.set(o.id, el); else refs.current.delete(o.id); }} />
                 <div className="label">{o.name}</div>

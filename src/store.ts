@@ -22,6 +22,7 @@ type State = {
   time: number;
   playing: boolean;
   exporting: boolean;
+  previewOverlay?: { slotId: string; id: string };
 
   setScreen: (s: Screen) => void;
   toggleTheme: () => void;
@@ -40,6 +41,7 @@ type State = {
   setTime: (t: number) => void;
   setPlaying: (p: boolean) => void;
   setExporting: (e: boolean) => void;
+  setPreviewOverlay: (p?: { slotId: string; id: string }) => void;
 };
 
 const initialTheme = (): Theme => {
@@ -103,4 +105,5 @@ export const useStore = create<State>((set, get) => ({
   setTime: (time) => set({ time }),
   setPlaying: (playing) => set({ playing }),
   setExporting: (exporting) => set({ exporting }),
+  setPreviewOverlay: (previewOverlay) => set({ previewOverlay }),
 }));

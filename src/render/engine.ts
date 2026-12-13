@@ -37,7 +37,7 @@ export const slotAt = (r: Recipe, t: number) => {
   return i < 0 ? r.slots.length - 1 : i;
 };
 
-type Snapshot = { recipe: Recipe; clips: Clip[]; audio: AudioSource; referenceUrl?: string };
+type Snapshot = { recipe: Recipe; clips: Clip[]; audio: AudioSource; referenceUrl?: string; previewOverlay?: { slotId: string; id: string } };
 
 export class Engine {
   canvas: HTMLCanvasElement;
@@ -152,7 +152,7 @@ export class Engine {
   }
 
   draw(t: number) {
-    const { recipe, clips } = this.get();
+    const { recipe, clips, previewOverlay } = this.get();
     const { ctx } = this;
     const W = this.canvas.width, H = this.canvas.height, k = W / 540;
     ctx.save();
@@ -177,7 +177,7 @@ export class Engine {
     ctx.filter = [GRADE[recipe.colorGrade], blur > 0.3 ? `blur(${(blur * k).toFixed(1)}px)` : ''].join(' ').trim() || 'none';
 
     if (v && clip && v.readyState >= 2) {
-      let scale = 1, dx = 0, dy = 0;
+      let scale = 1, dx = 0, dy = 0, rot = 0, flip = 1;
       if (slot.effect === 'zoom_in') scale = 1 + 0.18 * I * ease(p);
       if (slot.effect === 'zoom_out') scale = 1 + 0.18 * I * (1 - ease(p));
       if (slot.effect === 'speed_ramp') scale = 1 + 0.06 * I * Math.sin(p * Math.PI);
@@ -185,9 +185,27 @@ export class Engine {
         const a = 14 * I * k * (1 - p * 0.5);
         dx = Math.sin(t * 53) * a; dy = Math.cos(t * 41) * a; scale = 1.06;
       }
-      const s = Math.max(W / clip.width, H / clip.height) * scale;
+      if (slot.effect === 'beat_pulse') {
+        // "soco" de zoom em cada batida dentro do corte
+        let last = -1;
+        for (const b of recipe.beats) { if (b <= t && b >= slot.start - 0.01) last = b; if (b > t) break; }
+        const since = last < 0 ? 9 : t - last;
+        scale = 1.04 + 0.14 * I * Math.exp(-since * 9);
+      }
+      if (slot.effect === 'mirror') flip = -1;
+      if (slot.effect === 'spin_in') {
+        const q = ease(clamp(p / 0.35, 0, 1));
+        rot = (1 - q) * 0.4 * I;
+        scale = 1 + 0.35 * I * (1 - q) + 0.05;
+      }
+      const s = Math.max(W / clip.width, H / clip.height);
       const dw = clip.width * s, dh = clip.height * s;
-      ctx.drawImage(v, (W - dw) / 2 + dx, (H - dh) / 2 + dy, dw, dh);
+      ctx.save();
+      ctx.translate(W / 2 + dx, H / 2 + dy);
+      if (rot) ctx.rotate(rot);
+      ctx.scale(scale * flip, scale);
+      ctx.drawImage(v, -dw / 2, -dh / 2, dw, dh);
+      ctx.restore();
     } else {
       ctx.filter = 'none';
       ctx.fillStyle = '#18181B';
@@ -226,8 +244,9 @@ export class Engine {
     }
 
     // overlay do slot
-    const ov = overlayById(slot.overlay?.id);
-    if (ov) ov.draw(ctx, W, H, t, slot.overlay!.opacity);
+    const hover = previewOverlay && previewOverlay.slotId === slot.id && !this.playing ? previewOverlay : undefined;
+    const ov = overlayById(hover ? hover.id : slot.overlay?.id);
+    if (ov) ov.draw(ctx, W, H, t, hover ? slot.overlay?.opacity ?? 0.8 : slot.overlay!.opacity);
 
     // texto
     if (slot.text?.content) {

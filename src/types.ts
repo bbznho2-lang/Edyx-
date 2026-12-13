@@ -1,6 +1,6 @@
 export type EffectId =
   | 'none' | 'zoom_in' | 'zoom_out' | 'shake' | 'speed_ramp'
-  | 'glitch' | 'rgb_split' | 'blur_in';
+  | 'glitch' | 'rgb_split' | 'blur_in' | 'beat_pulse' | 'mirror' | 'spin_in';
 
 export type TransitionId = 'cut' | 'flash_white' | 'flash_black' | 'blur' | 'glitch';
 

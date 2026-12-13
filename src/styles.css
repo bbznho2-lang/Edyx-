@@ -158,8 +158,8 @@ input[type='text'], select { height: 38px; border-radius: 10px; border: 1px soli
 .ruler { position: relative; height: 26px; cursor: pointer; }
 .ruler .tick { position: absolute; bottom: 4px; font-size: 10px; color: var(--muted); transform: translateX(-50%); }
 .ruler .beat { position: absolute; bottom: 0; width: 2px; height: 7px; border-radius: 2px; background: var(--accent); opacity: 0.7; }
-.track { position: relative; height: 72px; margin-top: 6px; }
-.track.small { height: 30px; }
+.track { position: relative; height: 84px; margin-top: 6px; border-radius: 10px; background: var(--track); }
+.track.small { height: 32px; }
 .track-label { position: sticky; left: 0; z-index: 3; font-size: 10px; color: var(--muted); font-weight: 700; text-transform: uppercase; letter-spacing: 1px; height: 14px; }
 .slot {
   position: absolute; top: 0; bottom: 0; border-radius: 8px; overflow: hidden; border: 2px solid var(--border);
@@ -200,3 +200,11 @@ input[type='text'], select { height: 38px; border-radius: 10px; border: 1px soli
   .topbar .proj { display: none; }
 }
 .slot .film, .slot .meta, .slot .empty { pointer-events: none; }
+
+.stage-head { width: 100%; max-width: 360px; display: flex; justify-content: space-between; align-items: center; font-size: 13px; font-weight: 700; }
+.inspector .panel-body > .field + .field { border-top: 1px solid var(--border); padding-top: 14px; }
+.slot:hover { border-color: var(--muted); }
+.slot.sel:hover { border-color: var(--accent); }
+.slot[draggable='true'] { cursor: grab; }
+.seg.tight { flex-wrap: nowrap; }
+.seg.tight button { flex: 1 1 0; min-width: 0; padding: 0 4px; }

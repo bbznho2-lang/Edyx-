@@ -154,6 +154,80 @@ export const OVERLAYS: OverlayDef[] = [
       c.fillStyle = '#fff'; c.font = `700 ${Math.round(w * 0.045)}px Sora, sans-serif`; c.fillText('REC', m + w * 0.1, m + w * 0.105);
       c.restore();
     } },
+  { id: 'sparkles', name: 'Brilhos', category: 'Luz', tags: 'luz brilho estrela glitter cintilante festa',
+    draw: (c, w, h, t, a) => {
+      const r = rand(11);
+      c.save(); c.globalCompositeOperation = 'screen';
+      for (let i = 0; i < 22; i++) {
+        const x = r() * w, y = r() * h, ph = r() * 6.28, sp = 2 + r() * 4;
+        const tw = Math.max(0, Math.sin(t * sp + ph));
+        const s = (4 + r() * 10) * (w / 540) * tw;
+        if (s < 0.5) continue;
+        c.globalAlpha = a * tw; c.strokeStyle = '#fff'; c.lineWidth = 1.5 * (w / 540);
+        c.beginPath(); c.moveTo(x - s, y); c.lineTo(x + s, y); c.moveTo(x, y - s); c.lineTo(x, y + s); c.stroke();
+        c.fillStyle = '#fff'; c.beginPath(); c.arc(x, y, s * 0.18, 0, 7); c.fill();
+      }
+      c.restore();
+    } },
+  { id: 'flare', name: 'Lens flare', category: 'Luz', tags: 'luz flare lente sol reflexo cinema',
+    draw: (c, w, h, t, a) => {
+      const x = w * (0.2 + 0.6 * ((Math.sin(t * 0.6) + 1) / 2)), y = h * 0.22;
+      c.save(); c.globalCompositeOperation = 'screen';
+      const g = c.createRadialGradient(x, y, 0, x, y, w * 0.45);
+      g.addColorStop(0, `rgba(255,250,230,${0.95 * a})`); g.addColorStop(0.15, `rgba(255,200,120,${0.45 * a})`); g.addColorStop(1, 'rgba(0,0,0,0)');
+      c.fillStyle = g; c.fillRect(0, 0, w, h);
+      c.globalAlpha = 0.5 * a; c.fillStyle = 'rgba(255,230,200,0.6)'; c.fillRect(0, y - 2 * (w / 540), w, 4 * (w / 540));
+      const cx = w / 2, cy = h / 2;
+      [[0.5, 0.05, '120,180,255'], [1.3, 0.03, '255,140,200'], [1.7, 0.07, '180,255,180']].forEach(([k, rr, col]) => {
+        const fx = cx + (cx - x) * (k as number), fy = cy + (cy - y) * (k as number);
+        c.globalAlpha = 0.35 * a; c.fillStyle = `rgb(${col})`;
+        c.beginPath(); c.arc(fx, fy, w * (rr as number), 0, 7); c.fill();
+      });
+      c.restore();
+    } },
+  { id: 'sunset', name: 'Pôr do sol', category: 'Luz', tags: 'luz pôr do sol quente laranja rosa degradê',
+    draw: (c, w, h, _t, a) => {
+      c.save(); c.globalCompositeOperation = 'soft-light'; c.globalAlpha = a;
+      const g = c.createLinearGradient(0, 0, 0, h);
+      g.addColorStop(0, '#ff7a3d'); g.addColorStop(0.5, '#ff3d7f'); g.addColorStop(1, '#5b21b6');
+      c.fillStyle = g; c.fillRect(0, 0, w, h); c.restore();
+    } },
+  { id: 'snow', name: 'Neve', category: 'Textura', tags: 'textura neve inverno flocos partículas natal',
+    draw: (c, w, h, t, a) => {
+      const r = rand(5);
+      c.save(); c.globalAlpha = 0.85 * a; c.fillStyle = '#fff';
+      for (let i = 0; i < 60; i++) {
+        const sp = 30 + r() * 70, x0 = r() * w, y0 = r() * h, s = (1 + r() * 3) * (w / 540);
+        const y = (y0 + t * sp * (w / 540)) % h, x = x0 + Math.sin(t + i) * 12 * (w / 540);
+        c.beginPath(); c.arc(x, y, s, 0, 7); c.fill();
+      }
+      c.restore();
+    } },
+  { id: 'prism', name: 'Prisma', category: 'Glitch', tags: 'glitch prisma arco-íris borda cor aberração',
+    draw: (c, w, h, t, a) => {
+      c.save(); c.globalCompositeOperation = 'screen';
+      const band = w * 0.18;
+      const gl = c.createLinearGradient(0, 0, band, 0);
+      gl.addColorStop(0, `hsla(${(t * 90) % 360},100%,60%,${0.6 * a})`); gl.addColorStop(1, 'rgba(0,0,0,0)');
+      c.fillStyle = gl; c.fillRect(0, 0, band, h);
+      const gr = c.createLinearGradient(w, 0, w - band, 0);
+      gr.addColorStop(0, `hsla(${(t * 90 + 180) % 360},100%,60%,${0.6 * a})`); gr.addColorStop(1, 'rgba(0,0,0,0)');
+      c.fillStyle = gr; c.fillRect(w - band, 0, band, h);
+      c.restore();
+    } },
+  { id: 'film_frame', name: 'Película', category: 'Moldura', tags: 'moldura película filme 35mm furos analógico',
+    draw: (c, w, h, t, a) => {
+      c.save(); c.globalAlpha = a;
+      const bw = w * 0.07; c.fillStyle = '#0b0b0b';
+      c.fillRect(0, 0, bw, h); c.fillRect(w - bw, 0, bw, h);
+      c.fillStyle = '#e8e2d0';
+      const gap = h / 14, off = (t * 60 * (w / 540)) % gap;
+      for (let y = -gap + off; y < h; y += gap) {
+        c.fillRect(bw * 0.28, y, bw * 0.44, gap * 0.5);
+        c.fillRect(w - bw * 0.72, y, bw * 0.44, gap * 0.5);
+      }
+      c.restore();
+    } },
 ];
 
 export const overlayById = (id?: string) => OVERLAYS.find((o) => o.id === id);
