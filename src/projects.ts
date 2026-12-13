@@ -29,6 +29,8 @@ type ProjectRecord = ProjectMeta & { data: ProjectData };
 /* ---------- arquivos de vídeo: lembra qual arquivo está por trás de cada endereço blob: ---------- */
 const blobs = new Map<string, Blob>();
 export function keepFile(url: string, file: Blob) { blobs.set(url, file); }
+/** O arquivo por trás de um endereço blob: (pra ler os quadros direto do arquivo no export). */
+export async function fileOf(url: string): Promise<Blob> { return blobs.get(url) ?? (await (await fetch(url)).blob()); }
 
 /* ---------- IndexedDB, sem biblioteca ---------- */
 let dbp: Promise<IDBDatabase> | null = null;

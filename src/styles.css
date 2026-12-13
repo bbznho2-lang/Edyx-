@@ -478,3 +478,7 @@ input[type='color'] { width: 40px; height: 34px; padding: 2px; border-radius: 8p
 
 .slot.mismatch { border-style: dashed; border-color: var(--danger); }
 .slot .tag.warn { background: var(--danger); color: #fff; }
+
+.text-li { display: flex; gap: 6px; align-items: center; }
+.text-li .text-row { flex: 1; min-width: 0; }
+.drafts { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--border); padding-top: 8px; }

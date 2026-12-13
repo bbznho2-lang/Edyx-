@@ -17,8 +17,15 @@ Web app (PWA no futuro) em português do Brasil, com público global. Fluxo:
   (WebM com alfa) podem entrar depois, hospedados no Bunny ou R2.
 - Câmera lenta automática: `sourceTime()` reduz a velocidade quando a cena (até `clipEnd`) é mais curta que o slot.
 - Enquadramento por slot (`frame`: x/y de -1 a 1 e zoom), aplicado no render; formato do quadro em `recipe.aspect`.
-- Export atual: MediaRecorder em tempo real (MP4 no Chrome/Edge, WebM como alternativa).
-  Próximo passo: WebCodecs + Mediabunny pra exportar mais rápido que tempo real.
+- Export quadro a quadro (src/render/exportFast.ts): Mediabunny lê os quadros direto dos arquivos (CanvasSink,
+  um FrameReader por clipe andando pra frente) e escreve MP4 (CanvasSource H.264/HEVC/VP9/AV1 + AudioBufferSource
+  AAC/Opus) com WebCodecs. Cada quadro sai em t = n/30 exato: nunca perde quadro nem sai do ritmo, em qualquer
+  aparelho. O engine desenha com `frameOverride` (sem <video>). Sem WebCodecs: cai pro export em tempo real
+  (MediaRecorder, exportVideo) e o modal diz qual foi usado.
+- Slowed liso (src/render/interp.ts): interpolação por movimento. Mede o deslocamento por bloco (8 px) numa
+  miniatura de 192 px (busca em 2 níveis + mediana) e monta o quadro do meio na GPU (WebGL2) movendo A pra frente
+  e B pra trás e misturando. Vale pra todo trecho lento (`slot.smooth !== false`), no preview e no export.
+  Sem WebGL2: mistura os 2 quadros.
 - Nada de efeito inventado: a receita começa com efeito "none" e corte seco; só entra o que foi medido no vídeo,
   o que a IA leu na referência e o que a pessoa pediu no `brief` (src/brief.ts).
 - Leitura da referência sem IA (src/analysis/reference.ts): zoom in/out (escalas), tremor (deslocamento que troca
@@ -40,7 +47,10 @@ Web app (PWA no futuro) em português do Brasil, com público global. Fluxo:
   Lê o vídeo a cada 0,25 s; acha as áreas com cara de texto (bordas verticais densas em faixas) e lê cada área
   duas vezes (só a cor da letra em preto no branco / cinza), fica a mais confiante. Junta as leituras no tempo
   (mesmo texto no mesmo lugar), detecta digitação, pop e fade, cor, contorno, peso e fonte aproximada; entrada e
-  saída grudam no corte mais perto. Leitura incerta vem com `review` (marcada com ! pra conferir), nunca inventada.
+  saída grudam no corte mais perto. Letra que cresce palavra por palavra vira um texto por etapa, no tempo exato.
+  Filtro contra lixo (placa, cabelo, painel): entra no vídeo só texto firme (2+ leituras, confiança, palavra de
+  verdade) ou com o mesmo jeito (lugar, tamanho, cor) das letras firmes do edit; o resto vai pra
+  `recipe.textDrafts` ("ficaram de fora", na aba Texto, com Usar/Descartar). Nada é inventado.
   "sem texto"/"sem legenda" no brief desliga.
 - Cena certa pra cada corte (src/analysis/match.ts): mede rosto (tamanho = tipo de plano), movimento em 1,2 s,
   brilho, saturação e cor nos cortes da referência (`slot.refFeat`) e nas cenas (`scene.features`); distribui por

@@ -142,8 +142,8 @@ function SpeedTab({ slot, set }: { slot: Slot; set: (p: Partial<Slot>) => void }
       )}
 
       <label className="switch big">
-        <input type="checkbox" checked={!!slot.smooth} onChange={(e) => set({ smooth: e.target.checked })} />
-        <span><b>Câmera lenta suave</b><br /><span className="hint">Mistura os quadros pra câmera lenta não travar, como o "slow-mo suave" do CapCut.</span></span>
+        <input type="checkbox" checked={slot.smooth !== false} onChange={(e) => set({ smooth: e.target.checked })} />
+        <span><b>Câmera lenta lisa</b><br /><span className="hint">Cria os quadros do meio movendo a imagem (fluxo óptico), como o slow-mo do CapCut. Ligada em todo trecho lento.</span></span>
       </label>
 
       {clip && info && info.slowmo && (

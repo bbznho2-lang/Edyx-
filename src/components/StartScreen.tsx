@@ -181,12 +181,12 @@ export function StartScreen() {
       show('Lendo os textos escritos na referência…');
       const project = useStore.getState().projectId;
       const cuts = useStore.getState().recipe.slots.map((x) => x.start);
-      const { items, review } = await readReferenceTexts(refUrl, cuts, (d, n) => show(`Lendo os textos escritos na referência… ${Math.round((d / n) * 100)}%`));
+      const { items, drafts, review } = await readReferenceTexts(refUrl, cuts, (d, n) => show(`Lendo os textos escritos na referência… ${Math.round((d / n) * 100)}%`));
       // a pessoa saiu ou abriu outro projeto enquanto lia: não mexe
       if (useStore.getState().projectId !== project) return;
-      if (items.length) useStore.getState().commit((rec) => ({ ...rec, texts: [...(rec.texts ?? []), ...items] }));
+      if (items.length || drafts.length) useStore.getState().commit((rec) => ({ ...rec, texts: [...(rec.texts ?? []), ...items], textDrafts: drafts }));
       show(items.length
-        ? `${items.length} texto(s) copiados da referência, com tempo, posição, tamanho e cor${review ? `. ${review} pra conferir: aparecem com ! na faixa de texto` : ''}.`
+        ? `${items.length} texto(s) copiados da referência, com tempo, posição, tamanho e cor${review ? `. ${review} pra conferir (com !)` : ''}${drafts.length ? `. ${drafts.length} leitura(s) que não pareciam texto do edit ficaram de fora: estão na aba Texto` : ''}.`
         : 'A referência não tem texto escrito (ou as letras são pequenas demais pra ler).');
     } catch (e: any) {
       show(`Não consegui ler os textos da referência (${e?.message ?? 'erro'}).`);

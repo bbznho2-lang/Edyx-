@@ -2,6 +2,7 @@ import { frameSize, type AudioSource, type Clip, type ColorGrade, type Recipe, t
 import { overlayById } from './overlays';
 import { curveAt } from './speed';
 import { holder } from '../analysis/analyze';
+import { Interp } from './interp';
 import { DIR, NEEDS_SNAP, TRANS_DUR, clamp, easeIn, easeInOut, easeOut } from './fx';
 
 
@@ -59,6 +60,8 @@ export class Engine {
   private blendKey = '';
   private blendT = -1;
   private decks: HTMLVideoElement[] = [];
+  /** export quadro a quadro: o quadro do corte atual, já no tempo certo (o engine não usa <video>) */
+  frameOverride?: CanvasImageSource;
   /** quando cada deck começou a buscar o quadro (pra destravar busca presa) */
   private seekAt = new WeakMap<HTMLVideoElement, { t: number; to: number }>();
   private holdSince = 0;
@@ -68,6 +71,12 @@ export class Engine {
   // travadinha: quadro segurado
   private stutter = document.createElement('canvas');
   private stutterKey = '';
+  /** Interpolação por movimento (WebGL2). null se o navegador não tiver: aí mistura os quadros. */
+  private interp?: Interp | null;
+  interpolator() {
+    if (this.interp === undefined) { try { this.interp = new Interp(); } catch { this.interp = null; } }
+    return this.interp;
+  }
   /** Últimos dois quadros de cada deck, com o tempo de cada um (pra câmera lenta suave). */
   private tracks = new WeakMap<HTMLVideoElement, { a: HTMLCanvasElement; b: HTMLCanvasElement; ta: number; tb: number; n: number; on: boolean; want: boolean }>();
   /** Liga (ou desliga) a captura de quadros de um deck. Usa requestVideoFrameCallback: avisa a cada quadro novo do vídeo. */
@@ -358,7 +367,9 @@ export class Engine {
     const p = clamp(local / dur, 0, 1);
     const I = slot.intensity;
     const clip = clips.find((c) => c.id === slot.clipId);
-    const v = clip && this.deck(i, clip);
+    // export quadro a quadro: o quadro do vídeo vem pronto de fora (frameOverride), sem <video>
+    const ov = this.frameOverride;
+    const v = ov ? undefined : clip && this.deck(i, clip);
     // tocando: se o vídeo do corte ainda está pulando pro ponto certo, segura o quadro que já está na tela
     if (this.playing && v && clip && (v.seeking || v.readyState < 2 || Math.abs(v.currentTime - sourceTime(slot, clip, local).src) > 0.3)) return;
     ctx.save();
@@ -448,15 +459,15 @@ export class Engine {
     if (sat !== 1) filters.push(`saturate(${sat.toFixed(3)})`);
     ctx.filter = filters.join(' ').trim() || 'none';
 
-    if (v && clip && v.readyState >= 2) {
+    if (clip && (ov || (v && v.readyState >= 2))) {
       // travadinha: segura o quadro e só troca 8 vezes por segundo (posterize time)
-      let src: CanvasImageSource = v;
+      let src: CanvasImageSource = ov ?? v!;
       if (slot.effect === 'stutter') {
         const key = `${slot.id}:${Math.floor(local * 8)}`;
         if (key !== this.stutterKey || !this.stutter.width) {
           const sw = Math.min(clip.width, 1920), sh = Math.round((clip.height * sw) / clip.width);
           if (this.stutter.width !== sw || this.stutter.height !== sh) { this.stutter.width = sw; this.stutter.height = sh; }
-          this.stutter.getContext('2d')!.drawImage(v, 0, 0, sw, sh);
+          this.stutter.getContext('2d')!.drawImage(ov ?? v!, 0, 0, sw, sh);
           this.stutterKey = key;
         }
         src = this.stutter;
@@ -493,12 +504,19 @@ export class Engine {
       // câmera lenta suave: entre um quadro e o próximo do vídeo, a imagem vai se transformando aos poucos
       // (interpolação por mistura de quadros), em vez de ficar parada e pular
       const inst = sourceTime(slot, clip, local).instRate;
-      const tr = this.track(v, !!slot.smooth && inst < 0.95 && slot.effect !== 'stutter');
+      // câmera lenta lisa em todo trecho lento (a não ser que a pessoa desligue "suave" no corte)
+      const tr = v ? this.track(v, slot.smooth !== false && inst < 0.95 && slot.effect !== 'stutter') : undefined;
       const gap = tr ? tr.tb - tr.ta : 0;
-      if (tr && this.playing && tr.n >= 2 && gap > 0.005 && gap < 0.1 && Math.abs(v.currentTime - tr.tb) < 0.2) {
+      if (tr && v && this.playing && tr.n >= 2 && gap > 0.005 && gap < 0.1 && Math.abs(v.currentTime - tr.tb) < 0.2) {
         const phase = clamp((v.currentTime - tr.tb) / gap, 0, 1);
-        paint(tr.a, 1);
-        if (phase > 0.01) paint(tr.b, phase);
+        const it = this.interpolator();
+        if (it && tr.a.width === tr.b.width && tr.a.height === tr.b.height) {
+          // quadro do meio, com a imagem andando (interpolação por movimento)
+          paint(it.frame(tr.a, tr.b, tr.ta, tr.tb, phase), 1);
+        } else {
+          paint(tr.a, 1);
+          if (phase > 0.01) paint(tr.b, phase);
+        }
       } else {
         paint(src, 1);
       }

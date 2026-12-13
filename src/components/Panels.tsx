@@ -455,8 +455,11 @@ export function TextEditor({ id }: { id: string }) {
 
 export function TextPanel() {
   const texts = useStore((s) => s.recipe.texts ?? []);
+  const drafts = useStore((s) => s.recipe.textDrafts ?? []);
   const sel = useStore((s) => s.selectedTextId);
   const review = texts.filter((t) => t.review).length;
+  const copied = texts.filter((t) => t.fromReference).length;
+  const [showDrafts, setShowDrafts] = useState(false);
   return (
     <>
       <Head title="Texto">
@@ -465,16 +468,43 @@ export function TextPanel() {
       <div className="panel-body">
         {review > 0 && <p className="hint"><b>{review}</b> texto(s) lidos da referência pedem conferência (marcados com !).</p>}
         {texts.length === 0 && <p className="hint">Sem textos. O texto entra na agulha; na faixa de texto da timeline você move e estica o bloco.</p>}
+        {copied > 0 && (
+          <button className="btn small" onClick={() => { const st = useStore.getState(); st.commit((r) => ({ ...r, texts: (r.texts ?? []).filter((t) => !t.fromReference) })); st.selectText(undefined); }}>
+            <IconTrash size={16} /> Apagar os {copied} textos copiados da referência
+          </button>
+        )}
         <ul className="text-list">
           {[...texts].sort((a, b) => a.start - b.start).map((t) => (
-            <li key={t.id}>
+            <li key={t.id} className="text-li">
               <button className={`text-row${sel === t.id ? ' sel' : ''}`} onClick={() => { useStore.getState().selectText(t.id); seekTo(t.start + 0.01); }}>
                 <span className="when">{t.start.toFixed(1)}s</span>
                 <span className="what" style={{ fontFamily: `"${t.style.font}", Sora, sans-serif` }}>{t.review ? '! ' : ''}{t.content}</span>
               </button>
+              <button className="icon-btn" aria-label={`Apagar o texto ${t.content}`} onClick={() => deleteText(t.id)}><IconTrash size={18} /></button>
             </li>
           ))}
         </ul>
+        {drafts.length > 0 && (
+          <div className="drafts">
+            <button className="btn small ghost" aria-expanded={showDrafts} onClick={() => setShowDrafts(!showDrafts)}>
+              {showDrafts ? '▾' : '▸'} {drafts.length} leitura(s) que ficaram de fora
+            </button>
+            {showDrafts && (
+              <>
+                <p className="hint">O Edyx achou isso na referência, mas não parecia texto do edit (pode ser placa, tela ou fundo). Não entrou no vídeo.</p>
+                <ul className="text-list">
+                  {drafts.map((d) => (
+                    <li key={d.id} className="text-li">
+                      <span className="text-row"><span className="when">{d.start.toFixed(1)}s</span><span className="what">{d.content}</span></span>
+                      <button className="btn small" onClick={() => { const st = useStore.getState(); st.commit((r) => ({ ...r, texts: [...(r.texts ?? []), { ...d, review: undefined }], textDrafts: (r.textDrafts ?? []).filter((x) => x.id !== d.id) })); }}>Usar</button>
+                    </li>
+                  ))}
+                </ul>
+                <button className="btn small" onClick={() => useStore.getState().commit((r) => ({ ...r, textDrafts: [] }))}>Descartar todas</button>
+              </>
+            )}
+          </div>
+        )}
         {sel && texts.some((t) => t.id === sel) && <TextEditor id={sel} />}
       </div>
     </>

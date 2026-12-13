@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useStore } from '../store';
+import { exportFast, NoWebCodecs } from '../render/exportFast';
 import { exportVideo, QUALITY_SHORT, type Quality } from '../render/engine';
 import { frameSize } from '../types';
 
@@ -8,7 +9,7 @@ export function ExportModal({ onClose }: { onClose: () => void }) {
   const aspect = useStore((s) => s.recipe.aspect);
   const [state, setState] = useState<'idle' | 'running' | 'done' | 'error'>('idle');
   const [progress, setProgress] = useState(0);
-  const [result, setResult] = useState<{ url: string; ext: string; blob: Blob; info: { codec: string; width: number; height: number; duration: number; warn: string } }>();
+  const [result, setResult] = useState<{ url: string; ext: string; blob: Blob; info: { codec: string; width: number; height: number; duration: number; warn: string; mode: string } }>();
   const [saver, setSaver] = useState<any>(null);
   const [saveMsg, setSaveMsg] = useState('');
   // Dentro do Claude o download passa pela capacidade "downloads"; fora dele, link normal.
@@ -32,10 +33,17 @@ export function ExportModal({ onClose }: { onClose: () => void }) {
     setState('running');
     setProgress(0);
     try {
-      const { blob, ext, info } = await exportVideo(
-        { recipe: st.recipe, clips: st.clips, audio: st.audio, referenceUrl: st.reference?.url },
-        quality, setProgress, signal.current,
-      );
+      const snap = { recipe: st.recipe, clips: st.clips, audio: st.audio, referenceUrl: st.reference?.url };
+      let out;
+      try {
+        // quadro a quadro (liso, nunca perde quadro); sem WebCodecs, volta pro export em tempo real
+        out = await exportFast(snap, quality, setProgress, signal.current);
+      } catch (e) {
+        if (!(e instanceof NoWebCodecs)) throw e;
+        const r = await exportVideo(snap, quality, setProgress, signal.current);
+        out = { ...r, info: { ...r.info, mode: 'em tempo real (este navegador não monta quadro a quadro)' } };
+      }
+      const { blob, ext, info } = out;
       setResult({ url: URL.createObjectURL(blob), ext, blob, info });
       setState('done');
     } catch (e: any) {
@@ -62,7 +70,7 @@ export function ExportModal({ onClose }: { onClose: () => void }) {
               {(quality === '2K' || quality === '4K') && <p className="hint">2K e 4K pedem um computador forte. Se o vídeo sair travado, use 1080p.</p>}
             </div>
             {empty > 0 && <div className="callout">{empty} corte(s) estão sem clipe e vão sair vazios.</div>}
-            <p className="hint">O vídeo é montado no seu aparelho, em tempo real: um edit de 30 s leva uns 30 s. Deixe esta aba aberta até terminar.</p>
+            <p className="hint">O vídeo é montado no seu aparelho, quadro a quadro (30 por segundo): não perde quadro e o slowed sai liso. Deixe esta aba aberta até terminar.</p>
             <div className="row" style={{ justifyContent: 'flex-end' }}>
               <button className="btn ghost" onClick={onClose}>Cancelar</button>
               <button className="btn primary" onClick={run}>Exportar</button>
@@ -81,7 +89,7 @@ export function ExportModal({ onClose }: { onClose: () => void }) {
         {state === 'done' && result && (
           <>
             {saveMsg && <p className="hint" role="status">{saveMsg}</p>}
-            <p className="hint">{result.info.codec} · {result.info.width}×{result.info.height}{result.info.duration ? ` · ${result.info.duration.toFixed(1)} s` : ''} · {(result.blob.size / 1e6).toFixed(1)} MB</p>
+            <p className="hint">{result.info.codec} · {result.info.width}×{result.info.height}{result.info.duration ? ` · ${result.info.duration.toFixed(1)} s` : ''} · {(result.blob.size / 1e6).toFixed(1)} MB · montado {result.info.mode}</p>
             {result.info.warn && <p className="hint" role="alert">{result.info.warn}</p>}
             <video src={result.url} controls playsInline style={{ width: '100%', maxHeight: '50vh', borderRadius: 12, background: '#000' }} />
             <div className="row" style={{ justifyContent: 'flex-end' }}>

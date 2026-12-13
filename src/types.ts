@@ -96,6 +96,8 @@ export const FONTS: { id: string; name: string }[] = [
 export type Recipe = {
   bpm?: number;
   texts?: TextItem[];
+  /** leituras da referência que ficaram de fora (pareciam não ser texto do edit): a pessoa adiciona se quiser */
+  textDrafts?: TextItem[];
   /** volume da trilha, 0 a 2 (1 = original) */
   volume?: number;
   beats: number[];

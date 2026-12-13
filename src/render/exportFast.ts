@@ -1,0 +1,169 @@
+// Export quadro a quadro (sem tempo real): cada quadro do edit é montado exatamente em 1/30 s, com o quadro
+// certo do vídeo de origem lido direto do arquivo, e codificado em MP4 pelo codificador do navegador (WebCodecs).
+// Por isso nunca perde quadro nem sai do ritmo, mesmo em aparelho fraco, e o slowed sai liso: nos trechos
+// lentos o quadro do meio é criado movendo a imagem (src/render/interp.ts).
+// Usa Mediabunny (ler quadros dos vídeos e escrever o MP4). Se o navegador não tiver WebCodecs, o
+// ExportModal volta pro export em tempo real (exportVideo).
+import {
+  ALL_FORMATS, AudioBufferSource, BlobSource, BufferTarget, CanvasSink, CanvasSource, Input, Mp4OutputFormat, Output,
+  getFirstEncodableAudioCodec, getFirstEncodableVideoCodec, type WrappedCanvas,
+} from 'mediabunny';
+import { Engine, QUALITY_SHORT, slotAt, sourceTime, type Quality } from './engine';
+import { totalDuration } from '../store';
+import { fileOf } from '../projects';
+import { frameSize, type AudioSource, type Clip, type Recipe } from '../types';
+
+type Snapshot = { recipe: Recipe; clips: Clip[]; audio: AudioSource; referenceUrl?: string };
+export type ExportInfo = { codec: string; width: number; height: number; duration: number; warn: string; mode: string };
+
+export class NoWebCodecs extends Error {}
+
+const FPS = 30;
+const BITRATE: Record<Quality, number> = { '720p': 6_000_000, '1080p': 12_000_000, '2K': 20_000_000, '4K': 40_000_000 };
+
+/** Leitor de quadros de um clipe: anda pra frente no arquivo e guarda o quadro de antes e o de depois do tempo pedido. */
+class FrameReader {
+  private it?: AsyncGenerator<WrappedCanvas, void, unknown>;
+  private a: WrappedCanvas | null = null;
+  private b: WrappedCanvas | null = null;
+  private done = false;
+  private lastSrc = -1;
+  constructor(private sink: CanvasSink) {}
+  /** Começa a ler a partir de `from` (cada corte começa num ponto do episódio). */
+  async start(from: number) {
+    await this.it?.return(undefined);
+    this.it = this.sink.canvases(Math.max(0, from - 0.05));
+    this.a = null; this.b = null; this.done = false; this.lastSrc = -1;
+    await this.advance();
+  }
+  private async advance() {
+    if (this.done || !this.it) return;
+    const r = await this.it.next();
+    if (r.done) { this.done = true; return; }
+    this.a = this.b;
+    this.b = r.value;
+    if (!this.a) await this.advance();
+  }
+  /** Os dois quadros em volta do tempo `src` (a ≤ src < b). */
+  async at(src: number): Promise<{ a: WrappedCanvas; b: WrappedCanvas | null }> {
+    if (src < this.lastSrc - 0.001) await this.start(src); // voltou no tempo: recomeça
+    this.lastSrc = src;
+    while (!this.done && this.b && this.b.timestamp <= src) await this.advance();
+    if (!this.a) return { a: this.b!, b: null };
+    return { a: this.a, b: this.done ? null : this.b };
+  }
+  async close() { await this.it?.return(undefined); }
+}
+
+/** Música do edit decodificada, cortada no tamanho do edit e com o volume aplicado. */
+async function soundtrack(url: string, duration: number, volume: number): Promise<AudioBuffer> {
+  const AC: typeof AudioContext = (window as any).AudioContext || (window as any).webkitAudioContext;
+  const ac = new AC();
+  try {
+    const src = await ac.decodeAudioData(await (await fetch(url)).arrayBuffer());
+    const len = Math.max(1, Math.min(src.length, Math.round(duration * src.sampleRate)));
+    const out = ac.createBuffer(src.numberOfChannels, len, src.sampleRate);
+    for (let c = 0; c < src.numberOfChannels; c++) {
+      const from = src.getChannelData(c), to = out.getChannelData(c);
+      for (let i = 0; i < len; i++) to[i] = Math.max(-1, Math.min(1, from[i] * volume));
+    }
+    return out;
+  } finally { void ac.close(); }
+}
+
+export async function exportFast(
+  snap: Snapshot,
+  quality: Quality,
+  onProgress: (p: number) => void,
+  signal: { cancelled: boolean },
+): Promise<{ blob: Blob; ext: string; info: ExportInfo }> {
+  if (typeof VideoEncoder === 'undefined' || typeof VideoDecoder === 'undefined') throw new NoWebCodecs('sem WebCodecs');
+  const size = frameSize(snap.recipe.aspect, QUALITY_SHORT[quality]);
+  const vcodec = await getFirstEncodableVideoCodec(['avc', 'hevc', 'vp9', 'av1'], { width: size.w, height: size.h });
+  if (!vcodec) throw new NoWebCodecs('sem codificador de vídeo');
+  const duration = totalDuration(snap.recipe);
+  const frames = Math.max(1, Math.round(duration * FPS));
+
+  // canvas do edit (o mesmo desenho do preview)
+  const canvas = document.createElement('canvas');
+  canvas.width = size.w; canvas.height = size.h;
+  const eng = new Engine(canvas, () => snap);
+  const interp = eng.interpolator();
+
+  // leitores de quadros: um por clipe, lendo direto do arquivo
+  const inputs: Input[] = [];
+  const readers = new Map<string, FrameReader>();
+  const output = new Output({ format: new Mp4OutputFormat({ fastStart: 'in-memory' }), target: new BufferTarget() });
+  try {
+    for (const c of snap.clips) {
+      if (!snap.recipe.slots.some((s) => s.clipId === c.id)) continue;
+      const input = new Input({ source: new BlobSource(await fileOf(c.url)), formats: ALL_FORMATS });
+      inputs.push(input);
+      const track = await input.getPrimaryVideoTrack();
+      if (!track || !(await track.canDecode())) throw new NoWebCodecs(`não consigo ler o vídeo ${c.name} quadro a quadro`);
+      // quadros no tamanho que o edit precisa (no máximo o do próprio vídeo)
+      const k = Math.min(1, Math.max(size.w, size.h) / Math.max(c.width, c.height) * 1.15);
+      const sink = new CanvasSink(track, { width: Math.round(c.width * k), height: Math.round(c.height * k), fit: 'fill', poolSize: 4 });
+      readers.set(c.id, new FrameReader(sink));
+    }
+
+    const video = new CanvasSource(canvas, { codec: vcodec, bitrate: BITRATE[quality], keyFrameInterval: 2 });
+    output.addVideoTrack(video, { frameRate: FPS });
+    const audioUrl = snap.audio.kind === 'reference' ? snap.referenceUrl : snap.audio.kind === 'file' ? snap.audio.url : undefined;
+    let music: AudioBuffer | undefined;
+    let audio: AudioBufferSource | undefined;
+    if (audioUrl) {
+      music = await soundtrack(audioUrl, duration, Math.max(0, Math.min(2, snap.recipe.volume ?? 1)));
+      const acodec = await getFirstEncodableAudioCodec(['aac', 'opus'], { numberOfChannels: music.numberOfChannels, sampleRate: music.sampleRate });
+      if (acodec) { audio = new AudioBufferSource({ codec: acodec, bitrate: 192_000 }); output.addAudioTrack(audio); }
+    }
+    await output.start();
+
+    let curSlot = -1;
+    for (let n = 0; n < frames; n++) {
+      if (signal.cancelled) { await output.cancel(); throw new Error('cancelado'); }
+      const t = n / FPS;
+      const i = slotAt(snap.recipe, t);
+      const slot = snap.recipe.slots[i];
+      const clip = slot && snap.clips.find((c) => c.id === slot.clipId);
+      const reader = clip && readers.get(clip.id);
+      eng.frameOverride = undefined;
+      if (slot && clip && reader) {
+        const local = t - slot.start;
+        const st = sourceTime(slot, clip, local);
+        if (i !== curSlot) { curSlot = i; await reader.start(sourceTime(slot, clip, 0).src); }
+        const { a, b } = await reader.at(st.src);
+        let img: CanvasImageSource = a.canvas as CanvasImageSource;
+        // trecho lento: cria o quadro do meio movendo a imagem
+        if (interp && b && st.instRate < 0.95 && slot.smooth !== false && slot.effect !== 'stutter' && b.timestamp - a.timestamp < 0.1) {
+          const ph = Math.max(0, Math.min(1, (st.src - a.timestamp) / (b.timestamp - a.timestamp)));
+          if (ph > 0.02 && ph < 0.98) img = interp.frame(a.canvas, b.canvas, a.timestamp, b.timestamp, ph);
+          else if (ph >= 0.98) img = b.canvas as CanvasImageSource;
+        }
+        eng.frameOverride = img;
+      } else {
+        // corte sem clipe: tela vazia (o desenho mostra o aviso)
+        eng.frameOverride = undefined;
+      }
+      eng.draw(t);
+      await video.add(t, 1 / FPS);
+      if (n % 3 === 0) onProgress((n + 1) / frames * 0.97);
+    }
+    if (audio && music) await audio.add(music);
+    await output.finalize();
+    onProgress(1);
+    const buf = (output.target as BufferTarget).buffer;
+    if (!buf || !buf.byteLength) throw new Error('O vídeo saiu vazio.');
+    const blob = new Blob([buf], { type: 'video/mp4' });
+    const names: Record<string, string> = { avc: 'H.264', hevc: 'H.265', vp9: 'VP9', av1: 'AV1' };
+    return { blob, ext: 'mp4', info: { codec: `MP4 · ${names[vcodec] ?? vcodec}`, width: size.w, height: size.h, duration: frames / FPS, warn: '', mode: 'quadro a quadro, 30 qps' } };
+  } catch (e) {
+    if (output.state === 'started') await output.cancel().catch(() => {});
+    throw e;
+  } finally {
+    eng.frameOverride = undefined;
+    eng.destroy();
+    for (const r of readers.values()) await r.close().catch(() => {});
+    for (const inp of inputs) (inp as any).dispose?.();
+  }
+}

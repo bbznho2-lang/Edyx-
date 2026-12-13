@@ -169,7 +169,7 @@ function crops(frame: CanvasRenderingContext2D, b: Box) {
   return { plain: plain.c, mask: mask.c, toFrame: (bb: Box): Box => ({ x0: b.x0 + (bb.x0 - M) / sc, y0: b.y0 + (bb.y0 - M) / sc, x1: b.x0 + (bb.x1 - M) / sc, y1: b.y0 + (bb.y1 - M) / sc }) };
 }
 
-export type TextRead = { items: TextItem[]; review: number };
+export type TextRead = { items: TextItem[]; drafts: TextItem[]; review: number };
 
 /**
  * Lê o vídeo de referência a cada 0,25 s e monta os blocos de texto. `cuts` (início de cada corte) serve pra
@@ -299,62 +299,117 @@ export async function readReferenceTexts(url: string, cuts: number[], onProgress
   }
 
   const snap = (t: number) => { const c = cuts.find((x) => Math.abs(x - t) <= 0.15); return c ?? t; };
-  const items: TextItem[] = [];
-  for (const tr of tracks) {
-    const a = tr.all;
-    // o texto mais lido (e com a maior confiança) entre as leituras
-    const votes = new Map<string, { n: number; conf: number; s: Seen }>();
-    for (const s of a) {
-      const v0 = votes.get(s.text) ?? { n: 0, conf: 0, s };
-      v0.n++; if (s.conf > v0.conf) { v0.conf = s.conf; v0.s = s; }
-      votes.set(s.text, v0);
-    }
-    const typing = a.length >= 3 && a.every((s, i) => i === 0 || norm(s.text).startsWith(norm(a[i - 1].text))) && norm(a[a.length - 1].text).length > norm(a[0].text).length + 2;
-    const best = typing ? { n: 1, conf: a[a.length - 1].conf, s: a[a.length - 1] } : [...votes.values()].sort((p, q) => q.n - p.n || q.conf - p.conf)[0];
-    const s = best.s;
-    const meanConf = a.reduce((x, y) => x + y.conf, 0) / a.length;
-    const agree = best.n / a.length;
-    const start = Math.max(0, snap(a[0].t - STEP / 2));
-    const end = Math.min(duration, snap(a[a.length - 1].t + STEP / 2));
-    if (end - start < 0.12) continue;
-    // animação: começa menor (pop), começa apagado (suave), vai aparecendo letra por letra (digitando)
-    let anim: TextAnim = 'none';
-    if (typing) anim = 'type';
-    else if (a.length >= 3) {
-      const w0 = a[0].box.x1 - a[0].box.x0, w1 = a[1].box.x1 - a[1].box.x0;
-      if (w0 < w1 * 0.85) anim = 'pop';
-      else if (a[0].lum < a[1].lum - 35) anim = 'fade';
-    }
+  type Cand = { item: TextItem; strong: boolean; seen: number; conf: number; s: Seen };
+  const cands: Cand[] = [];
+  const styleFrom = (s: Seen): TextItem['style'] => {
     const box = s.box;
     const cx = (box.x0 + box.x1) / 2 / W;
     const align: 'left' | 'center' | 'right' = box.x0 / W < 0.12 && cx < 0.4 ? 'left' : box.x1 / W > 0.88 && cx > 0.6 ? 'right' : 'center';
     const size = (s.caps > 0.6 ? s.lineH / 0.72 : s.lineH / 0.95) / H;
-    const reasons: string[] = [];
-    if (meanConf < 75) reasons.push('leitura incerta');
-    if (agree < 0.5 && !typing) reasons.push('o texto mudou entre os quadros');
-    if (a.length === 1) reasons.push('apareceu muito rápido');
-    if (size < 0.03 && box.y0 / H > 0.75) reasons.push('pode ser legenda do vídeo original');
-    items.push({
-      id: uid(),
-      start,
-      end,
-      content: s.text,
-      anim,
-      fromReference: true,
-      review: reasons.length ? reasons.join(', ') : undefined,
-      style: {
-        ...DEFAULT_TEXT_STYLE,
-        font: s.condensed ? 'Bebas Neue' : s.weight >= 700 ? 'Montserrat' : 'Sora',
-        weight: s.condensed ? 400 : s.weight,
-        size: Math.max(0.015, Math.min(0.16, size)),
-        color: s.fill,
-        stroke: s.stroke ? { color: '#000000', width: 0.12 } : undefined,
-        x: align === 'left' ? box.x0 / W : align === 'right' ? box.x1 / W : cx,
-        y: (box.y0 + box.y1) / 2 / H,
-        align,
-        upper: s.caps > 0.8,
-      },
+    return {
+      ...DEFAULT_TEXT_STYLE,
+      font: s.condensed ? 'Bebas Neue' : s.weight >= 700 ? 'Montserrat' : 'Sora',
+      weight: s.condensed ? 400 : s.weight,
+      size: Math.max(0.015, Math.min(0.16, size)),
+      color: s.fill,
+      stroke: s.stroke ? { color: '#000000', width: 0.12 } : undefined,
+      x: align === 'left' ? box.x0 / W : align === 'right' ? box.x1 / W : cx,
+      y: (box.y0 + box.y1) / 2 / H,
+      align,
+      upper: s.caps > 0.8,
+    };
+  };
+  const push = (group: Seen[], start: number, end: number, anim: TextAnim, why: string[], trusted = false) => {
+    const votes = new Map<string, { n: number; s: Seen }>();
+    for (const s of group) { const v0 = votes.get(s.text) ?? { n: 0, s }; v0.n++; if (s.conf > v0.s.conf) v0.s = s; votes.set(s.text, v0); }
+    const best = [...votes.values()].sort((p, q) => q.n - p.n || q.s.conf - p.s.conf)[0];
+    const content = clean(best.s.text);
+    if (!content || end - start < 0.12) return;
+    const conf = group.reduce((x, y) => x + y.conf, 0) / group.length;
+    cands.push({
+      item: { id: uid(), start, end, content, anim, fromReference: true, style: styleFrom(best.s), review: why.length ? why.join(', ') : undefined },
+      strong: trusted || (group.length >= 2 && conf >= 70 && realWords(content) >= 1),
+      seen: group.length, conf, s: best.s,
     });
+  };
+  for (const tr of tracks) {
+    const a = tr.all;
+    const start = Math.max(0, snap(a[0].t - STEP / 2));
+    const end = Math.min(duration, snap(a[a.length - 1].t + STEP / 2));
+    // letra que vai crescendo palavra por palavra (karaokê): cada etapa vira um texto, no tempo em que aparece
+    let grow = 0;
+    for (let i = 1; i < a.length; i++) { const p0 = norm(a[i - 1].text), p1 = norm(a[i].text); if (p1 === p0 || p1.startsWith(p0)) grow++; }
+    const growing = a.length >= 3 && grow / (a.length - 1) >= 0.7 && norm(a[a.length - 1].text).length > norm(a[0].text).length + 2;
+    if (growing) {
+      const stages: Seen[][] = [];
+      for (const s of a) {
+        const last = stages[stages.length - 1];
+        if (last && norm(last[0].text) === norm(s.text)) last.push(s); else stages.push([s]);
+      }
+      // a letra crescendo em várias leituras seguidas já é prova de que é texto do edit
+      const trackConf = a.reduce((x, y) => x + y.conf, 0) / a.length;
+      const trusted = trackConf >= 65 && realWords(a[a.length - 1].text) >= 1;
+      stages.forEach((g, k) => {
+        const s0 = k === 0 ? start : snap(g[0].t - STEP / 2);
+        const e0 = k === stages.length - 1 ? end : snap(stages[k + 1][0].t - STEP / 2);
+        push(g, s0, e0, 'none', [], trusted);
+      });
+      continue;
+    }
+    const meanConf = a.reduce((x, y) => x + y.conf, 0) / a.length;
+    const why: string[] = [];
+    if (meanConf < 75) why.push('leitura incerta');
+    if (a.length === 1) why.push('apareceu muito rápido');
+    // animação: começa menor (pop) ou começa apagado (suave)
+    let anim: TextAnim = 'none';
+    if (a.length >= 3) {
+      const w0 = a[0].box.x1 - a[0].box.x0, w1 = a[1].box.x1 - a[1].box.x0;
+      if (w0 < w1 * 0.85) anim = 'pop';
+      else if (a[0].lum < a[1].lum - 35) anim = 'fade';
+    }
+    push(a, start, end, anim, why);
   }
-  return { items, review: items.filter((x) => x.review).length };
+
+  // estilo das letras do edit: o jeito (lugar, tamanho e cor) da maioria dos textos firmes
+  const strong = cands.filter((c) => c.strong);
+  const med = (xs: number[]) => { const v = [...xs].sort((p, q) => p - q); return v[Math.floor(v.length / 2)] ?? 0; };
+  const main = strong.length >= 2 ? { x: med(strong.map((c) => c.item.style.x)), y: med(strong.map((c) => c.item.style.y)), size: med(strong.map((c) => c.item.style.size)), rgb: hexRgb(med(strong.map((c) => hexRgb(c.item.style.color)[0])), med(strong.map((c) => hexRgb(c.item.style.color)[1])), med(strong.map((c) => hexRgb(c.item.style.color)[2]))) } : null;
+  const likeMain = (c: Cand) => {
+    if (!main) return false;
+    const st = c.item.style, rgb = hexRgb(st.color);
+    const dc = Math.abs(rgb[0] - main.rgb[0]) + Math.abs(rgb[1] - main.rgb[1]) + Math.abs(rgb[2] - main.rgb[2]);
+    return Math.abs(st.y - main.y) < 0.08 && Math.abs(st.x - main.x) < 0.2 && st.size / main.size < 1.6 && main.size / st.size < 1.6 && dc < 120;
+  };
+  const items: TextItem[] = [];
+  const drafts: TextItem[] = [];
+  for (const c of cands) {
+    // entra no vídeo: texto firme, ou com o mesmo jeito das letras do edit e com cara de palavra
+    if ((c.strong && (!main || likeMain(c) || c.conf >= 85)) || (likeMain(c) && realWords(c.item.content, 2) >= 1)) items.push({ ...c.item, review: likeMain(c) || c.strong ? (c.conf < 75 ? 'leitura incerta' : undefined) : c.item.review });
+    else drafts.push({ ...c.item, review: c.item.review ?? 'não parece letra do edit' });
+  }
+  // pedaços da mesma linha ao mesmo tempo (palavras lidas separadas): junta numa linha só
+  items.sort((p, q) => p.start - q.start || p.style.x - q.style.x);
+  const merged: TextItem[] = [];
+  for (const it of items) {
+    const m = merged.find((o) => Math.min(o.end, it.end) - Math.max(o.start, it.start) > 0.5 * Math.min(o.end - o.start, it.end - it.start) && Math.abs(o.style.y - it.style.y) < 0.025 && !o.content.includes('\n') && !it.content.includes('\n') && norm(o.content) !== norm(it.content) && !norm(o.content).includes(norm(it.content)) && !norm(it.content).includes(norm(o.content)));
+    if (m) { m.content = m.style.x <= it.style.x ? `${m.content} ${it.content}` : `${it.content} ${m.content}`; m.start = Math.min(m.start, it.start); m.end = Math.max(m.end, it.end); }
+    else merged.push({ ...it });
+  }
+  // o mesmo texto lido duas vezes ao mesmo tempo: fica um
+  const final = merged.filter((it, k) => !merged.some((o, j) => j !== k && Math.min(o.end, it.end) - Math.max(o.start, it.start) > 0.5 * (it.end - it.start) && norm(o.content).includes(norm(it.content)) && (norm(o.content) !== norm(it.content) || j < k)));
+  return { items: final, drafts, review: final.filter((x) => x.review).length };
+}
+
+/** Limpa erros comuns de leitura: barra no lugar de "I", pontos soltos, espaços. */
+function clean(t: string) {
+  return t.split('\n').map((l) => l.replace(/^[[\]|]\s?(?=\p{Ll})/u, 'I ').replace(/^\|\s/, 'I ').replace(/\s\|\s/g, ' I ').replace(/\s+[.,·•|]+$/g, '').replace(/^[.,·•|]+\s+/, '').replace(/\s{2,}/g, ' ').trim()).filter(Boolean).join('\n');
+}
+/** Quantas palavras de verdade (letras e vogal, tamanho mínimo). */
+function realWords(t: string, min = 3) {
+  return (t.match(/\p{L}+/gu) ?? []).filter((w) => w.length >= min && /[aeiouyáéíóúâêôãõàAEIOUYÁÉÍÓÚÂÊÔÃÕ]/.test(w) && !/^(.)\1+$/i.test(w)).length;
+}
+function hexRgb(r: number | string, g?: number, b?: number): [number, number, number] {
+  if (typeof r === 'number') return [r, g!, b!];
+  const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(r);
+  return m ? [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)] : [255, 255, 255];
 }
