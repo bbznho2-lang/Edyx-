@@ -3,7 +3,7 @@ import { useStore } from '../store';
 import { assignScenes, buildRecipe, cutsWithin, detectBeats, detectScenes, readClip, recipeFromBpm, refineCuts, scanVideo } from '../analysis/analyze';
 import { hasAI } from '../ai';
 import { readReferenceLocal } from '../analysis/reference';
-import { distribute, referenceFeatures, sceneFeatures } from '../analysis/match';
+import { buildCast, castRule, distribute, referenceFeatures, sceneFeatures } from '../analysis/match';
 import { referenceFps } from '../analysis/fps';
 import { applyBrief } from '../brief';
 import { readReferenceTexts } from '../analysis/text';
@@ -150,9 +150,21 @@ export function StartScreen() {
         const measured = await sceneFeatures(scenes, (p) => s.setProgress('Comparando as suas cenas com a referência…', 0.89 + p * 0.06), useFaces);
         alive();
         scenes.splice(0, scenes.length, ...measured);
-        recipe.slots = distribute(recipe.slots, scenes);
+        // quem aparece em cada corte e em cada cena (pelo rosto): corte com a personagem recebe cena com ela
+        if (useFaces) {
+          const cast = buildCast(recipe.slots, scenes);
+          recipe.slots = cast.slots;
+          scenes.splice(0, scenes.length, ...cast.scenes);
+          recipe.people = cast.people;
+        }
+        recipe.slots = distribute(recipe.slots, scenes, 'none', recipe);
         const weak = recipe.slots.filter((x) => x.mismatch).length;
-        matchNote = `Cada corte recebeu a cena mais parecida (tipo de plano, movimento e cor)${weak ? `. ${weak} corte(s) sem cena parecida, marcados com ! na timeline` : ''}.`;
+        const rule = castRule(recipe);
+        const sameCast = !!rule && [...rule.allowed].some((id) => recipe.people!.find((p) => p.id === id)?.inRef);
+        const what = !recipe.people?.length ? 'tipo de plano, movimento e cor' : sameCast ? 'mesmas pessoas, tipo de plano, movimento e cor' : 'tipo de plano, movimento e cor';
+        matchNote = `Cada corte recebeu a cena mais parecida (${what})`
+          + (recipe.people?.length && !sameCast && rule?.allowed.size ? '. Ninguém da referência aparece nos seus vídeos: usei a pessoa que mais aparece neles' : '')
+          + (weak ? `. ${weak} corte(s) sem cena parecida, marcados com ! na timeline` : '') + '.';
       } catch (e: any) {
         if (e?.message === 'cancelado') throw e;
         recipe.slots = assignScenes(recipe.slots, scenes);

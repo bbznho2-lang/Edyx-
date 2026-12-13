@@ -370,15 +370,36 @@ export async function detectScenes(clip: Clip, onProgress: (p: number) => void):
   });
   // cada cena vai da primeira amostra do plano novo até a última amostra antes do próximo corte:
   // assim nunca entra um quadro de outra cena, mesmo com a leitura acelerada
-  const cuts = cutsWithin(samples, 0.42, 0.6);
+  const cuts = cutsWithin(samples, 0.42, 0.5);
   const starts = [0, ...cuts.map((c) => c.t + 0.04)];
   const ends = [...cuts.map((c) => c.before - 0.04), clip.duration - 0.05];
   const scenes: Scene[] = [];
   for (let i = 0; i < starts.length; i++) {
     const start = starts[i], end = ends[i];
-    if (end - start < 0.6) continue;
+    if (end - start < 0.5) continue;
     const frames = samples.filter((s) => s.frame && s.t >= start && s.t < end).map((s) => s.frame!);
     scenes.push({ id: uid(), clipId: clip.id, start: +start.toFixed(3), end: +end.toFixed(3), thumb: frames[0] ?? clip.thumb, aiFrame: frames[0], frames, enabled: true });
+  }
+  // cena sem quadro guardado (o corte achado não bateu com a leitura rápida): pega um quadro agora,
+  // senão ela fica sem rosto e sem cor e não entra na escolha
+  const missing = scenes.filter((s) => !s.frames?.length);
+  if (missing.length) {
+    const v = await loadVideo(clip.url);
+    const k = 640 / Math.max(clip.width, clip.height);
+    const c = document.createElement('canvas');
+    c.width = Math.round(clip.width * k); c.height = Math.round(clip.height * k);
+    const ctx = c.getContext('2d')!;
+    for (const s of missing) {
+      const shots: string[] = [];
+      for (const at of [Math.min(s.start + 0.4, (s.start + s.end) / 2), Math.min(s.start + 1.6, s.end - 0.05)]) {
+        await seek(v, at);
+        ctx.drawImage(v, 0, 0, c.width, c.height);
+        shots.push(c.toDataURL('image/jpeg', 0.8));
+        if (s.end - s.start < 1.2) break;
+      }
+      s.frames = shots; s.thumb = shots[0]; s.aiFrame = shots[0];
+    }
+    v.removeAttribute('src');
   }
   return scenes;
 }

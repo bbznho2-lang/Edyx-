@@ -21,3 +21,7 @@ function App() {
 startAutosave();
 
 createRoot(document.getElementById('root')!).render(<App />);
+
+// para testes automáticos (não muda nada no app)
+import * as analysis from './analysis/analyze';
+if (typeof window !== 'undefined') (window as any).__edyxAnalysis = analysis;

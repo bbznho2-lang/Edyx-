@@ -78,7 +78,7 @@ export async function applyBrief(opts: { refFrames?: Sample[]; onProgress?: (lab
 
   // 3. regras que não precisam de IA
   const cur = useStore.getState();
-  let slots = distribute(cur.recipe.slots, cur.scenes, 'manual');
+  let slots = distribute(cur.recipe.slots, cur.scenes, 'manual', cur.recipe);
   if (r.speed) { slots = slots.map((s) => ({ ...s, speed: r.speed!, smooth: r.speed! < 1 ? true : s.smooth })); report.push(r.speed < 1 ? 'Slowed suave (0,5x com quadros misturados) em todos os cortes.' : 'Cortes acelerados (1,5x).'); }
   if (r.plain) { slots = slots.map((s) => ({ ...s, effect: 'none' })); report.push('Sem efeitos a mais: só os cortes e o ritmo da referência.'); }
   const grade = r.grade ?? cur.recipe.colorGrade;

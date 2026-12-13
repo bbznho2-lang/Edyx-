@@ -546,3 +546,10 @@ input[type='color'] { width: 40px; height: 34px; padding: 2px; border-radius: 8p
   .player-bar { grid-template-columns: auto auto 1fr; }
   .player-bar .time { white-space: nowrap; font-size: 12px; }
 }
+.people h3 { margin: 0 0 2px; font-size: 14px; }
+.people .hint { margin: 0 0 6px; }
+.people-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.person { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 4px; border-radius: 12px; border: 2px solid var(--border); background: var(--surface); opacity: 0.55; width: 84px; }
+.person img { width: 72px; height: 72px; border-radius: 9px; object-fit: cover; }
+.person span { font-size: 10px; color: var(--muted); text-align: center; line-height: 1.2; }
+.person.on { border-color: var(--accent); opacity: 1; }

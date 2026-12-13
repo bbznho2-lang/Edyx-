@@ -2,8 +2,13 @@
 // médio, aberto), mesma quantidade de movimento, brilho e cor parecidos e duração que cabe no corte.
 // Tudo medido no navegador, sem IA. Quando nenhuma cena parece, usa a mais próxima e marca o corte.
 import { assignScenes, loadVideo, seek } from './analyze';
-import { faceInfo } from './faces';
-import type { Look, Scene, ShotFeatures, Slot } from '../types';
+import { faceDistance, facesIn, type FaceHit } from './faces';
+import type { CastMember, Look, Recipe, Scene, ShotFeatures, Slot } from '../types';
+
+/** Rostos (com quem é) de cada corte da referência e de cada cena, guardados até montar o elenco. */
+const refHits: FaceHit[][] = [];
+const sceneHits = new Map<string, FaceHit[]>();
+const biggest = (hits: FaceHit[]) => hits.reduce<FaceHit | null>((a, b) => (!a || b.size > a.size ? b : a), null);
 
 const SW = 64, SH = 36;
 
@@ -39,6 +44,7 @@ export async function referenceFeatures(url: string, slots: Slot[], onProgress: 
   const bctx = big.getContext('2d')!;
   const out: ShotFeatures[] = [];
   let faces = useFaces;
+  refHits.length = 0;
   for (let k = 0; k < slots.length; k++) {
     const s = slots[k], d = s.end - s.start;
     // movimento medido em 1,2 s (como nas cenas); corte curto: no que der e proporcional
@@ -53,11 +59,16 @@ export async function referenceFeatures(url: string, slots: Slot[], onProgress: 
     await seek(v, s.start + d * 0.5);
     sctx.drawImage(v, 0, 0, SW, SH);
     const m = colorStats(sctx);
-    let fi = { size: 0, x: -1, y: -1 };
+    let hits: FaceHit[] = [];
     if (faces) {
-      bctx.drawImage(v, 0, 0, big.width, big.height);
-      try { fi = await faceInfo(big); } catch { faces = false; } // sem os modelos de rosto: compara só o resto
+      try {
+        bctx.drawImage(v, 0, 0, big.width, big.height);
+        hits = await facesIn(big);
+        if (!hits.length && d > 0.5) { await seek(v, s.start + d * 0.3); bctx.drawImage(v, 0, 0, big.width, big.height); hits = await facesIn(big); }
+      } catch { faces = false; } // sem os modelos de rosto: compara só o resto
     }
+    refHits[k] = hits;
+    const fi = biggest(hits) ?? { size: 0, x: -1, y: -1 };
     out.push({ face: fi.size, fx: fi.x, fy: fi.y, faceOk: faces, motion: Math.min(1, motionOf(a, b.px) * Math.sqrt(1.2 / Math.max(0.1, iv))), bright: m.bright, sat: m.sat, warm: m.warm, con: m.con });
     onProgress((k + 1) / slots.length);
   }
@@ -79,10 +90,15 @@ export async function sceneFeatures(scenes: Scene[], onProgress: (p: number) => 
     const a = colorStats(sctx);
     let motion = -1; // cena curta (só 1 quadro guardado): movimento desconhecido
     if (imgs[1]) { sctx.drawImage(imgs[1], 0, 0, SW, SH); motion = motionOf(a.px, colorStats(sctx).px); }
-    let fi = { size: 0, x: -1, y: -1 };
+    let hits: FaceHit[] = [];
     if (faces) {
-      try { fi = await faceInfo(imgs[0]); } catch { faces = false; } // 1 quadro por cena: metade do tempo
+      try {
+        hits = await facesIn(imgs[0]);
+        if (!hits.length && imgs[1]) hits = await facesIn(imgs[1]); // virou de costas no começo: tenta o 2º quadro
+      } catch { faces = false; }
     }
+    sceneHits.set(sc.id, hits);
+    const fi = biggest(hits) ?? { size: 0, x: -1, y: -1 };
     out.push({ ...sc, features: { face: fi.size, fx: fi.x, fy: fi.y, faceOk: faces, motion, bright: a.bright, sat: a.sat, warm: a.warm, con: a.con } });
     onProgress((k + 1) / scenes.length);
   }
@@ -124,8 +140,14 @@ export function mismatchReason(r: ShotFeatures, s: ShotFeatures): string {
  * cena enquanto houver cena livre. `keepManual` mantém os cortes em que a pessoa escolheu a cena.
  */
 export type Keep = 'none' | 'manual' | 'assigned';
-export function matchScenesToReference(slots: Slot[], scenes: Scene[], keep: Keep = 'none'): Slot[] {
-  const pool = scenes.filter((s) => s.enabled && s.features);
+export function matchScenesToReference(slots: Slot[], scenes: Scene[], keep: Keep = 'none', cast?: Pick<Recipe, 'people' | 'cast'>): Slot[] {
+  const rule = cast ? castRule(cast) : null;
+  let pool = scenes.filter((s) => s.enabled && s.features);
+  // cenas com quem não está no edit ficam de fora (se sobrar cena suficiente)
+  if (rule && rule.allowed.size) {
+    const clean = pool.filter((p) => !(p.features!.people ?? []).some((id) => !rule.allowed.has(id)));
+    if (clean.length >= Math.min(4, slots.length)) pool = clean;
+  }
   if (!pool.length || slots.some((s) => !s.refFeat)) return slots;
   const result = slots.map((s) => ({ ...s }));
   const kept = (s: Slot) => !!s.sceneId && (keep === 'assigned' || (keep === 'manual' && !!s.manual)) && pool.some((p) => p.id === s.sceneId);
@@ -140,7 +162,7 @@ export function matchScenesToReference(slots: Slot[], scenes: Scene[], keep: Kee
       const sl = result[i], need = sl.end - sl.start;
       for (let j = 0; j < free.length; j++) {
         const sc = free[j], len = sc.end - sc.start;
-        const cost = shotDistance(sl.refFeat!, sc.features!) + (len < need ? Math.min(1.5, (need - len) / need * 1.5) : 0);
+        const cost = shotDistance(sl.refFeat!, sc.features!) + castCost(rule, sl.refFeat!, sc.features!) + (len < need ? Math.min(1.5, (need - len) / need * 1.5) : 0);
         if (cost < best.cost) best = { i, j, cost };
       }
     }
@@ -149,7 +171,7 @@ export function matchScenesToReference(slots: Slot[], scenes: Scene[], keep: Kee
     const offset = len > need ? sc.start + (len - need) / 2 : sc.start;
     result[best.i] = {
       ...sl, clipId: sc.clipId, sceneId: sc.id, clipOffset: +offset.toFixed(3), clipEnd: sc.end,
-      mismatch: best.cost > 1.1 ? mismatchReason(sl.refFeat!, sc.features!) : undefined,
+      mismatch: best.cost > 1.1 ? (castCost(rule, sl.refFeat!, sc.features!) >= 1.6 ? 'sem a mesma pessoa da referência' : mismatchReason(sl.refFeat!, sc.features!)) : undefined,
       look: lookFor(sl.refFeat!, sc.features!),
     };
     used.add(sc.id);
@@ -159,9 +181,9 @@ export function matchScenesToReference(slots: Slot[], scenes: Scene[], keep: Kee
 }
 
 /** Distribui as cenas: pela semelhança com a referência quando já dá pra comparar; senão, em ordem. */
-export function distribute(slots: Slot[], scenes: Scene[], keep: Keep = 'none'): Slot[] {
+export function distribute(slots: Slot[], scenes: Scene[], keep: Keep = 'none', cast?: Pick<Recipe, 'people' | 'cast'>): Slot[] {
   const canMatch = slots.length > 0 && slots.every((s) => s.refFeat) && scenes.some((s) => s.enabled && s.features);
-  if (canMatch) return matchScenesToReference(slots, scenes, keep);
+  if (canMatch) return matchScenesToReference(slots, scenes, keep, cast);
   const base = keep === 'none' ? slots.map((s) => ({ ...s, sceneId: undefined })) : keep === 'manual' ? slots.map((s) => (s.manual ? s : { ...s, sceneId: undefined })) : slots;
   return assignScenes(base, scenes, keep !== 'none').map((s) => ({ ...s, mismatch: undefined }));
 }
@@ -173,9 +195,109 @@ export function distribute(slots: Slot[], scenes: Scene[], keep: Keep = 'none'):
 export function lookFor(r: ShotFeatures, s: ShotFeatures): Look {
   const cl = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
   return {
-    bright: +cl((r.bright + 0.03) / (s.bright + 0.03), 0.7, 1.45).toFixed(3),
-    contrast: +cl(r.con && s.con ? (r.con + 0.02) / (s.con + 0.02) : 1, 0.75, 1.4).toFixed(3),
-    saturate: +cl((r.sat + 0.03) / (s.sat + 0.03), 0.3, 1.7).toFixed(3),
-    warm: +cl(r.warm - s.warm, -0.25, 0.25).toFixed(3),
+    bright: +cl((r.bright + 0.03) / (s.bright + 0.03), 0.88, 1.18).toFixed(3),
+    contrast: +cl(r.con && s.con ? (r.con + 0.02) / (s.con + 0.02) : 1, 0.92, 1.12).toFixed(3),
+    saturate: +cl((r.sat + 0.03) / (s.sat + 0.03), 0.8, 1.25).toFixed(3),
+    warm: +cl(r.warm - s.warm, -0.1, 0.1).toFixed(3),
   };
+}
+
+/**
+ * Elenco: junta os rostos da referência e das cenas por pessoa (mesmo rosto = distância < 0,47; grupos parecidos juntam depois) e marca em cada
+ * corte e cada cena quem aparece. Assim o corte com a ruiva recebe uma cena com a ruiva, e cena com outra
+ * pessoa que não está no edit fica de fora.
+ */
+export function buildCast(slots: Slot[], scenes: Scene[]): { slots: Slot[]; scenes: Scene[]; people: CastMember[] } {
+  type G = { id: number; sum: number[]; n: number; crop: string; cropSize: number; inRef: Set<number>; inScenes: Set<string> };
+  const groups: G[] = [];
+  const mean = (g: G) => g.sum.map((v) => v / g.n);
+  const place = (h: FaceHit): G => {
+    let best: G | null = null, bd = Infinity;
+    for (const g of groups) { const dd = faceDistance(mean(g), h.d); if (dd < bd) { bd = dd; best = g; } }
+    if (best && bd < 0.47) {
+      best.sum = best.sum.map((v, i) => v + h.d[i]); best.n++;
+      if (h.size > best.cropSize) { best.crop = h.crop; best.cropSize = h.size; }
+      return best;
+    }
+    const g: G = { id: groups.length + 1, sum: h.d.slice(), n: 1, crop: h.crop, cropSize: h.size, inRef: new Set(), inScenes: new Set() };
+    groups.push(g);
+    return g;
+  };
+  const refPeople = slots.map((_s, k) => [...new Set((refHits[k] ?? []).map((h) => { const g = place(h); g.inRef.add(k); return g.id; }))]);
+  const scPeople = new Map<string, number[]>();
+  for (const sc of scenes) {
+    const hits = sceneHits.get(sc.id);
+    if (!hits) continue;
+    scPeople.set(sc.id, [...new Set(hits.map((h) => { const g = place(h); g.inScenes.add(sc.id); return g.id; }))]);
+  }
+  // a mesma pessoa em luz ou ângulo diferente às vezes vira 2 grupos: junta grupos com rosto médio bem parecido
+  const merged = new Map<number, number>(); // id → id que ficou
+  for (let changed = true; changed;) {
+    changed = false;
+    const live = groups.filter((g) => !merged.has(g.id));
+    let pair: [G, G] | null = null, bd = 0.48;
+    for (let i = 0; i < live.length; i++) for (let j = i + 1; j < live.length; j++) {
+      const dd = faceDistance(mean(live[i]), mean(live[j]));
+      if (dd < bd) { bd = dd; pair = [live[i], live[j]]; }
+    }
+    if (pair) {
+      const [a, b] = pair;
+      a.sum = a.sum.map((v, i) => v + b.sum[i]); a.n += b.n;
+      if (b.cropSize > a.cropSize) { a.crop = b.crop; a.cropSize = b.cropSize; }
+      b.inRef.forEach((k) => a.inRef.add(k)); b.inScenes.forEach((k) => a.inScenes.add(k));
+      merged.set(b.id, a.id);
+      changed = true;
+    }
+  }
+  const root = (id: number): number => (merged.has(id) ? root(merged.get(id)!) : id);
+  const fix = (ids: number[]) => [...new Set(ids.map(root))];
+  refPeople.forEach((ids, k) => { refPeople[k] = fix(ids); });
+  scPeople.forEach((ids, k) => scPeople.set(k, fix(ids)));
+  const people: CastMember[] = groups
+    .filter((g) => !merged.has(g.id))
+    .filter((g) => g.inRef.size + g.inScenes.size >= (g.inRef.size ? 1 : 2)) // rosto que aparece uma vez só nos vídeos: figurante
+    .map((g) => ({ id: g.id, crop: g.crop, inRef: g.inRef.size, inScenes: g.inScenes.size, d: mean(g).map((v) => +v.toFixed(4)) }))
+    .sort((a, b) => b.inRef - a.inRef || b.inScenes - a.inScenes);
+  return {
+    slots: slots.map((s, k) => (s.refFeat ? { ...s, refFeat: { ...s.refFeat, people: refPeople[k] } } : s)),
+    scenes: scenes.map((sc) => (sc.features && scPeople.has(sc.id) ? { ...sc, features: { ...sc.features, people: scPeople.get(sc.id) } } : sc)),
+    people,
+  };
+}
+
+/**
+ * Quem pode aparecer: o que a pessoa escolheu (`recipe.cast`) ou, sem escolha, o elenco da referência que existe
+ * nos vídeos. Se ninguém da referência está nos vídeos (outro personagem, mesmo estilo), a pessoa que mais aparece
+ * nos vídeos faz o papel de quem mais aparece na referência.
+ */
+export function castRule(recipe: Pick<Recipe, 'people' | 'cast'>) {
+  const people = recipe.people ?? [];
+  if (!people.length) return null;
+  const chosen = recipe.cast?.length ? recipe.cast : null;
+  const inBoth = people.filter((p) => p.inRef && p.inScenes);
+  const allowed = new Set(chosen ?? (inBoth.length ? inBoth.map((p) => p.id) : []));
+  // personagem da referência que não está nos vídeos → o principal dos vídeos
+  const stand = new Map<number, number>();
+  if (!chosen && !inBoth.length) {
+    const lead = people.filter((p) => p.inScenes).sort((a, b) => b.inScenes - a.inScenes)[0];
+    const refLead = people.filter((p) => p.inRef).sort((a, b) => b.inRef - a.inRef)[0];
+    if (lead) { allowed.add(lead.id); if (refLead) stand.set(refLead.id, lead.id); }
+  }
+  if (chosen) {
+    // escolhido à mão: quem da referência não foi escolhido é substituído pelo 1º escolhido
+    const first = chosen[0];
+    for (const p of people) if (p.inRef && !allowed.has(p.id)) stand.set(p.id, first);
+  }
+  return { allowed, stand };
+}
+
+/** Custo extra de pessoas: cena com quem não pode aparecer, ou sem quem o corte da referência mostra. */
+function castCost(rule: ReturnType<typeof castRule>, r: ShotFeatures, s: ShotFeatures) {
+  if (!rule) return 0;
+  const want = (r.people ?? []).map((id) => rule.stand.get(id) ?? id).filter((id) => rule.allowed.has(id));
+  const has = s.people ?? [];
+  let c = 0;
+  for (const id of has) if (!rule.allowed.has(id)) c += 3; // outra pessoa: praticamente fora
+  for (const id of want) if (!has.includes(id)) c += 1.6;  // falta quem está no corte
+  return c;
 }

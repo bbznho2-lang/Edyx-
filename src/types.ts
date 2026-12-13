@@ -102,6 +102,10 @@ export type Recipe = {
   fps?: number;
   /** aplicar a cor de cada plano da referência nos cortes (padrão: sim) */
   matchColor?: boolean;
+  /** personagens achados na referência e nos vídeos (rosto), pra cada corte usar cena com as mesmas pessoas */
+  people?: CastMember[];
+  /** quem pode aparecer no edit (ids); vazio/ausente = o elenco da referência */
+  cast?: number[];
   /** leituras da referência que ficaram de fora (pareciam não ser texto do edit): a pessoa adiciona se quiser */
   textDrafts?: TextItem[];
   /** volume da trilha, 0 a 2 (1 = original) */
@@ -130,9 +134,14 @@ export type ShotFeatures = {
   fx?: number; fy?: number;
   /** contraste (desvio do brilho) */
   con?: number;
+  /** quem aparece (ids de `recipe.people`) */
+  people?: number[];
 };
 
 /** Correção de cor de um corte pra ficar com a cor do plano da referência (filtros do canvas). */
+/** Uma pessoa reconhecida pelo rosto: recorte, quantas vezes aparece na referência e nas cenas, e o rosto médio. */
+export type CastMember = { id: number; crop: string; inRef: number; inScenes: number; d: number[] };
+
 export type Look = { bright: number; contrast: number; saturate: number; warm: number };
 
 /** Um trecho contínuo de um vídeo de origem, entre dois cortes. */

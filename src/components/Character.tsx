@@ -45,7 +45,7 @@ export function CharacterBox() {
       if (!hit.size) { setMsg('Não achei esse rosto em nenhuma cena. Diminua o rigor ou escolha outro exemplo dele, de frente.'); setBusy(''); return; }
       const next = st.scenes.map((s) => ({ ...s, enabled: hit.has(s.id) }));
       useStore.setState({ scenes: next });
-      st.commit((r) => ({ ...r, slots: distribute(r.slots, next, 'manual') }));
+      st.commit((r) => ({ ...r, slots: distribute(r.slots, next, 'manual', r) }));
       setMsg(`${hit.size} de ${st.scenes.length} cenas têm ${st.people.length > 1 ? (mode === 'all' ? 'os personagens juntos' : 'algum dos personagens') : 'esse personagem'}. O edit foi montado só com elas.`);
     } catch {
       setMsg('Não consegui carregar o reconhecimento de rosto neste navegador. Tente no Chrome ou no Edge.');

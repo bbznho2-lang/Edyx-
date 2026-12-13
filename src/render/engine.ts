@@ -454,7 +454,7 @@ export class Engine {
 
     const filters = [GRADE[recipe.colorGrade]];
     // cor do plano da referência nesse corte
-    const lk = recipe.matchColor !== false ? slot.look : undefined;
+    const lk = recipe.matchColor === true ? slot.look : undefined; // só se a pessoa ligar: a cor da cena fica como é
     if (lk) {
       filters.push(`brightness(${lk.bright}) contrast(${lk.contrast}) saturate(${lk.saturate})`);
       if (lk.warm > 0.02) filters.push(`sepia(${Math.min(0.45, lk.warm * 1.6).toFixed(3)})`);

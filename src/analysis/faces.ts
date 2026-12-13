@@ -37,7 +37,7 @@ function loadImg(src: string): Promise<HTMLImageElement> {
 }
 
 /** Recorta o rosto (com folga) pra mostrar na tela. */
-function cropFace(img: HTMLImageElement, box: { x: number; y: number; width: number; height: number }) {
+function cropFace(img: HTMLImageElement | HTMLCanvasElement, box: { x: number; y: number; width: number; height: number }) {
   const c = document.createElement('canvas');
   c.width = 96; c.height = 96;
   const pad = box.width * 0.35;
@@ -110,3 +110,38 @@ export async function faceInfo(img: HTMLImageElement | HTMLCanvasElement): Promi
   if (!best) return { size: 0, x: -1, y: -1 };
   return { size: best.box.height / h, x: (best.box.x + best.box.width / 2) / w, y: (best.box.y + best.box.height / 2) / h };
 }
+
+/** Um rosto achado num quadro: quem é (descritor), tamanho e lugar no quadro, e o recorte pra mostrar. */
+export type FaceHit = { d: number[]; size: number; x: number; y: number; crop: string };
+
+/**
+ * Todos os rostos de um quadro, com descritor (pra saber quem é). Cena escura (carro à noite, contraluz):
+ * se não achar nada, tenta de novo com o quadro clareado.
+ */
+export async function facesIn(img: HTMLImageElement | HTMLCanvasElement): Promise<FaceHit[]> {
+  await loadFaceModels();
+  const w = (img as HTMLImageElement).naturalWidth || img.width;
+  const h = (img as HTMLImageElement).naturalHeight || img.height;
+  const opts = new api.SsdMobilenetv1Options({ minConfidence: 0.4, maxResults: 5 });
+  const read = async (src: HTMLImageElement | HTMLCanvasElement) => {
+    const found = await api.detectAllFaces(src, opts).withFaceLandmarks().withFaceDescriptors();
+    return found
+      .filter((f: any) => f.detection.box.height / h > 0.05)
+      .map((f: any) => {
+        const b = f.detection.box;
+        return { d: Array.from(f.descriptor as Float32Array, (v) => +v.toFixed(4)), size: b.height / h, x: (b.x + b.width / 2) / w, y: (b.y + b.height / 2) / h, crop: cropFace(src as any, b) } as FaceHit;
+      });
+  };
+  let hits = await read(img);
+  if (!hits.length) {
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    const ctx = c.getContext('2d')!;
+    ctx.filter = 'brightness(2.2) contrast(1.15)';
+    ctx.drawImage(img, 0, 0, w, h);
+    hits = await read(c);
+  }
+  return hits;
+}
+
+export const faceDistance = (a: ArrayLike<number>, b: ArrayLike<number>) => dist(a, b);

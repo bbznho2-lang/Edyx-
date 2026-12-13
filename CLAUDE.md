@@ -80,8 +80,14 @@ Web app (PWA no futuro) em português do Brasil, com público global. Fluxo:
   O botão Comparar também existe no player do editor. O canvas fica sempre no mesmo pai (o Engine guarda a ref).
 - Quadros por segundo da referência (src/analysis/fps.ts, Mediabunny `computePacketStats`): vai pra `recipe.fps`,
   os cortes grudam na grade de quadros e o export sai nesse fps.
+- Elenco (buildCast em match.ts): rostos com descritor (`facesIn`, refaz clareando se a cena for escura) em
+  1–2 quadros de cada corte da referência e de cada cena; agrupa por pessoa (atribui < 0,47, junta grupos < 0,48)
+  e grava `refFeat.people` / `features.people` e `recipe.people`. `castRule`: pode aparecer quem está na
+  referência e nos vídeos (ou `recipe.cast`, escolhido na tela de resultado); se ninguém da referência está nos
+  vídeos, a pessoa que mais aparece nos vídeos faz o papel da principal. Cena com outra pessoa sai da escolha.
+  Sempre passar o recipe como 4º argumento de `distribute`.
 - Cor por corte: `slot.look` (brilho/contraste/saturação/temperatura) leva a cena pra cor do corte da referência
-  (`lookFor` em match.ts); `recipe.matchColor === false` desliga. Posição do rosto (`faceInfo`) entra no casamento.
+  (`lookFor` em match.ts, limites suaves); só vale com `recipe.matchColor === true` (desligado por padrão: escurecia). Posição do rosto (`faceInfo`) entra no casamento.
 
 ## Projetos e celular
 - Projetos salvos sozinhos (src/projects.ts): edit no IndexedDB ('edyx' → projects), vídeos no OPFS

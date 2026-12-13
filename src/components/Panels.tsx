@@ -54,12 +54,12 @@ export function ScenesPanel() {
     }
     setBusy('');
     const st = useStore.getState();
-    st.commit((r) => ({ ...r, slots: distribute(r.slots, st.scenes, 'assigned') }));
+    st.commit((r) => ({ ...r, slots: distribute(r.slots, st.scenes, 'assigned', r) }));
   }
 
   function redistribute() {
     const st = useStore.getState();
-    st.commit((r) => ({ ...r, slots: distribute(r.slots, st.scenes, 'manual') }));
+    st.commit((r) => ({ ...r, slots: distribute(r.slots, st.scenes, 'manual', r) }));
   }
 
   /** Toque numa cena: vai pro corte selecionado ou, sem seleção, pro corte onde a agulha está. */
@@ -86,7 +86,7 @@ export function ScenesPanel() {
     const now = useStore.getState();
     const sc = now.scenes.find((x) => x.id === sceneId);
     if (sc && !sc.enabled && now.recipe.slots.some((x) => x.sceneId === sceneId)) {
-      now.commit((r) => ({ ...r, slots: distribute(r.slots.map((x) => (x.sceneId === sceneId ? { ...x, sceneId: undefined, manual: false } : x)), now.scenes, 'assigned') }));
+      now.commit((r) => ({ ...r, slots: distribute(r.slots.map((x) => (x.sceneId === sceneId ? { ...x, sceneId: undefined, manual: false } : x)), now.scenes, 'assigned', r) }));
     }
   }
 

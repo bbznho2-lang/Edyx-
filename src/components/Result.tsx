@@ -9,6 +9,7 @@ import { goHome } from './Editor';
 import { seekTo } from '../render/engineRef';
 import { TRANSITIONS, EFFECTS } from '../render/fx';
 import { IconExport } from './Icons';
+import { castRule, distribute } from '../analysis/match';
 
 const ts = (t: number) => {
   const m = Math.floor(t / 60), s = t - m * 60;
@@ -73,9 +74,10 @@ export function Result() {
             <li><b>{texts.length}</b> textos com tempo e estilo</li>
             <li><b>{totalDuration(recipe).toFixed(2)} s</b> com a música da referência</li>
           </ul>
+          <People />
           <label className="switch">
-            <input type="checkbox" checked={recipe.matchColor !== false} onChange={(e) => useStore.getState().commit((r) => ({ ...r, matchColor: e.target.checked }))} />
-            <span>Cor de cada corte igual à da referência</span>
+            <input type="checkbox" checked={recipe.matchColor === true} onChange={(e) => useStore.getState().commit((r) => ({ ...r, matchColor: e.target.checked }))} />
+            <span>Puxar a cor de cada corte pra cor da referência (suave)</span>
           </label>
 
           {(mismatch.length > 0 || review.length > 0 || empty > 0 || drafts > 0) && (
@@ -114,6 +116,40 @@ export function Result() {
         <button className="btn primary" onClick={() => { useStore.getState().setPlaying(false); setExporting(true); }}>Exportar</button>
       </nav>
       {exporting && <ExportModal onClose={() => setExporting(false)} />}
+    </div>
+  );
+}
+
+/** Quem aparece no edit: as pessoas achadas pelo rosto. Tocar liga/desliga; as cenas são escolhidas de novo. */
+function People() {
+  const recipe = useStore((s) => s.recipe);
+  const people = (recipe.people ?? []).filter((p) => p.inScenes > 0);
+  if (!people.length) return null;
+  const rule = castRule(recipe);
+  const on = (id: number) => !!rule?.allowed.has(id);
+  function toggle(id: number) {
+    const st = useStore.getState();
+    const cur = [...(castRule(st.recipe)?.allowed ?? [])];
+    const next = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id];
+    if (!next.length) return; // alguém precisa aparecer
+    st.commit((r) => {
+      const withCast = { ...r, cast: next };
+      return { ...withCast, slots: distribute(r.slots, st.scenes, 'manual', withCast) };
+    });
+  }
+  return (
+    <div className="people">
+      <h3>Quem aparece no edit</h3>
+      <p className="hint">Achados pelo rosto. Só entram cenas com quem está marcado; toque pra trocar.</p>
+      <div className="people-row">
+        {people.slice(0, 12).map((p) => (
+          <button key={p.id} className={`person${on(p.id) ? ' on' : ''}`} aria-pressed={on(p.id)} onClick={() => toggle(p.id)}
+            title={`${p.inRef ? `na referência em ${p.inRef} corte(s)` : 'não está na referência'} · em ${p.inScenes} cena(s)`}>
+            <img src={p.crop} alt="" />
+            <span>{p.inRef ? `ref ${p.inRef}` : 'só nos vídeos'} · {p.inScenes} cenas</span>
+          </button>
+        ))}
+      </div>
     </div>
   );
 }
