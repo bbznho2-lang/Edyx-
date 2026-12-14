@@ -95,6 +95,22 @@ Web app (PWA no futuro) em português do Brasil, com público global. Fluxo:
   zoom andando e `look` com `exact` (cor medida no mesmo quadro; vale sem ligar a opção). Aceita só correlação
   ≥ 0,75 (plano igual dá 0,85+). Corte curto (< 0,25 s de vídeo) usa a velocidade mediana dos cortes longos.
   Corte achado ganha `slot.aligned` e `manual`, e o `distribute` nunca troca (nem pela regra de elenco).
+- Overlays medidos (src/analysis/overlayDetect.ts, só em cortes achados): referência x mesmo quadro do original
+  recortado igual (`cropLike`), cor igualada por canal (ganho+deslocamento, 2 passadas sem o que destoa). Sobra
+  larga e clara → light leak quente/frio (ou glow se acompanha o claro da imagem e está no meio); borda escurecida
+  em relação ao meio (razão contra o original igualado) → vinheta; faixas pretas uniformes → letterbox; pontinhos
+  claros que são pico na referência e caem em lugar liso do original → brilhos/brasas/poeira na luz (faixa com
+  5+ manchas = letra, fica fora); riscos verticais → poeira e riscos. Grão: `grainLevel` em 2 quadros seguidos
+  (quarto mais baixo dos blocos), comparado com o original. `overlaysFromSlots` junta cortes seguidos (atravessa
+  corte não achado entre dois iguais, descarta corte único curto) em `recipe.overlays` com opacidade da força.
+- Na comparação dos cortes só o miolo conta (`maskOf`: elipse de 88%), pra leak/vinheta não atrapalhar.
+- Efeito/transição: `applyToCut` (Panels) aplica no corte selecionado ou no da agulha, fecha a gaveta no celular
+  (evento `edyx:close-sheet`) e toca só aquele corte (`previewSpan`) pra pessoa ver.
+- Texto no vídeo: `TextLayer` (Preview) mostra uma caixa por texto visível (vídeo parado), medida por `textBox`
+  (engine). Tocar escolhe; arrastar move (gruda no meio com linha guia); bolinha do canto muda o tamanho; lápis ou
+  toque duplo escreve direto; ✕ apaga. Tocar fora só tira a seleção. Painel de texto: estilos prontos, lugar
+  (em cima/meio/embaixo), tamanho, cor, animação; o resto em "Mais opções".
+- Aviso (Notice) numa linha só ("ver tudo" abre), pra não cobrir o vídeo.
 - Cor por corte: `slot.look` (brilho/contraste/saturação/temperatura) leva a cena pra cor do corte da referência
   (`lookFor` em match.ts, limites suaves); só vale com `recipe.matchColor === true` (desligado por padrão: escurecia). A cor medida (`look.exact`) vale sempre, menos com `matchColor === false`. Posição do rosto (`faceInfo`) entra no casamento.
 

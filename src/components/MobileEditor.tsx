@@ -35,6 +35,12 @@ export function MobileEditor() {
   const selOv = useStore((s) => s.selectedOverlayId);
   const selTx = useStore((s) => s.selectedTextId);
   const [sheet, setSheet] = useState<SheetId>();
+  // efeito/transição aplicado: fecha a gaveta pra pessoa ver o corte tocando
+  useEffect(() => {
+    const close = () => setSheet(undefined);
+    window.addEventListener('edyx:close-sheet', close);
+    return () => window.removeEventListener('edyx:close-sheet', close);
+  }, []);
   const [exporting, setExporting] = useState(false);
 
   // gaveta fecha ao trocar de seleção pra não mostrar ajuste de outro item

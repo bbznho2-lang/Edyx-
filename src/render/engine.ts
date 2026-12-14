@@ -717,6 +717,25 @@ export class Engine {
 }
 
 /** Desenha um texto com o estilo dele (fonte, contorno, sombra, caixa, giro) e a animação de entrada. */
+let measureCtx: CanvasRenderingContext2D | null = null;
+/**
+ * Caixa do texto em fração do quadro (centro, largura, altura e giro), igual ao que `drawText` desenha:
+ * é o que a camada de edição do player usa pra mostrar a moldura e pegar o toque.
+ */
+export function textBox(item: TextItem, W: number, H: number) {
+  const st = item.style;
+  const shown = st.upper ? item.content.toUpperCase() : item.content;
+  const size = st.size * H;
+  measureCtx ??= document.createElement('canvas').getContext('2d');
+  const ctx = measureCtx!;
+  ctx.font = `${st.weight} ${Math.round(size)}px "${st.font}", Sora, sans-serif`;
+  const lines = shown.split('\n');
+  const w = Math.max(size, ...lines.map((l) => ctx.measureText(l).width)) + size * 0.4;
+  const h = size * 1.2 * lines.length + size * 0.2;
+  const cx = st.align === 'left' ? st.x * W + w / 2 - size * 0.2 : st.align === 'right' ? st.x * W - w / 2 + size * 0.2 : st.x * W;
+  return { cx: cx / W, cy: st.y, w: w / W, h: h / H, rot: st.rotation };
+}
+
 export function drawText(ctx: CanvasRenderingContext2D, item: TextItem, local: number, dur: number, W: number, H: number) {
   const st = item.style;
   let shown = st.upper ? item.content.toUpperCase() : item.content;

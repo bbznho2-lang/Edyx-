@@ -10,6 +10,7 @@ import { seekTo } from '../render/engineRef';
 import { TRANSITIONS, EFFECTS } from '../render/fx';
 import { IconExport } from './Icons';
 import { castRule, distribute } from '../analysis/match';
+import { overlayById } from '../render/overlays';
 
 const ts = (t: number) => {
   const m = Math.floor(t / 60), s = t - m * 60;
@@ -37,6 +38,7 @@ export function Result() {
   const drafts = recipe.textDrafts?.length ?? 0;
   const empty = slots.filter((s) => !s.clipId).length;
   const aligned = slots.filter((s) => s.aligned).length;
+  const ovNames = [...new Set((recipe.overlays ?? []).map((o) => overlayById(o.overlayId)?.name ?? o.overlayId))];
   const clipName = (id?: string) => useStore.getState().clips.find((c) => c.id === id)?.name ?? 'vídeo';
   const notFound = aligned ? slots.map((s, i) => ({ s, i })).filter((x) => !x.s.aligned && x.s.clipId) : [];
 
@@ -53,6 +55,7 @@ export function Result() {
       + (s.look?.exact ? ' · cor da referência' : '')
       + (s.effect !== 'none' ? ` · ${eName(s.effect)}` : '') })),
     ...slots.filter((s, i) => i < slots.length - 1 && s.transitionOut !== 'cut').map((s) => ({ t: s.end, what: `Transição: ${tName(s.transitionOut)}` })),
+    ...(recipe.overlays ?? []).map((o) => ({ t: o.start, what: `Overlay ${overlayById(o.overlayId)?.name ?? o.overlayId} até ${ts(o.end)} (${Math.round(o.opacity * 100)}%)` })),
     ...texts.map((t) => ({ t: t.start, what: `Texto “${t.content.replace(/\n/g, ' ')}” até ${ts(t.end)}` })),
   ].sort((a, b) => a.t - b.t);
 
@@ -82,6 +85,7 @@ export function Result() {
             <li><b>{trans}</b> transições copiadas</li>
             <li><b>{slow}</b> trechos em slowed (liso)</li>
             <li><b>{fx}</b> cortes com efeito</li>
+            {ovNames.length > 0 && <li><b>{recipe.overlays.length}</b> overlay(s) medido(s) por cima da imagem: {ovNames.join(', ')}</li>}
             <li><b>{texts.length}</b> textos com tempo e estilo</li>
             <li><b>{totalDuration(recipe).toFixed(2)} s</b> com a música da referência</li>
           </ul>

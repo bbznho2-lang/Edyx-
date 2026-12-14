@@ -246,22 +246,61 @@ export function OverlaysPanel() {
 }
 
 /* ---------------- Efeitos ---------------- */
+/**
+ * Aplica no corte selecionado ou, sem seleção, no corte que está na agulha (e seleciona). Depois toca só esse
+ * corte uma vez, pra pessoa ver o efeito na hora (com o vídeo parado, zoom, tremor e afins não aparecem).
+ */
+export function applyToCut(patch: Partial<import('../types').Slot>, show: 'cut' | 'end' = 'cut') {
+  const st = useStore.getState();
+  const id = st.selectedSlotId ?? st.recipe.slots[slotAt(st.recipe, st.time)]?.id;
+  const slot = st.recipe.slots.find((x) => x.id === id);
+  if (!slot) return;
+  st.updateSlot(slot.id, patch);
+  st.select(slot.id);
+  window.dispatchEvent(new Event('edyx:close-sheet'));
+  previewSpan(show === 'end' ? Math.max(slot.start, slot.end - 0.8) : slot.start, show === 'end' ? Math.min(slot.end + 0.8, slot.end + 0.8) : slot.end);
+}
+
+let stopPreview: (() => void) | null = null;
+/** Toca de `from` até `to` e para (prévia de efeito/transição). Qualquer pausa da pessoa cancela. */
+export function previewSpan(from: number, to: number) {
+  stopPreview?.();
+  const st = useStore.getState();
+  st.setPlaying(false);
+  seekTo(from + 0.001);
+  setTimeout(() => {
+    useStore.getState().setPlaying(true);
+    const un = useStore.subscribe((s) => {
+      if (!s.playing) { un(); stopPreview = null; return; }
+      if (s.time >= to - 0.02) { un(); stopPreview = null; s.setPlaying(false); }
+    });
+    stopPreview = () => { un(); stopPreview = null; };
+  }, 80);
+}
+
 export function EffectsPanel() {
   const sel = useStore((s) => s.selectedSlotId);
   const slot = useStore((s) => s.recipe.slots.find((x) => x.id === s.selectedSlotId));
-  const set = (patch: any) => sel && useStore.getState().updateSlot(sel, patch);
   return (
     <>
       <Head title="Efeitos" />
       <div className="panel-body">
-        <p className="hint">{sel ? 'Clique pra aplicar no corte selecionado, ou arraste até qualquer corte.' : 'Arraste um efeito até um corte da timeline, ou selecione um corte e clique.'}</p>
+        <p className="hint">Toque num efeito: ele entra {sel ? 'no corte selecionado' : 'no corte que está na agulha'} e o corte toca pra você ver. Também dá pra arrastar até um corte.</p>
+        {slot && slot.effect !== 'none' && (
+          <div className="row" style={{ gap: 8, alignItems: 'center' }}>
+            <label htmlFor="fx-int" className="lbl" style={{ margin: 0 }}>Força</label>
+            <input id="fx-int" type="range" min={0.3} max={2} step={0.1} value={slot.intensity} onChange={(e) => sel && useStore.getState().updateSlot(sel, { intensity: +e.target.value })}
+              onPointerUp={() => sel && slot && previewSpan(slot.start, slot.end)} style={{ flex: 1 }} />
+            <button className="btn small" onClick={() => applyToCut({ effect: 'none' })}>Tirar</button>
+          </div>
+        )}
         {[...new Set(EFFECTS.map((e) => e.group))].map((g) => (
           <div key={g} className="fx-group">
             <span className="lbl">{g}</span>
             <div className="grid2">
               {EFFECTS.filter((e) => e.group === g).map((e) => (
                 <button key={e.id} className={`card effect-card${slot?.effect === e.id ? ' active' : ''}`} draggable
-                  onDragStart={(ev) => ev.dataTransfer.setData('edyx/effect', e.id)} onClick={() => set({ effect: e.id })}>
+                  onDragStart={(ev) => ev.dataTransfer.setData('edyx/effect', e.id)} onClick={() => applyToCut({ effect: e.id })}>
                   <span className={`fx-thumb fx-${e.id}`} aria-hidden="true" />
                   <strong style={{ fontSize: 13 }}>{e.name}</strong>
                   <span className="hint">{e.desc}</span>
@@ -283,7 +322,7 @@ export function TransitionsPanel() {
     <>
       <Head title="Transições" />
       <div className="panel-body">
-        <p className="hint">A transição acontece no fim do corte, na passagem pro próximo. {sel ? 'Clique pra usar no corte selecionado.' : 'Arraste até um corte da timeline.'}</p>
+        <p className="hint">A transição acontece no fim do corte, na passagem pro próximo. Toque numa: ela entra {sel ? 'no corte selecionado' : 'no corte da agulha'} e a passagem toca pra você ver.</p>
         {[...new Set(TRANSITIONS.map((t) => t.group))].map((g) => (
           <div key={g} className="fx-group">
             <span className="lbl">{g}</span>
@@ -291,7 +330,7 @@ export function TransitionsPanel() {
               {TRANSITIONS.filter((t) => t.group === g).map((t) => (
                 <button key={t.id} className={`card effect-card${slot?.transitionOut === t.id ? ' active' : ''}`} draggable
                   onDragStart={(ev) => ev.dataTransfer.setData('edyx/transition', t.id)}
-                  onClick={() => sel && useStore.getState().updateSlot(sel, { transitionOut: t.id })}>
+                  onClick={() => applyToCut({ transitionOut: t.id }, 'end')}>
                   <span className={`fx-thumb tr-${t.id}`} aria-hidden="true" />
                   <strong style={{ fontSize: 13 }}>{t.name}</strong>
                 </button>
@@ -373,10 +412,21 @@ export function deleteText(id: string) {
 }
 
 /** Editor de um texto: conteúdo, fonte, tamanho, cor, contorno, sombra, caixa, posição, giro, opacidade e animação. */
+/** Estilos prontos: um toque troca o visual do texto inteiro (sem mexer no lugar nem no conteúdo). */
+const TEXT_PRESETS: { id: string; name: string; style: Partial<TextStyle> }[] = [
+  { id: 'legenda', name: 'Legenda', style: { font: 'Sora', weight: 700, color: '#ffffff', stroke: { color: '#000000', width: 0.12 }, shadow: undefined, bg: undefined, upper: false } },
+  { id: 'amarela', name: 'Letra amarela', style: { font: 'Sora', weight: 800, color: '#ffe600', stroke: { color: '#000000', width: 0.1 }, shadow: undefined, bg: undefined, upper: false } },
+  { id: 'titulo', name: 'Título', style: { font: 'Anton', weight: 400, color: '#ffffff', stroke: undefined, shadow: { color: 'rgba(0,0,0,0.8)', blur: 0.3 }, bg: undefined, upper: true } },
+  { id: 'neon', name: 'Neon', style: { font: 'Montserrat', weight: 800, color: '#ffffff', stroke: undefined, shadow: { color: '#ff2bd6', blur: 0.6 }, bg: undefined, upper: false } },
+  { id: 'caixa', name: 'Caixa', style: { font: 'Sora', weight: 700, color: '#ffffff', stroke: undefined, shadow: undefined, bg: 'rgba(0,0,0,0.6)', upper: false } },
+  { id: 'maquina', name: 'Máquina', style: { font: 'Courier Prime', weight: 700, color: '#ffffff', stroke: { color: '#000000', width: 0.08 }, shadow: undefined, bg: undefined, upper: false } },
+  { id: 'cursiva', name: 'Cursiva', style: { font: 'Pacifico', weight: 400, color: '#ffffff', stroke: undefined, shadow: { color: 'rgba(0,0,0,0.7)', blur: 0.25 }, bg: undefined, upper: false } },
+];
+
 export function TextEditor({ id }: { id: string }) {
   const item = useStore((s) => s.recipe.texts?.find((x) => x.id === id));
   const [draft, setDraft] = useState(item?.content ?? '');
-  useEffect(() => setDraft(item?.content ?? ''), [id]);
+  useEffect(() => setDraft(item?.content ?? ''), [id, item?.content]);
   useEffect(() => { if (item) void document.fonts?.load(`${item.style.weight} 40px "${item.style.font}"`).then(() => seekTo(useStore.getState().time)); }, [item?.style.font, item?.style.weight]);
   if (!item) return null;
   const st = item.style;
@@ -385,20 +435,28 @@ export function TextEditor({ id }: { id: string }) {
   return (
     <div className="text-editor">
       {item.review && <div className="callout warn"><b>Conferir:</b> {item.review} <button className="btn small" onClick={() => useStore.getState().updateText(id, { review: undefined })}>Está certo</button></div>}
+      <p className="hint" style={{ margin: 0 }}>No vídeo: arraste o texto pra mover, a bolinha do canto muda o tamanho, toque duas vezes pra escrever.</p>
       <div className="field">
         <label htmlFor={`tx-${id}`}>Texto</label>
         <textarea id={`tx-${id}`} rows={2} value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={save} />
       </div>
       <div className="field">
-        <span className="lbl">Fonte</span>
-        <div className="font-grid">
-          {FONTS.map((f) => (
-            <button key={f.id} aria-pressed={st.font === f.id} style={{ fontFamily: `"${f.id}", Sora, sans-serif` }} onClick={() => set({ font: f.id })}>{f.name}</button>
+        <span className="lbl">Estilo</span>
+        <div className="preset-row">
+          {TEXT_PRESETS.map((p) => (
+            <button key={p.id} className="preset" onClick={() => set(p.style)}
+              style={{ fontFamily: `"${p.style.font}", Sora, sans-serif`, fontWeight: p.style.weight, color: p.style.color, background: p.style.bg ?? undefined,
+                WebkitTextStroke: p.style.stroke ? `1px ${p.style.stroke.color}` : undefined, textShadow: p.style.shadow ? `0 0 6px ${p.style.shadow.color}` : undefined,
+                textTransform: p.style.upper ? 'uppercase' : undefined }}>{p.name}</button>
           ))}
         </div>
+      </div>
+      <div className="field">
+        <span className="lbl">Lugar</span>
         <div className="seg">
-          <button aria-pressed={st.weight >= 700} onClick={() => set({ weight: st.weight >= 700 ? 400 : 800 })}><b>N</b> Negrito</button>
-          <button aria-pressed={!!st.upper} onClick={() => set({ upper: !st.upper })}>AA Maiúsculas</button>
+          {([['Em cima', 0.18], ['Meio', 0.5], ['Embaixo', 0.8]] as const).map(([n, y]) => (
+            <button key={n} aria-pressed={Math.abs(st.y - y) < 0.06 && st.x === 0.5} onClick={() => set({ x: 0.5, y, align: 'center' })}>{n}</button>
+          ))}
         </div>
       </div>
       <div className="field">
@@ -413,38 +471,51 @@ export function TextEditor({ id }: { id: string }) {
         </div>
       </div>
       <div className="field">
-        <span className="lbl">Contorno</span>
-        <div className="row">
-          <input type="color" aria-label="Cor do contorno" value={st.stroke?.color ?? '#000000'} onChange={(e) => set({ stroke: { color: e.target.value, width: st.stroke?.width || 0.12 } })} />
-          <input type="range" aria-label="Espessura do contorno" min={0} max={0.35} step={0.01} value={st.stroke?.width ?? 0} onChange={(e) => set({ stroke: { color: st.stroke?.color ?? '#000000', width: +e.target.value } })} />
-        </div>
-      </div>
-      <div className="seg">
-        <button aria-pressed={!!st.shadow} onClick={() => set({ shadow: st.shadow ? undefined : { color: 'rgba(0,0,0,0.75)', blur: 0.25 } })}>Sombra</button>
-        <button aria-pressed={!!st.bg} onClick={() => set({ bg: st.bg ? undefined : 'rgba(0,0,0,0.6)' })}>Caixa</button>
-      </div>
-      <div className="field">
-        <span className="lbl">Posição</span>
-        <div className="seg">
-          {(['left', 'center', 'right'] as const).map((a) => <button key={a} aria-pressed={st.align === a} onClick={() => set({ align: a, x: a === 'left' ? 0.08 : a === 'right' ? 0.92 : 0.5 })}>{a === 'left' ? 'Esquerda' : a === 'right' ? 'Direita' : 'Centro'}</button>)}
-        </div>
-        <label htmlFor={`ty-${id}`} className="hint">Altura</label>
-        <input id={`ty-${id}`} type="range" min={0.05} max={0.95} step={0.005} value={st.y} onChange={(e) => set({ y: +e.target.value })} />
-      </div>
-      <div className="field">
-        <label htmlFor={`tr-${id}`}>Giro: {Math.round(st.rotation)}°</label>
-        <input id={`tr-${id}`} type="range" min={-45} max={45} step={1} value={st.rotation} onChange={(e) => set({ rotation: +e.target.value })} />
-      </div>
-      <div className="field">
-        <label htmlFor={`to-${id}`}>Opacidade: {Math.round(st.opacity * 100)}%</label>
-        <input id={`to-${id}`} type="range" min={0.1} max={1} step={0.05} value={st.opacity} onChange={(e) => set({ opacity: +e.target.value })} />
-      </div>
-      <div className="field">
         <span className="lbl">Animação</span>
-        <div className="seg">
+        <div className="seg wrap">
           {ANIMS.map((a) => <button key={a.id} aria-pressed={item.anim === a.id} onClick={() => useStore.getState().updateText(id, { anim: a.id })}>{a.name}</button>)}
         </div>
       </div>
+      <details className="more">
+        <summary>Mais opções</summary>
+        <div className="field">
+          <span className="lbl">Fonte</span>
+          <div className="font-grid">
+            {FONTS.map((f) => (
+              <button key={f.id} aria-pressed={st.font === f.id} style={{ fontFamily: `"${f.id}", Sora, sans-serif` }} onClick={() => set({ font: f.id })}>{f.name}</button>
+            ))}
+          </div>
+          <div className="seg">
+            <button aria-pressed={st.weight >= 700} onClick={() => set({ weight: st.weight >= 700 ? 400 : 800 })}><b>N</b> Negrito</button>
+            <button aria-pressed={!!st.upper} onClick={() => set({ upper: !st.upper })}>AA Maiúsculas</button>
+          </div>
+        </div>
+        <div className="field">
+          <span className="lbl">Contorno</span>
+          <div className="row">
+            <input type="color" aria-label="Cor do contorno" value={st.stroke?.color ?? '#000000'} onChange={(e) => set({ stroke: { color: e.target.value, width: st.stroke?.width || 0.12 } })} />
+            <input type="range" aria-label="Espessura do contorno" min={0} max={0.35} step={0.01} value={st.stroke?.width ?? 0} onChange={(e) => set({ stroke: { color: st.stroke?.color ?? '#000000', width: +e.target.value } })} />
+          </div>
+        </div>
+        <div className="seg">
+          <button aria-pressed={!!st.shadow} onClick={() => set({ shadow: st.shadow ? undefined : { color: 'rgba(0,0,0,0.75)', blur: 0.25 } })}>Sombra</button>
+          <button aria-pressed={!!st.bg} onClick={() => set({ bg: st.bg ? undefined : 'rgba(0,0,0,0.6)' })}>Caixa</button>
+        </div>
+        <div className="field">
+          <span className="lbl">Alinhamento</span>
+          <div className="seg">
+            {(['left', 'center', 'right'] as const).map((a) => <button key={a} aria-pressed={st.align === a} onClick={() => set({ align: a, x: a === 'left' ? 0.08 : a === 'right' ? 0.92 : 0.5 })}>{a === 'left' ? 'Esquerda' : a === 'right' ? 'Direita' : 'Centro'}</button>)}
+          </div>
+        </div>
+        <div className="field">
+          <label htmlFor={`tr-${id}`}>Giro: {Math.round(st.rotation)}°</label>
+          <input id={`tr-${id}`} type="range" min={-45} max={45} step={1} value={st.rotation} onChange={(e) => set({ rotation: +e.target.value })} />
+        </div>
+        <div className="field">
+          <label htmlFor={`to-${id}`}>Opacidade: {Math.round(st.opacity * 100)}%</label>
+          <input id={`to-${id}`} type="range" min={0.1} max={1} step={0.05} value={st.opacity} onChange={(e) => set({ opacity: +e.target.value })} />
+        </div>
+      </details>
       <div className="row" style={{ flexWrap: 'wrap' }}>
         <button className="btn small" onClick={() => duplicateText(id)}>Duplicar</button>
         <button className="btn small" onClick={() => deleteText(id)}><IconTrash size={16} /> Apagar</button>

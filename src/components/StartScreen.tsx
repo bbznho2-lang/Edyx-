@@ -4,7 +4,8 @@ import { assignScenes, buildRecipe, cutsWithin, detectBeats, detectScenes, readC
 import { hasAI } from '../ai';
 import { readReferenceLocal } from '../analysis/reference';
 import { buildCast, castRule, distribute, referenceFeatures, sceneFeatures } from '../analysis/match';
-import { alignSlots } from '../analysis/align';
+import { alignSlots, overlaysFromSlots } from '../analysis/align';
+import { overlayById } from '../render/overlays';
 import { referenceFps } from '../analysis/fps';
 import { applyBrief } from '../brief';
 import { readReferenceTexts } from '../analysis/text';
@@ -165,10 +166,14 @@ export function StartScreen() {
           const al = await alignSlots(ref, recipe.slots, scenes, clips, async (c) => sources[clips.indexOf(c)],
             recipe.aspect, (p) => s.setProgress('Achando cada corte nos seus vídeos, quadro a quadro…', 0.93 + p * 0.06), alive);
           recipe.slots = al.slots;
+          const ovs = overlaysFromSlots(al.slots);
+          if (ovs.length) recipe.overlays = [...recipe.overlays, ...ovs];
+          const ovNames = [...new Set(ovs.map((o) => overlayById(o.overlayId)?.name ?? o.overlayId))];
           if (al.found) {
             alignNote = `${al.found} de ${recipe.slots.length} cortes achados quadro a quadro nos seus vídeos: momento exato, velocidade`
               + `${al.slow ? ` (${al.slow} em slowed)` : ''}, enquadramento${al.zoomed ? `, ${al.zoomed} com zoom andando` : ''}`
-              + `${al.flipped ? `, ${al.flipped} espelhado(s)` : ''}${al.graded ? `, cor de ${al.graded}` : ''}.`;
+              + `${al.flipped ? `, ${al.flipped} espelhado(s)` : ''}${al.graded ? `, cor de ${al.graded}` : ''}.`
+              + (ovNames.length ? ` Overlays achados por cima da imagem: ${ovNames.join(', ')}.` : '');
           } else {
             alignNote = 'Nenhum corte da referência foi achado igualzinho nos seus vídeos (são outros planos): as cenas foram escolhidas pela semelhança.';
           }

@@ -50,7 +50,7 @@ export type Slot = {
   /** cor do corte ajustada pra ficar igual ao plano da referência */
   look?: Look;
   /** o corte foi achado quadro a quadro nos vídeos: confiança, instante, velocidade, zoom, espelho e curva medidos */
-  aligned?: { score: number; at: number; speed: number; zoom: number; flip: boolean; curve?: import('./render/speed').CurveId; sure?: boolean; mid?: number; midX?: number };
+  aligned?: { score: number; at: number; speed: number; zoom: number; flip: boolean; curve?: import('./render/speed').CurveId; sure?: boolean; mid?: number; midX?: number; /** overlays medidos (o que a referência tem por cima do quadro original) */ overlays?: { id: string; strength: number }[] };
 };
 
 /** Estilo de um texto (como o do CapCut): fonte, tamanho, cor, contorno, sombra, posição, giro, opacidade. */

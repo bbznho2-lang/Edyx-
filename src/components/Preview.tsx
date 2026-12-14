@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMobile } from './MobileEditor';
 import { totalDuration, useStore } from '../store';
-import { Engine, slotAt } from '../render/engine';
+import { Engine, slotAt, textBox } from '../render/engine';
+import { deleteText } from './Panels';
 import { engineRef, fmt, seekTo } from '../render/engineRef';
 import { frameSize, ASPECTS, type Aspect } from '../types';
 import { IconPause, IconPlay } from './Icons';
@@ -45,29 +46,8 @@ export function Preview() {
   /** Arrastar no preview move a cena dentro do quadro (enquadramento). */
   function onPointerDown(e: React.PointerEvent<HTMLCanvasElement>) {
     const st = useStore.getState();
-    // texto selecionado e na tela: arrastar move o texto
-    const tx = st.selectedTextId ? st.recipe.texts?.find((x) => x.id === st.selectedTextId) : undefined;
-    if (tx && st.time >= tx.start && st.time < tx.end) {
-      if (st.playing) st.setPlaying(false);
-      const before = st.recipe;
-      const rect = e.currentTarget.getBoundingClientRect();
-      const x0 = e.clientX, y0 = e.clientY, s0 = tx.style;
-      e.currentTarget.setPointerCapture(e.pointerId);
-      const cl = (v: number) => Math.max(0.02, Math.min(0.98, v));
-      const move = (ev: PointerEvent) => {
-        const x = cl(s0.x + (ev.clientX - x0) / rect.width), y = cl(s0.y + (ev.clientY - y0) / rect.height);
-        useStore.setState({ recipe: { ...before, texts: (before.texts ?? []).map((t) => (t.id === tx.id ? { ...t, style: { ...t.style, x, y } } : t)) } });
-      };
-      const up = () => {
-        window.removeEventListener('pointermove', move);
-        window.removeEventListener('pointerup', up);
-        const s = useStore.getState();
-        if (s.recipe !== before) useStore.setState({ past: [...s.past, before], future: [] });
-      };
-      window.addEventListener('pointermove', move);
-      window.addEventListener('pointerup', up);
-      return;
-    }
+    // texto selecionado: tocar fora dele só tira a seleção (não mexe no enquadramento sem querer)
+    if (st.selectedTextId) { st.selectText(undefined); return; }
     const slot = st.recipe.slots[slotAt(st.recipe, st.time)];
     if (!slot?.clipId) return;
     if (st.playing) st.setPlaying(false);
@@ -102,6 +82,7 @@ export function Preview() {
         {cmp === 'side' && (
           <figure key="ref" className="cmp-box"><figcaption>Referência</figcaption><RefVideo url={refUrl!} /></figure>
         )}
+        {cmp === 'off' && <TextLayer canvas={canvas} />}
         <figure key="out" className="cmp-box out">
           {cmp === 'side' && <figcaption>Edyx</figcaption>}
           <div className="cmp-frame">
@@ -179,5 +160,134 @@ function Wipe({ url }: { url: string }) {
         onKeyDown={(e) => { if (e.key === 'ArrowLeft') setSplit((v) => Math.max(0, v - 5)); if (e.key === 'ArrowRight') setSplit((v) => Math.min(100, v + 5)); }} />
       <span className="cmp-tag l">Referência</span><span className="cmp-tag r">Edyx</span>
     </>
+  );
+}
+
+/**
+ * Camada de edição de texto por cima do player (com o vídeo parado): cada texto na tela vira uma caixa.
+ * Tocar escolhe; arrastar move (gruda no meio, com linha guia); a bolinha do canto muda o tamanho;
+ * tocar duas vezes (ou no lápis) escreve direto no vídeo; a lixeira apaga.
+ */
+function TextLayer({ canvas }: { canvas: React.RefObject<HTMLCanvasElement> }) {
+  const texts = useStore((s) => s.recipe.texts ?? []);
+  const time = useStore((s) => s.time);
+  const playing = useStore((s) => s.playing);
+  const sel = useStore((s) => s.selectedTextId);
+  const [rect, setRect] = useState<{ l: number; t: number; w: number; h: number } | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [guide, setGuide] = useState({ x: false, y: false });
+  const lastTap = useRef({ id: '', at: 0 });
+
+  useEffect(() => {
+    const c = canvas.current;
+    const host = c?.closest('.stage') as HTMLElement | null;
+    if (!c || !host) return;
+    const upd = () => {
+      const a = c.getBoundingClientRect(), b = host.getBoundingClientRect();
+      setRect({ l: a.left - b.left, t: a.top - b.top, w: a.width, h: a.height });
+    };
+    upd();
+    const ro = new ResizeObserver(upd);
+    ro.observe(c); ro.observe(host);
+    window.addEventListener('resize', upd);
+    return () => { ro.disconnect(); window.removeEventListener('resize', upd); };
+  }, [canvas]);
+  useEffect(() => { if (playing) setEditing(null); }, [playing]);
+
+  if (!rect || !canvas.current || playing) return null;
+  const W = canvas.current.width, H = canvas.current.height;
+  const shown = texts.filter((t) => time >= t.start && time < t.end);
+
+  /** Arrasta (mover ou mudar tamanho) com desfazer de uma vez só no fim. */
+  function drag(e: React.PointerEvent, id: string, mode: 'move' | 'size') {
+    e.stopPropagation();
+    e.preventDefault();
+    const st = useStore.getState();
+    st.selectText(id);
+    const before = useStore.getState().recipe;
+    const item = before.texts?.find((t) => t.id === id);
+    if (!item || !rect) return;
+    const s0 = item.style, x0 = e.clientX, y0 = e.clientY;
+    const box = textBox(item, W, H);
+    const host = (e.currentTarget as HTMLElement).closest('.tx-layer')!.getBoundingClientRect();
+    const cx = host.left + box.cx * host.width, cy = host.top + box.cy * host.height;
+    const d0 = Math.max(8, Math.hypot(x0 - cx, y0 - cy));
+    let moved = false;
+    const cl = (v: number) => Math.max(0.03, Math.min(0.97, v));
+    const move = (ev: PointerEvent) => {
+      if (Math.hypot(ev.clientX - x0, ev.clientY - y0) > 4) moved = true;
+      if (!moved) return;
+      let style = s0;
+      if (mode === 'move') {
+        let x = cl(s0.x + (ev.clientX - x0) / rect.w), y = cl(s0.y + (ev.clientY - y0) / rect.h);
+        const gx = Math.abs(x - 0.5) < 0.02 && s0.align === 'center', gy = Math.abs(y - 0.5) < 0.015;
+        if (gx) x = 0.5;
+        if (gy) y = 0.5;
+        setGuide({ x: gx, y: gy });
+        style = { ...s0, x, y };
+      } else {
+        const d = Math.hypot(ev.clientX - cx, ev.clientY - cy);
+        style = { ...s0, size: Math.max(0.015, Math.min(0.2, s0.size * (d / d0))) };
+      }
+      useStore.setState({ recipe: { ...before, texts: (before.texts ?? []).map((t) => (t.id === id ? { ...t, style } : t)) } });
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      setGuide({ x: false, y: false });
+      const s = useStore.getState();
+      if (s.recipe !== before) useStore.setState({ past: [...s.past, before], future: [] });
+      if (!moved && mode === 'move') {
+        const now = performance.now();
+        if (lastTap.current.id === id && now - lastTap.current.at < 400) setEditing(id); // toque duplo: escrever
+        lastTap.current = { id, at: now };
+      }
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  }
+
+  return (
+    <div className="tx-layer" style={{ left: rect.l, top: rect.t, width: rect.w, height: rect.h }}>
+      {guide.x && <div className="tx-guide v" />}
+      {guide.y && <div className="tx-guide h" />}
+      {shown.map((t) => {
+        const b = textBox(t, W, H);
+        const on = sel === t.id;
+        const style: React.CSSProperties = {
+          left: `${(b.cx - b.w / 2) * 100}%`, top: `${(b.cy - b.h / 2) * 100}%`, width: `${b.w * 100}%`, height: `${b.h * 100}%`,
+          transform: b.rot ? `rotate(${b.rot}deg)` : undefined,
+        };
+        return (
+          <div key={t.id} className={`tx-box${on ? ' on' : ''}`} style={style} onPointerDown={(e) => drag(e, t.id, 'move')}
+            role="button" tabIndex={0} aria-label={`Texto: ${t.content}. Arraste pra mover, toque duas vezes pra escrever.`}
+            onKeyDown={(e) => { if (e.target !== e.currentTarget) return; if (e.key === 'Enter') setEditing(t.id); if (e.key === 'Delete') deleteText(t.id); }}>
+            {on && editing !== t.id && (
+              <>
+                <button className="tx-act del" aria-label="Apagar texto" onPointerDown={(e) => e.stopPropagation()} onClick={() => deleteText(t.id)}>✕</button>
+                <button className="tx-act edit" aria-label="Escrever o texto" onPointerDown={(e) => e.stopPropagation()} onClick={() => setEditing(t.id)}>✎</button>
+                <span className="tx-size" aria-label="Arraste pra mudar o tamanho" onPointerDown={(e) => drag(e, t.id, 'size')} />
+              </>
+            )}
+            {editing === t.id && <InlineText id={t.id} sizePx={t.style.size * rect.h} onDone={() => setEditing(null)} />}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function InlineText({ id, sizePx, onDone }: { id: string; sizePx: number; onDone: () => void }) {
+  const item = useStore((s) => s.recipe.texts?.find((t) => t.id === id));
+  const [v, setV] = useState(item?.content ?? '');
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => { ref.current?.focus(); ref.current?.select(); }, []);
+  if (!item) return null;
+  const save = () => { if (v.trim() && v !== item.content) useStore.getState().updateText(id, { content: v, review: undefined }); onDone(); };
+  return (
+    <textarea ref={ref} className="tx-inline" value={v} aria-label="Texto" onChange={(e) => setV(e.target.value)} onBlur={save}
+      onPointerDown={(e) => e.stopPropagation()}
+      onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); save(); } if (e.key === 'Escape') onDone(); }}
+      style={{ fontSize: Math.max(16, sizePx), fontFamily: `"${item.style.font}", Sora, sans-serif`, fontWeight: item.style.weight, color: item.style.color, textAlign: item.style.align }} />
   );
 }

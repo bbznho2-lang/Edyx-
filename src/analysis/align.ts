@@ -13,6 +13,7 @@ import { ALL_FORMATS, BlobSource, CanvasSink, Input } from 'mediabunny';
 import type { Aspect, Clip, Frame, Look, Scene, Slot } from '../types';
 import type { CurveId } from '../render/speed';
 import { THUMB_H, THUMB_W, videoIndex } from './analyze';
+import { cropLike, grainLevel, overlaysIn, type Found } from './overlayDetect';
 
 /** Imagem em tons de cinza em 3 tamanhos (pra recortar sem serrilhado em qualquer zoom). */
 type Pyr = { w: number; h: number; ar: number; lv: { w: number; h: number; px: Float32Array }[] };
@@ -57,6 +58,25 @@ function thumbPyr(g: Uint8Array, ar: number): Pyr {
 }
 
 /** Recorte da referência pronto pra comparar: média 0 e norma 1. */
+/**
+ * Só o miolo conta na comparação (elipse com 88% da largura e da altura): light leak, vinheta e faixas mexem
+ * nas bordas e não podem impedir de achar o plano.
+ */
+const masks = new Map<string, Uint8Array>();
+function maskOf(pw: number, ph: number) {
+  const key = `${pw}x${ph}`;
+  let m = masks.get(key);
+  if (!m) {
+    m = new Uint8Array(pw * ph);
+    for (let j = 0; j < ph; j++) for (let i = 0; i < pw; i++) {
+      const dx = (i + 0.5) / pw - 0.5, dy = (j + 0.5) / ph - 0.5;
+      m[j * pw + i] = (dx / 0.44) ** 2 + (dy / 0.44) ** 2 <= 1 ? 1 : 0;
+    }
+    masks.set(key, m);
+  }
+  return m;
+}
+
 function patch(src: CanvasImageSource, pw: number, ph: number, flip = false) {
   const c = document.createElement('canvas');
   c.width = pw; c.height = ph;
@@ -66,11 +86,12 @@ function patch(src: CanvasImageSource, pw: number, ph: number, flip = false) {
   ctx.drawImage(src, 0, 0, pw, ph);
   const d = ctx.getImageData(0, 0, pw, ph).data;
   const g = new Float32Array(pw * ph);
-  let m = 0;
-  for (let i = 0, j = 0; i < g.length; i++, j += 4) { g[i] = 0.299 * d[j] + 0.587 * d[j + 1] + 0.114 * d[j + 2]; m += g[i]; }
-  m /= g.length;
+  const mk = maskOf(pw, ph);
+  let m = 0, cnt = 0;
+  for (let i = 0, j = 0; i < g.length; i++, j += 4) { g[i] = 0.299 * d[j] + 0.587 * d[j + 1] + 0.114 * d[j + 2]; if (mk[i]) { m += g[i]; cnt++; } }
+  m /= Math.max(1, cnt);
   let n = 0;
-  for (let i = 0; i < g.length; i++) { g[i] -= m; n += g[i] * g[i]; }
+  for (let i = 0; i < g.length; i++) { g[i] = mk[i] ? g[i] - m : 0; n += g[i] * g[i]; }
   n = Math.sqrt(n) || 1;
   for (let i = 0; i < g.length; i++) g[i] /= n;
   return g;
@@ -89,12 +110,14 @@ function ncc(ref: Float32Array, pw: number, ph: number, refAr: number, P: Pyr, c
   const lv = P.lv[L];
   const x0 = (c.cx - wf / 2) * lv.w, y0 = (c.cy - c.hf / 2) * lv.h;
   const sx = (wf * lv.w) / pw, sy = (c.hf * lv.h) / ph;
-  let sum = 0, sum2 = 0, dot = 0;
-  const n = pw * ph;
+  let sum = 0, sum2 = 0, dot = 0, n = 0;
+  const mk = maskOf(pw, ph);
   for (let j = 0; j < ph; j++) {
     const y = Math.floor(y0 + (j + 0.5) * sy);
     const row = y >= 0 && y < lv.h ? y * lv.w : -1;
     for (let i = 0; i < pw; i++) {
+      if (!mk[j * pw + i]) continue;
+      n++;
       const ii = c.flip ? pw - 1 - i : i;
       const x = Math.floor(x0 + (ii + 0.5) * sx);
       const v = row >= 0 && x >= 0 && x < lv.w ? lv.px[row + x] : 0;
@@ -227,6 +250,7 @@ export async function alignSlots(
   const refAr = track.displayWidth / track.displayHeight;
   const refSink = new CanvasSink(track, { width: 160 });
   const colorSink = new CanvasSink(track, { width: 320 });
+  const grainSink = new CanvasSink(track, { width: 480 });
 
   // amostras da referência: 3 a 5 pontos em cada corte
   const plan = out.map((s) => {
@@ -252,14 +276,14 @@ export async function alignSlots(
   const PH = 32, PW = Math.max(16, Math.min(60, Math.round(PH * refAr)));
 
   // leitores de cada vídeo (abertos só quando precisa)
-  const sinks = new Map<string, { input: Input; sink: CanvasSink; color: CanvasSink }>();
+  const sinks = new Map<string, { input: Input; sink: CanvasSink; color: CanvasSink; grain: CanvasSink }>();
   const sinkOf = async (clip: Clip) => {
     let s = sinks.get(clip.id);
     if (!s) {
       const inp = new Input({ source: new BlobSource(await files(clip)), formats: ALL_FORMATS });
       const t = await inp.getPrimaryVideoTrack();
       if (!t) throw new Error('sem vídeo');
-      s = { input: inp, sink: new CanvasSink(t, { width: 192 }), color: new CanvasSink(t, { width: 640 }) };
+      s = { input: inp, sink: new CanvasSink(t, { width: 192 }), color: new CanvasSink(t, { width: 640 }), grain: new CanvasSink(t, { width: 480 }) };
       sinks.set(clip.id, s);
     }
     return s;
@@ -420,6 +444,7 @@ export async function alignSlots(
 
     // 5) cor: a mesma área no vídeo original x a referência, no instante achado
     let look: Look | undefined;
+    const over: Found[] = [];
     try {
       const mi = Math.floor(n / 2);
       const t = win.times[mi];
@@ -440,10 +465,36 @@ export async function alignSlots(
           warm: +cl(b.warm - a.warm, -0.3, 0.3).toFixed(3),
           exact: true,
         };
+        // overlays: o que a referência tem por cima do quadro original (no meio e no começo do corte)
+        const ow = 160, oh = Math.max(60, Math.round(160 / refAr));
+        const small = (cv: HTMLCanvasElement) => { const o = document.createElement('canvas'); o.width = ow; o.height = oh; o.getContext('2d')!.drawImage(cv, 0, 0, ow, oh); return o; };
+        const add = (list: Found[]) => { for (const f of list) { const was = over.find((x) => x.id === f.id); if (!was) over.push({ ...f }); else was.strength = Math.max(was.strength, f.strength); } };
+        add(overlaysIn(small(R), cropLike(C, midCrop, refAr, ow, oh)));
+        const t0 = win.times[0];
+        if (n > 2 && isFinite(t0)) {
+          const w0 = await src.color.getCanvas(t0), r0c = await colorSink.getCanvas(plan[k][0]);
+          if (w0 && r0c) add(overlaysIn(small(r0c.canvas as any), cropLike(w0.canvas as any, win.crops[0], refAr, ow, oh)));
+        }
+        // grão: chuvisco que muda de um quadro pro outro na referência e não no original
+        try {
+          const tr = plan[k][Math.floor(n / 2)], dt = 1 / 30;
+          const ra = await grainSink.getCanvas(tr), rb = await grainSink.getCanvas(tr + dt);
+          const sa = await src.grain.getCanvas(t);
+          // quadro seguinte de verdade no original (o chuvisco do próprio vídeo é a base)
+          let sb = sa ? await src.grain.getCanvas(sa.timestamp + sa.duration + 0.001) : null;
+          const copy = (x: any) => { const o = document.createElement('canvas'); o.width = x.canvas.width; o.height = x.canvas.height; o.getContext('2d')!.drawImage(x.canvas, 0, 0); return o; };
+          if (ra && rb && sa && sb && ra.timestamp !== rb.timestamp) {
+            const gr = grainLevel(copy(ra), copy(rb)), gs = sa.timestamp !== sb.timestamp ? grainLevel(copy(sa), copy(sb)) : gr;
+            // vídeo limpo fica abaixo de 0,6 (mesmo depois de comprimido); grão de overlay passa de 1
+            if (gr > 0.9 && gr > gs * 2.5) over.push({ id: 'grain', strength: Math.min(1, (gr - 0.4) / 2.5) });
+          }
+        } catch (e: any) { if (e?.message === 'cancelado') throw e; }
+        // a luz/vinheta do overlay já explica parte do brilho: não corrige a cor duas vezes
+        if (over.some((f) => f.id.startsWith('leak') || f.id === 'glow' || f.id === 'vignette')) look.bright = +(1 + (look.bright - 1) * 0.5).toFixed(3);
         const changed = Math.abs(look.bright - 1) > 0.06 || Math.abs(look.contrast - 1) > 0.08 || Math.abs(look.saturate - 1) > 0.12 || Math.abs(look.warm) > 0.04;
         if (changed) graded++; else look = undefined;
       }
-    } catch { /* sem cor: fica a do vídeo */ }
+    } catch (e: any) { if (e?.message === 'cancelado') throw e; /* sem cor: fica a do vídeo */ }
 
     const scOf = scenes.filter((x) => x.clipId === win!.clip.id)
       .sort((a, b) => dist(a, offset) - dist(b, offset))[0];
@@ -462,7 +513,7 @@ export async function alignSlots(
       look,
       manual: true,
       mismatch: undefined,
-      aligned: { score: +win.score.toFixed(2), at: +offset.toFixed(2), speed, zoom: frame.zoom, flip: !!frame.flip, curve, sure, mid: my, midX: mx },
+      aligned: { score: +win.score.toFixed(2), at: +offset.toFixed(2), speed, zoom: frame.zoom, flip: !!frame.flip, curve, sure, mid: my, midX: mx, overlays: over.length ? over.map((f) => ({ id: f.id, strength: +f.strength.toFixed(2) })) : undefined },
     };
     found++;
     if (speed < 0.95 || curve) slow++;
@@ -491,4 +542,42 @@ export async function alignSlots(
   for (const s of sinks.values()) (s.input as any).dispose?.();
   (input as any).dispose?.();
   return { slots: out, found, slow, zoomed, flipped, graded };
+}
+
+/**
+ * Overlays achados nos cortes viram blocos na faixa de overlay: cortes seguidos com o mesmo overlay formam um bloco
+ * só (do começo do primeiro ao fim do último); a força medida vira a opacidade.
+ */
+export function overlaysFromSlots(slots: Slot[]): import('../types').OverlayItem[] {
+  const ids = new Set<string>();
+  for (const s of slots) for (const o of s.aligned?.overlays ?? []) if (o.strength >= 0.15) ids.add(o.id);
+  const items: import('../types').OverlayItem[] = [];
+  for (const id of ids) {
+    // por corte: força medida, nada (achado sem o overlay) ou não dá pra saber (corte não achado)
+    const val = slots.map((s) => (s.aligned ? s.aligned.overlays?.find((x) => x.id === id && x.strength >= 0.15)?.strength ?? 0 : null));
+    // corte não achado entre dois cortes com o mesmo overlay: o overlay continua por ele
+    for (let i = 0; i < val.length; i++) {
+      if (val[i] !== null) continue;
+      let a = i - 1, b = i + 1;
+      while (a >= 0 && val[a] === null) a--;
+      while (b < val.length && val[b] === null) b++;
+      if (a >= 0 && b < val.length && val[a]! > 0 && val[b]! > 0) val[i] = (val[a]! + val[b]!) / 2;
+    }
+    let run: { a: number; b: number; sum: number; n: number } | null = null;
+    const flush = () => {
+      if (!run) return;
+      const start = slots[run.a].start, end = slots[run.b].end, avg = run.sum / run.n;
+      // um corte só e curto: pode ser a própria cena (flash, desfoque); só entra se for bem forte
+      if (run.a !== run.b || end - start >= 0.8 || avg >= 0.95) {
+        items.push({ id: `ov-${id}-${items.length}`, overlayId: id, start: +start.toFixed(3), end: +end.toFixed(3), opacity: +Math.min(1, 0.35 + 0.65 * avg).toFixed(2) });
+      }
+      run = null;
+    };
+    val.forEach((v, i) => {
+      if (v && v > 0) { if (run) { run.b = i; run.sum += v; run.n++; } else run = { a: i, b: i, sum: v, n: 1 }; }
+      else flush();
+    });
+    flush();
+  }
+  return items;
 }
