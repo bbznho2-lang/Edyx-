@@ -9,6 +9,7 @@ import {
   getFirstEncodableAudioCodec, getFirstEncodableVideoCodec, type WrappedCanvas,
 } from 'mediabunny';
 import { Engine, QUALITY_SHORT, slotAt, sourceTime, type Quality } from './engine';
+import { decodeAudio } from '../analysis/audio';
 import { totalDuration } from '../store';
 import { fileOf } from '../projects';
 import { frameSize, type AudioSource, type Clip, type Recipe } from '../types';
@@ -55,11 +56,12 @@ class FrameReader {
 }
 
 /** Música do edit decodificada, cortada no tamanho do edit e com o volume aplicado. */
-async function soundtrack(url: string, duration: number, volume: number): Promise<AudioBuffer> {
+async function soundtrack(url: string, duration: number, volume: number): Promise<AudioBuffer | null> {
   const AC: typeof AudioContext = (window as any).AudioContext || (window as any).webkitAudioContext;
   const ac = new AC();
   try {
-    const src = await ac.decodeAudioData(await (await fetch(url)).arrayBuffer());
+    const src = await decodeAudio(url);
+    if (!src) return null;
     const len = Math.max(1, Math.min(src.length, Math.round(duration * src.sampleRate)));
     const out = ac.createBuffer(src.numberOfChannels, len, src.sampleRate);
     for (let c = 0; c < src.numberOfChannels; c++) {
@@ -112,11 +114,15 @@ export async function exportFast(
     output.addVideoTrack(video, { frameRate: FPS });
     const audioUrl = snap.audio.kind === 'reference' ? snap.referenceUrl : snap.audio.kind === 'file' ? snap.audio.url : undefined;
     let music: AudioBuffer | undefined;
+    let noAudio = '';
     let audio: AudioBufferSource | undefined;
     if (audioUrl) {
-      music = await soundtrack(audioUrl, duration, Math.max(0, Math.min(2, snap.recipe.volume ?? 1)));
-      const acodec = await getFirstEncodableAudioCodec(['aac', 'opus'], { numberOfChannels: music.numberOfChannels, sampleRate: music.sampleRate });
-      if (acodec) { audio = new AudioBufferSource({ codec: acodec, bitrate: 192_000 }); output.addAudioTrack(audio); }
+      music = (await soundtrack(audioUrl, duration, Math.max(0, Math.min(2, snap.recipe.volume ?? 1)))) ?? undefined;
+      if (music) {
+        const acodec = await getFirstEncodableAudioCodec(['aac', 'opus'], { numberOfChannels: music.numberOfChannels, sampleRate: music.sampleRate });
+        if (acodec) { audio = new AudioBufferSource({ codec: acodec, bitrate: 192_000 }); output.addAudioTrack(audio); }
+        else noAudio = 'Este aparelho não grava áudio em MP4: o vídeo saiu sem som.';
+      } else noAudio = 'Não consegui ler o som da referência: o vídeo saiu sem som.';
     }
     await output.start();
 
@@ -157,7 +163,7 @@ export async function exportFast(
     if (!buf || !buf.byteLength) throw new Error('O vídeo saiu vazio.');
     const blob = new Blob([buf], { type: 'video/mp4' });
     const names: Record<string, string> = { avc: 'H.264', hevc: 'H.265', vp9: 'VP9', av1: 'AV1' };
-    return { blob, ext: 'mp4', info: { codec: `MP4 · ${names[vcodec] ?? vcodec}`, width: size.w, height: size.h, duration: frames / FPS, warn: '', mode: `quadro a quadro, ${+FPS.toFixed(2)} qps (igual à referência)` } };
+    return { blob, ext: 'mp4', info: { codec: `MP4 · ${names[vcodec] ?? vcodec}`, width: size.w, height: size.h, duration: frames / FPS, warn: noAudio, mode: `quadro a quadro, ${+FPS.toFixed(2)} qps (igual à referência)` } };
   } catch (e) {
     if (output.state === 'started') await output.cancel().catch(() => {});
     throw e;

@@ -7,6 +7,7 @@ import { buildCast, castRule, distribute, referenceFeatures, sceneFeatures } fro
 import { alignSlots, overlaysFromSlots } from '../analysis/align';
 import { overlayById } from '../render/overlays';
 import { referenceFps } from '../analysis/fps';
+import { hasAudioTrack } from '../analysis/audio';
 import { applyBrief } from '../brief';
 import { readReferenceTexts } from '../analysis/text';
 import { keepFile, startProject } from '../projects';
@@ -102,8 +103,9 @@ export function StartScreen() {
       // todos os quadros da referência, um por um (cortes exatos); com IA (precisa guardar quadros) ou se o
       // navegador não decodificar assim, lê tocando acelerado
       let read: { samples: Sample[]; duration: number } | null = null;
+      let exactRead = false;
       if (!ai) {
-        try { read = await scanFile(ref, (p) => s.setProgress('Lendo cada quadro do edit de referência…', p * 0.25)); } catch { read = null; }
+        try { read = await scanFile(ref, (p) => s.setProgress('Lendo cada quadro do edit de referência…', p * 0.25)); exactRead = true; } catch { read = null; }
       }
       read ??= await scanVideo(refUrl, (p) => s.setProgress('Lendo os cortes do edit de referência…', p * 0.25), {
         step: 1 / 15,
@@ -113,7 +115,9 @@ export function StartScreen() {
       const { samples: refSamples, duration } = read;
       alive();
       if (duration > 180) throw new Error('O edit de referência pode ter até 3 minutos.');
-      const exact = await refineCuts(refUrl, cutsWithin(refSamples), (p) => s.setProgress('Acertando cada corte no quadro exato…', 0.25 + p * 0.05));
+      // lida quadro a quadro: os cortes já estão no quadro exato; lida tocando: refina cada corte
+      const exact = exactRead ? cutsWithin(refSamples).map((c) => +c.t.toFixed(4))
+        : await refineCuts(refUrl, cutsWithin(refSamples), (p) => s.setProgress('Acertando cada corte no quadro exato…', 0.25 + p * 0.05));
       s.setProgress('Ouvindo as batidas da música…', 0.3);
       alive();
       const { beats, bpm: foundBpm } = await detectBeats(ref);
@@ -145,7 +149,7 @@ export function StartScreen() {
       }
       alive();
       // efeitos da referência medidos no próprio vídeo (sem IA, sem créditos): zoom, tremor, slowed, P&B
-      const local = await readReferenceLocal(refUrl, recipe.slots, (p) => s.setProgress('Lendo zoom, tremor e slowed de cada corte…', 0.82 + p * 0.04));
+      const local = await readReferenceLocal(ref, recipe.slots, (p) => s.setProgress('Lendo zoom, tremor e slowed de cada corte…', 0.82 + p * 0.04));
       alive();
       recipe.slots = recipe.slots.map((sl, i) => ({ ...sl, ...local.perSlot[i] }));
       if (local.bw) recipe.colorGrade = 'bw';
@@ -154,7 +158,7 @@ export function StartScreen() {
       let alignNote = '';
       try {
         const useFaces = scenes.length <= 300; // muitas cenas: compara sem rosto pra não demorar demais
-        const feats = await referenceFeatures(refUrl, recipe.slots, (p) => s.setProgress('Medindo cada corte da referência (plano, movimento, cor)…', 0.86 + p * 0.03), useFaces);
+        const feats = await referenceFeatures(ref, recipe.slots, (p) => s.setProgress('Medindo cada corte da referência (plano, movimento, cor)…', 0.86 + p * 0.03), useFaces);
         alive();
         recipe.slots = recipe.slots.map((sl, i) => ({ ...sl, refFeat: feats[i] }));
         const measured = await sceneFeatures(scenes, (p) => s.setProgress('Comparando as suas cenas com a referência…', 0.89 + p * 0.04), useFaces);
@@ -214,7 +218,8 @@ export function StartScreen() {
       } catch (e: any) {
         s.setNotice([localNote, `A IA não funcionou agora (${e?.message ?? 'erro'}). O edit foi montado sem ela.`]);
       }
-      s.setAudio(beats.length ? { kind: 'reference' } : { kind: 'none' });
+      // o som da referência vale sempre que o arquivo tiver som (mesmo sem batida achada)
+      s.setAudio(beats.length || (await hasAudioTrack(ref)) ? { kind: 'reference' } : { kind: 'none' });
       s.setLeftTab('scenes');
       s.setScreen('review'); // o edit pronto primeiro, comparando com a referência; o editor é só pra ajuste
       void startProject(projectName(ref.name));

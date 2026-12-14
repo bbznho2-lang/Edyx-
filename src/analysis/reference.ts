@@ -4,7 +4,7 @@
 // - slowed: câmera lenta repete quadros (ou quase não muda de um quadro pro outro)
 // - preto e branco: saturação média muito baixa no vídeo todo
 import type { EffectId, Slot, TransitionId } from '../types';
-import { loadVideo, seek } from './analyze';
+import { framesAt } from './analyze';
 
 const W = 54, H = 96; // pequeno e em pé: rápido e suficiente pra medir movimento
 
@@ -39,9 +39,27 @@ function edges(g: Gray) {
   return { gx: gx + 1, gy: gy + 1 };
 }
 
-export async function readReferenceLocal(url: string, slots: Slot[], onProgress: (p: number) => void):
+/** Tempos que a leitura de um corte usa (sempre os mesmos, então dá pra decodificar todos de uma vez antes). */
+function timesFor(slots: Slot[], k: number) {
+  const s = slots[k], d = s.end - s.start;
+  const small: number[] = [], big: number[] = [], sat: number[] = [];
+  if (d >= 0.3) {
+    sat.push(s.start + d * 0.1, s.start + d * 0.9);
+    const n = Math.min(14, Math.max(6, Math.floor(d * 30) - 2));
+    const mid = s.start + d / 2 - n / 60;
+    for (let i = 0; i < n; i++) small.push(mid + (i + 0.5) / 30);
+  }
+  if (k < slots.length - 1) {
+    const nx = slots[k + 1];
+    for (let j = -4; j <= 4; j++) big.push(s.end + (j + 0.5) / 30);
+    if (d >= 0.2 && nx.end - nx.start >= 0.2) big.push(s.start + d * 0.5, nx.start + (nx.end - nx.start) * 0.5);
+  }
+  return { small, big, sat };
+}
+const key = (t: number) => (+Math.max(0, t).toFixed(4)).toString();
+
+export async function readReferenceLocal(src: Blob | string, slots: Slot[], onProgress: (p: number) => void):
   Promise<{ perSlot: RefRead; bw: boolean; summary: { zoom: number; shake: number; slow: number } }> {
-  const v = await loadVideo(url);
   const c = document.createElement('canvas');
   c.width = W; c.height = H;
   const ctx = c.getContext('2d', { willReadFrequently: true })!;
@@ -59,10 +77,14 @@ export async function readReferenceLocal(url: string, slots: Slot[], onProgress:
     }
     return g;
   };
+  // quadros já decodificados (um lote de cortes por vez): pequeno colorido (pra zoom/saturação), pequeno e grande cinza
+  const smallC = new Map<string, ImageData>();
+  const bigG = new Map<string, Gray>();
   const grab = async (t: number, keepSat = false) => {
-    await seek(v, t);
-    ctx.drawImage(v, 0, 0, W, H);
-    return toGray(ctx.getImageData(0, 0, W, H).data, keepSat);
+    const img = smallC.get(key(t));
+    if (!img) return new Float32Array(W * H);
+    ctx.putImageData(img, 0, 0);
+    return toGray(img.data, keepSat);
   };
   /** O quadro em t, ampliado `s` vezes a partir do centro (pra testar zoom). */
   const scaledGray = (s: number) => {
@@ -76,16 +98,34 @@ export async function readReferenceLocal(url: string, slots: Slot[], onProgress:
   const bctx = big.getContext('2d', { willReadFrequently: true })!;
   /** Quadro pequeno (movimento) e maior (nitidez), da mesma busca no vídeo. */
   const grab2 = async (t: number) => {
-    await seek(v, t);
-    ctx.drawImage(v, 0, 0, W, H);
-    bctx.drawImage(v, 0, 0, BW, BH);
-    const d = bctx.getImageData(0, 0, BW, BH).data, g = new Float32Array(BW * BH);
-    for (let i = 0, j = 0; i < d.length; i += 4, j++) g[j] = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-    return { small: toGray(ctx.getImageData(0, 0, W, H).data), big: g };
+    const img = smallC.get(key(t));
+    return { small: img ? toGray(img.data) : new Float32Array(W * H), big: bigG.get(key(t)) ?? new Float32Array(BW * BH) };
+  };
+  /** Decodifica de uma vez (em ordem) os quadros que os cortes de `from` a `to` usam. */
+  const prefetch = async (from: number, to: number) => {
+    smallC.clear(); bigG.clear();
+    const smallT: number[] = [], bigT = new Set<string>();
+    for (let k = from; k < to; k++) {
+      const t = timesFor(slots, k);
+      smallT.push(...t.small, ...t.sat, ...t.big);
+      t.big.forEach((x) => bigT.add(key(x)));
+    }
+    await framesAt(src, smallT, 270, (t, frame) => {
+      ctx.drawImage(frame, 0, 0, W, H);
+      smallC.set(key(t), ctx.getImageData(0, 0, W, H));
+      if (bigT.has(key(t))) {
+        bctx.drawImage(frame, 0, 0, BW, BH);
+        const d = bctx.getImageData(0, 0, BW, BH).data, g = new Float32Array(BW * BH);
+        for (let i = 0, j = 0; i < d.length; i += 4, j++) g[j] = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+        bigG.set(key(t), g);
+      }
+    });
   };
   const out: RefRead = [];
   let zoomN = 0, shakeN = 0, slowN = 0;
+  const BATCH = 12;
   for (let k = 0; k < slots.length; k++) {
+    if (k % BATCH === 0) await prefetch(k, Math.min(slots.length, k + BATCH));
     const s = slots[k];
     const d = s.end - s.start;
     let effect: EffectId = 'none';
@@ -195,7 +235,6 @@ export async function readReferenceLocal(url: string, slots: Slot[], onProgress:
     out.push(transitionOut ? { effect, speed, smooth, transitionOut } : { effect, speed, smooth });
     onProgress((k + 1) / slots.length);
   }
-  v.src = '';
   const bw = satN > 0 && satSum / satN < 0.06;
   return { perSlot: out, bw, summary: { zoom: zoomN, shake: shakeN, slow: slowN } };
 }

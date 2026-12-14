@@ -358,7 +358,12 @@ export async function alignSlots(
       const fit = P.ar / refAr;
       const list: Crop[] = [];
       for (const flip of [false, true]) {
-        list.push({ hf: 1, cx: 0.5, cy: 0.5, flip }, { hf: 0.62, cx: 0.5, cy: 0.42, flip });
+        // altura cheia e um pouco de zoom, com a janela em 5 lugares na horizontal (edit em pé feito de episódio deitado)
+        for (const hf of [1, 0.8, 0.62]) {
+          const wf = (hf * refAr) / P.ar;
+          const xs = wf >= 0.95 ? [0.5] : [0, 0.25, 0.5, 0.75, 1].map((q) => wf / 2 + (1 - wf) * q);
+          for (const cx of xs) list.push({ hf, cx, cy: hf >= 1 ? 0.5 : 0.45, flip });
+        }
         if (fit > 1.05) list.push({ hf: Math.min(fit, 3.5), cx: 0.5, cy: 0.5, flip });
       }
       if (lastCrop) list.push(lastCrop);

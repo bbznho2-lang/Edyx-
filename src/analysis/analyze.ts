@@ -1,6 +1,7 @@
 import { keepFile } from '../projects';
 import type { Aspect, Clip, Recipe, Scene, Slot, TransitionId } from '../types';
 import { uid } from '../store';
+import { decodeAudio } from './audio';
 
 /** Celular/tablet: decodifica vídeo mais devagar e tem regras próprias pra vídeo fora da tela. */
 export const isMobile = () => /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent));
@@ -104,6 +105,30 @@ function measure(ctx: CanvasRenderingContext2D, w: number, h: number, prev: Floa
     return { hist, diff, layout: bd, luma: lum / n / 255 };
   }
   return { hist, diff, layout: 0, luma: lum / n / 255 };
+}
+
+/**
+ * Quadros nos tempos pedidos, decodificados numa passada só, andando pra frente (Mediabunny/WebCodecs).
+ * Bem mais rápido que pular com <video> (cada pulo espera o navegador): usado pra ler a referência.
+ * `use` recebe cada quadro (na largura pedida) na ordem dos tempos; guarde só o que precisar.
+ */
+export async function framesAt(src: Blob | string, times: number[], width: number, use: (t: number, c: HTMLCanvasElement) => void | Promise<void>) {
+  const blob = typeof src === 'string' ? await (await fetch(src)).blob() : src;
+  const { ALL_FORMATS, BlobSource, CanvasSink, Input } = await import('mediabunny');
+  const input = new Input({ source: new BlobSource(blob), formats: ALL_FORMATS });
+  try {
+    const track = await input.getPrimaryVideoTrack();
+    if (!track) throw new Error('sem vídeo');
+    const sorted = [...new Set(times.map((t) => +Math.max(0, t).toFixed(4)))].sort((a, b) => a - b);
+    const sink = new CanvasSink(track, { width: Math.min(width, track.displayWidth) });
+    let i = 0;
+    for await (const w of sink.canvasesAtTimestamps(sorted)) {
+      const t = sorted[i++];
+      if (w) await use(t, w.canvas as any as HTMLCanvasElement);
+    }
+  } finally {
+    (input as any).dispose?.();
+  }
 }
 
 /**
@@ -311,11 +336,8 @@ export function flashAt(samples: Sample[], t: number): TransitionId {
 /** Detecta batidas pela energia do áudio e estima o BPM. */
 export async function detectBeats(file: Blob): Promise<{ beats: number[]; bpm?: number }> {
   try {
-    const buf = await file.arrayBuffer();
-    const AC: typeof AudioContext = (window as any).AudioContext || (window as any).webkitAudioContext;
-    const ac = new AC();
-    const audio = await ac.decodeAudioData(buf);
-    ac.close();
+    const audio = await decodeAudio(file);
+    if (!audio) return { beats: [] };
     const data = audio.getChannelData(0);
     const sr = audio.sampleRate;
     const hop = 512;

@@ -144,6 +144,13 @@ Web app (PWA no futuro) em português do Brasil, com público global. Fluxo:
 - Cor por corte: `slot.look` (brilho/contraste/saturação/temperatura) leva a cena pra cor do corte da referência
   (`lookFor` em match.ts, limites suaves); só vale com `recipe.matchColor === true` (desligado por padrão: escurecia). A cor medida (`look.exact`) vale sempre, menos com `matchColor === false`. Posição do rosto (`faceInfo`) entra no casamento.
 
+- Som (src/analysis/audio.ts): `decodeAudio` (decodeAudioData, e se o navegador não abrir, Mediabunny AudioBufferSink)
+  serve batidas, forma de onda, export e o player (se o <audio> falhar, toca pelo Web Audio). A trilha da referência
+  fica ligada sempre que o arquivo tem áudio (`hasAudioTrack`), mesmo sem batida achada.
+- Velocidade: leituras da referência (`readReferenceLocal`, `referenceFeatures`) decodificam os quadros que precisam
+  numa passada em ordem (`framesAt`, em lotes de 10–12 cortes), sem seek de <video>. Com `scanFile` os cortes já
+  são exatos e `refineCuts` é pulado. O mais lento que sobra é rosto por cena (rede neural; rápido com GPU).
+
 ## Projetos e celular
 - Projetos salvos sozinhos (src/projects.ts): edit no IndexedDB ('edyx' → projects), vídeos no OPFS
   (navigator.storage.getDirectory, pasta edyx/<projeto>) ou, sem createWritable (Safari), no IndexedDB ('files').

@@ -6,6 +6,7 @@ import { seekTo } from '../render/engineRef';
 import { effectName } from './Panels';
 import { splitAt } from './Inspector';
 import { placeScene } from '../analysis/analyze';
+import { decodeAudio } from '../analysis/audio';
 import { IconFx, IconAudio, IconMedia, IconOverlay, IconRedo, IconSplit, IconText, IconTrash, IconUndo } from './Icons';
 import { deleteText } from './Panels';
 import { lookFor } from '../analysis/match';
@@ -450,11 +451,8 @@ function peaksOf(url: string): Promise<Float32Array> {
   let p = peaksCache.get(url);
   if (!p) {
     p = (async () => {
-      const buf = await (await fetch(url)).arrayBuffer();
-      const AC: typeof AudioContext = (window as any).AudioContext || (window as any).webkitAudioContext;
-      const ac = new AC();
-      const audio = await ac.decodeAudioData(buf);
-      void ac.close();
+      const audio = await decodeAudio(url);
+      if (!audio) return new Float32Array(0);
       const ch = audio.getChannelData(0), step = Math.round(audio.sampleRate / 100);
       const out = new Float32Array(Math.ceil(ch.length / step));
       for (let i = 0; i < out.length; i++) {

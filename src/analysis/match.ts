@@ -1,7 +1,7 @@
 // Escolhe pra cada corte da referência a cena mais parecida: mesmo tipo de plano (tamanho do rosto: close,
 // médio, aberto), mesma quantidade de movimento, brilho e cor parecidos e duração que cabe no corte.
 // Tudo medido no navegador, sem IA. Quando nenhuma cena parece, usa a mais próxima e marca o corte.
-import { assignScenes, loadVideo, seek } from './analyze';
+import { assignScenes, framesAt } from './analyze';
 import { faceDistance, facesIn, type FaceHit } from './faces';
 import type { CastMember, Look, Recipe, Scene, ShotFeatures, Slot } from '../types';
 
@@ -35,44 +35,60 @@ function motionOf(a: Uint8ClampedArray, b: Uint8ClampedArray) {
 const loadImg = (src: string) => new Promise<HTMLImageElement>((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
 
 /** Mede os cortes da referência (quadro do meio pra rosto e cor; 25% e 75% pra movimento). */
-export async function referenceFeatures(url: string, slots: Slot[], onProgress: (p: number) => void, useFaces = true): Promise<ShotFeatures[]> {
-  const v = await loadVideo(url);
+export async function referenceFeatures(src: Blob | string, slots: Slot[], onProgress: (p: number) => void, useFaces = true): Promise<ShotFeatures[]> {
   const small = document.createElement('canvas'); small.width = SW; small.height = SH;
   const sctx = small.getContext('2d', { willReadFrequently: true })!;
-  const big = document.createElement('canvas');
-  big.width = 640; big.height = Math.round((v.videoHeight / v.videoWidth) * 640);
-  const bctx = big.getContext('2d')!;
   const out: ShotFeatures[] = [];
   let faces = useFaces;
   refHits.length = 0;
-  for (let k = 0; k < slots.length; k++) {
-    const s = slots[k], d = s.end - s.start;
-    // movimento medido em 1,2 s (como nas cenas); corte curto: no que der e proporcional
-    const iv = Math.min(1.2, d * 0.8);
-    const t1 = s.start + (d - iv) / 2;
-    await seek(v, t1);
-    sctx.drawImage(v, 0, 0, SW, SH);
-    const a = colorStats(sctx).px.slice();
-    await seek(v, t1 + iv);
-    sctx.drawImage(v, 0, 0, SW, SH);
-    const b = colorStats(sctx);
-    await seek(v, s.start + d * 0.5);
-    sctx.drawImage(v, 0, 0, SW, SH);
-    const m = colorStats(sctx);
-    let hits: FaceHit[] = [];
-    if (faces) {
-      try {
-        bctx.drawImage(v, 0, 0, big.width, big.height);
-        hits = await facesIn(big);
-        if (!hits.length && d > 0.5) { await seek(v, s.start + d * 0.3); bctx.drawImage(v, 0, 0, big.width, big.height); hits = await facesIn(big); }
-      } catch { faces = false; } // sem os modelos de rosto: compara só o resto
+  // quadros de cada corte decodificados numa passada só (em lotes): movimento em 1,2 s, cor no meio, rostos no meio
+  // (e a 30% se no meio não tiver rosto)
+  const plan = slots.map((s) => {
+    const d = s.end - s.start, iv = Math.min(1.2, d * 0.8), t1 = s.start + (d - iv) / 2;
+    return { a: t1, b: t1 + iv, m: s.start + d * 0.5, f: s.start + d * 0.3, d, iv };
+  });
+  const k4 = (t: number) => (+Math.max(0, t).toFixed(4)).toString();
+  const BATCH = 10;
+  for (let k0 = 0; k0 < slots.length; k0 += BATCH) {
+    const k1 = Math.min(slots.length, k0 + BATCH);
+    const stats = new Map<string, ReturnType<typeof colorStats>>();
+    const bigs = new Map<string, HTMLCanvasElement>();
+    const need: number[] = [], faceT = new Set<string>();
+    for (let k = k0; k < k1; k++) {
+      const p = plan[k];
+      need.push(p.a, p.b, p.m);
+      if (faces) { need.push(p.f); faceT.add(k4(p.m)); if (p.d > 0.5) faceT.add(k4(p.f)); }
     }
-    refHits[k] = hits;
-    const fi = biggest(hits) ?? { size: 0, x: -1, y: -1 };
-    out.push({ face: fi.size, fx: fi.x, fy: fi.y, faceOk: faces, motion: Math.min(1, motionOf(a, b.px) * Math.sqrt(1.2 / Math.max(0.1, iv))), bright: m.bright, sat: m.sat, warm: m.warm, con: m.con });
-    onProgress((k + 1) / slots.length);
+    await framesAt(src, need, 640, (t, frame) => {
+      sctx.drawImage(frame, 0, 0, SW, SH);
+      const cs = colorStats(sctx);
+      stats.set(k4(t), { ...cs, px: cs.px.slice() });
+      if (faceT.has(k4(t))) {
+        const c = document.createElement('canvas');
+        c.width = frame.width; c.height = frame.height;
+        c.getContext('2d')!.drawImage(frame, 0, 0);
+        bigs.set(k4(t), c);
+      }
+    });
+    for (let k = k0; k < k1; k++) {
+      const p = plan[k];
+      const a = stats.get(k4(p.a)), b = stats.get(k4(p.b)), m = stats.get(k4(p.m));
+      if (!a || !b || !m) { out.push({ face: 0, fx: -1, fy: -1, faceOk: false, motion: 0, bright: 0.3, sat: 0.3, warm: 0, con: 0.2 }); refHits[k] = []; continue; }
+      let hits: FaceHit[] = [];
+      if (faces) {
+        try {
+          const cm = bigs.get(k4(p.m));
+          if (cm) hits = await facesIn(cm);
+          const cf = bigs.get(k4(p.f));
+          if (!hits.length && cf) hits = await facesIn(cf);
+        } catch { faces = false; } // sem os modelos de rosto: compara só o resto
+      }
+      refHits[k] = hits;
+      const fi = biggest(hits) ?? { size: 0, x: -1, y: -1 };
+      out.push({ face: fi.size, fx: fi.x, fy: fi.y, faceOk: faces, motion: Math.min(1, motionOf(a.px, b.px) * Math.sqrt(1.2 / Math.max(0.1, p.iv))), bright: m.bright, sat: m.sat, warm: m.warm, con: m.con });
+      onProgress((k + 1) / slots.length);
+    }
   }
-  v.removeAttribute('src');
   return out;
 }
 

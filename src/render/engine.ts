@@ -1,3 +1,4 @@
+import { decodeAudio } from '../analysis/audio';
 import { frameSize, type AudioSource, type Clip, type ColorGrade, type EffectId, type Key, type Recipe, type Slot, type TextItem, type TransitionId } from '../types';
 import { overlayById } from './overlays';
 import { curveAt } from './speed';
@@ -147,6 +148,18 @@ export class Engine {
     }
     if (this.audioEl) { this.audioEl.volume = clamp(this.get().recipe.volume ?? 1, 0, 1); this.audioEl.currentTime = at; this.audioEl.play().catch(() => {}); }
   }
+  private async audioFallback(url: string, key: string) {
+    const buffer = await decodeAudio(url);
+    if (!buffer || key !== this.audioKey) return;
+    const AC: typeof AudioContext = (window as any).AudioContext || (window as any).webkitAudioContext;
+    const ctx = new AC();
+    // iPhone: o som só sai depois de um toque na tela
+    const unlock = () => { void ctx.resume(); };
+    document.addEventListener('pointerdown', unlock, { passive: true });
+    this.webAudio = { ctx, buffer, dest: ctx.destination };
+    this.audioEl = undefined;
+    if (this.playing) this.startAudio(this.now());
+  }
   private stopAudio() {
     if (this.waSrc) { try { this.waSrc.stop(); } catch { /* já parou */ } this.waSrc.disconnect(); this.waSrc = undefined; }
     this.audioEl?.pause();
@@ -185,6 +198,11 @@ export class Engine {
       this.audioEl?.pause();
       this.audioEl = url ? Object.assign(new Audio(url), { preload: 'auto' }) : undefined;
       this.audioKey = key;
+      // o navegador não toca o som desse arquivo no <audio> (alguns MP4 de celular/TikTok): decodifica e toca pelo
+      // Web Audio, igual no export
+      if (this.audioEl && url) {
+        this.audioEl.addEventListener('error', () => { void this.audioFallback(url, key); }, { once: true });
+      }
     }
   }
 
@@ -897,7 +915,8 @@ export async function exportVideo(
     await ac.resume().catch(() => {});
     const dest = ac.createMediaStreamDestination();
     try {
-      const buffer = await ac.decodeAudioData(await (await fetch(audioUrl)).arrayBuffer());
+      const buffer = await decodeAudio(audioUrl);
+      if (!buffer) throw new Error('sem som');
       eng.webAudio = { ctx: ac, buffer, dest };
       eng.audioEl = undefined;
     } catch {
