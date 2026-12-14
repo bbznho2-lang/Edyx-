@@ -13,7 +13,7 @@ type State = {
   projectId?: string;
   projectName: string;
   /** comparação com a referência no player: desligada, lado a lado ou cortina */
-  compare: 'off' | 'side' | 'wipe';
+  compare: 'off' | 'side' | 'wipe' | 'ref';
   theme: Theme;
   reference?: Reference;
   progress: { label: string; value: number };
@@ -73,7 +73,8 @@ const initialTheme = (): Theme => {
     const saved = localStorage.getItem('edyx-theme');
     if (saved === 'dark' || saved === 'light') return saved;
   } catch {}
-  return window.matchMedia?.('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+  // identidade do Edyx: preto e carvão com verde neon (o claro só se a pessoa escolher)
+  return 'dark';
 };
 
 /**

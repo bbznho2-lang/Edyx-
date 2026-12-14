@@ -11,6 +11,7 @@ import { TRANSITIONS, EFFECTS } from '../render/fx';
 import { IconExport } from './Icons';
 import { castRule, distribute } from '../analysis/match';
 import { overlayById } from '../render/overlays';
+import { runFix } from '../fix';
 
 const ts = (t: number) => {
   const m = Math.floor(t / 60), s = t - m * 60;
@@ -81,6 +82,7 @@ export function Result() {
           <h2>Edit montado a partir da referência</h2>
           <ul className="facts">
             {aligned > 0 && <li><b>{aligned}</b> de {slots.length} cortes achados quadro a quadro nos seus vídeos (momento, velocidade, zoom, espelho e cor medidos)</li>}
+            {slots.some((x) => x.keys?.length) && <li><b>{slots.filter((x) => x.keys?.length).length}</b> cortes com keyframes em todo quadro (movimento de câmera, giro, flashes, desfoque, RGB split)</li>}
             <li><b>{slots.length}</b> cortes no tempo da referência{recipe.fps ? ` (${+recipe.fps.toFixed(2)} qps)` : ''}</li>
             <li><b>{trans}</b> transições copiadas</li>
             <li><b>{slow}</b> trechos em slowed (liso)</li>
@@ -100,14 +102,20 @@ export function Result() {
               <h3>Pra conferir</h3>
               {empty > 0 && <p className="hint">{empty} corte(s) sem cena: adicione mais vídeos.</p>}
               {notFound.map(({ s, i }) => (
-                <button key={'nf' + s.id} className="check-row" onClick={() => adjust(s.id)}>
-                  <span className="tag warn">!</span> Corte {i + 1}: não achei esse plano nos seus vídeos, usei a cena mais parecida
-                </button>
+                <div key={'nf' + s.id} className="check-line">
+                  <button className="check-row" onClick={() => adjust(s.id)}>
+                    <span className="tag warn">!</span> Corte {i + 1}: não achei esse plano nos seus vídeos, usei a cena mais parecida
+                  </button>
+                  <button className="btn small" onClick={() => { seekTo(s.start + 0.01); void runFix(s.id); }} aria-label={`Corrigir o corte ${i + 1} com IA`}>Corrigir com IA</button>
+                </div>
               ))}
               {mismatch.filter(({ s }) => !notFound.some((n) => n.s.id === s.id)).map(({ s, i }) => (
-                <button key={s.id} className="check-row" onClick={() => adjust(s.id)}>
-                  <span className="tag warn">!</span> Corte {i + 1}: {s.mismatch}
-                </button>
+                <div key={s.id} className="check-line">
+                  <button className="check-row" onClick={() => adjust(s.id)}>
+                    <span className="tag warn">!</span> Corte {i + 1}: {s.mismatch}
+                  </button>
+                  <button className="btn small" onClick={() => { seekTo(s.start + 0.01); void runFix(s.id); }} aria-label={`Corrigir o corte ${i + 1} com IA`}>Corrigir com IA</button>
+                </div>
               ))}
               {review.map((t) => (
                 <button key={t.id} className="check-row" onClick={() => { const st = useStore.getState(); st.selectText(t.id); seekTo(t.start + 0.01); adjust(); st.setLeftTab('text'); }}>

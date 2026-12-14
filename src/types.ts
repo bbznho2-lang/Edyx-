@@ -24,6 +24,17 @@ export type OverlayItem = { id: string; overlayId: string; start: number; end: n
 /** Enquadramento da cena dentro do quadro: x/y de -1 a 1 (posição), zoom a partir de 1. */
 export type Frame = { x: number; y: number; zoom: number; rot?: number; /** imagem espelhada (medido na referência) */ flip?: boolean };
 
+/**
+ * Keyframe medido num quadro do corte (tempo local do corte). cx/cy/hf/rot: recorte do original que a referência
+ * mostra (centro em fração, altura em fração, giro em graus); gain/off: exposição (ref = gain·orig + off·255);
+ * blur: desfoque (fração da altura); mb/ma: motion blur (comprimento em fração da altura, ângulo em graus);
+ * rgb: RGB split (fração da largura).
+ */
+export type Key = { t: number; /** instante do original mostrado nesse quadro (velocidade medida quadro a quadro) */ s?: number; cx: number; cy: number; hf: number; rot: number; gain: number; off: number; blur?: number; mb?: number; ma?: number; rgb?: number };
+
+/** Efeito empilhado num corte: começa e termina em segundos dentro do corte, com força própria. */
+export type FxItem = { id: string; effect: EffectId; start: number; end: number; intensity: number };
+
 export type Slot = {
   id: string;
   start: number;            // segundos na timeline final
@@ -49,6 +60,16 @@ export type Slot = {
   mismatch?: string;
   /** cor do corte ajustada pra ficar igual ao plano da referência */
   look?: Look;
+  /** corte de cor pura (flash de poucos quadros medido na referência): pinta essa cor em vez de cena */
+  flat?: string;
+  /** lugares dos vídeos já recusados nesse corte ("Corrigir com IA" não volta neles) */
+  avoid?: { clipId: string; at: number }[];
+  /** mais efeitos no mesmo corte, cada um no seu trecho (segundos do corte) e com sua força */
+  fx?: FxItem[];
+  /** keyframes medidos quadro a quadro na referência (movimento, exposição, desfoque, RGB split) */
+  keys?: Key[];
+  /** usar os keyframes medidos (a pessoa pode desligar e voltar ao enquadramento simples) */
+  keysOn?: boolean;
   /** o corte foi achado quadro a quadro nos vídeos: confiança, instante, velocidade, zoom, espelho e curva medidos */
   aligned?: { score: number; at: number; speed: number; zoom: number; flip: boolean; curve?: import('./render/speed').CurveId; sure?: boolean; mid?: number; midX?: number; /** overlays medidos (o que a referência tem por cima do quadro original) */ overlays?: { id: string; strength: number }[] };
 };
@@ -102,6 +123,8 @@ export type Recipe = {
   texts?: TextItem[];
   /** quadros por segundo da referência (a base de tempo do edit e do export) */
   fps?: number;
+  /** largura/altura da referência (os keyframes medidos guardam o recorte nessa proporção) */
+  refAr?: number;
   /** aplicar a cor de cada plano da referência nos cortes (padrão: sim) */
   matchColor?: boolean;
   /** personagens achados na referência e nos vídeos (rosto), pra cada corte usar cena com as mesmas pessoas */

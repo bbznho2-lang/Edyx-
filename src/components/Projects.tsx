@@ -52,7 +52,7 @@ export function Projects() {
       <main className="home">
         <button className="new-project" onClick={() => { useStore.getState().reset(); useStore.getState().setScreen('start'); }}>
           <span className="plus" aria-hidden="true">+</span>
-          <span><b>Novo projeto</b><span className="hint">Mande o edit de referência e as cenas da série</span></span>
+          <span><b>Novo projeto</b><span className="hint">Mande um edit e os vídeos do seu personagem</span></span>
         </button>
 
         <div className="home-head">

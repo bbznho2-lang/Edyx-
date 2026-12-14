@@ -9,19 +9,20 @@ import { Inspector, deleteSlot, duplicateSlot, moveSlot, splitAt, type Tab } fro
 import { ExportModal } from './ExportModal';
 import { AiModal } from './Brief';
 import { AudioPanel, EffectsPanel, FiltersPanel, OverlaysPanel, ScenesPanel, TextPanel, TransitionsPanel, addText, deleteText, duplicateText } from './Panels';
-import { IconCopy, IconAudio, IconExport, IconFilter, IconFrame, IconFx, IconMedia, IconOverlay, IconSlow, IconSplit, IconText, IconTransition, IconTrash } from './Icons';
+import { IconUndo, IconRedo, IconMagic, IconCopy, IconAudio, IconExport, IconFilter, IconFrame, IconFx, IconMedia, IconOverlay, IconSlow, IconSplit, IconText, IconTransition, IconTrash } from './Icons';
 import { goHome, Notice } from './Editor';
+import { runFix } from '../fix';
 
 type SheetId = 'scenes' | 'audio' | 'text' | 'overlays' | 'effects' | 'transitions' | 'filters' | 'adjust' | 'speed' | 'overlay-adjust';
 
 const SHEETS: Record<SheetId, { title: string; body: () => ReactNode }> = {
-  scenes: { title: 'Cenas', body: () => <ScenesPanel /> },
+  scenes: { title: 'Clipes', body: () => <ScenesPanel /> },
   audio: { title: 'Áudio', body: () => <AudioPanel /> },
   text: { title: 'Texto', body: () => <TextPanel /> },
   overlays: { title: 'Overlays', body: () => <OverlaysPanel /> },
   effects: { title: 'Efeitos', body: () => <EffectsPanel /> },
   transitions: { title: 'Transições', body: () => <TransitionsPanel /> },
-  filters: { title: 'Filtros', body: () => <FiltersPanel /> },
+  filters: { title: 'Ajustes de cor', body: () => <FiltersPanel /> },
   adjust: { title: 'Ajustar corte', body: () => <Inspector initial={'video' as Tab} /> },
   speed: { title: 'Velocidade', body: () => <Inspector initial={'speed' as Tab} /> },
   'overlay-adjust': { title: 'Overlay', body: () => <Inspector /> },
@@ -34,6 +35,8 @@ export function MobileEditor() {
   const selSlot = useStore((s) => s.selectedSlotId);
   const selOv = useStore((s) => s.selectedOverlayId);
   const selTx = useStore((s) => s.selectedTextId);
+  const canUndo = useStore((s) => s.past.length > 0);
+  const canRedo = useStore((s) => s.future.length > 0);
   const [sheet, setSheet] = useState<SheetId>();
   // efeito/transição aplicado: fecha a gaveta pra pessoa ver o corte tocando
   useEffect(() => {
@@ -47,16 +50,18 @@ export function MobileEditor() {
   useEffect(() => { if (sheet === 'overlay-adjust' && !selOv) setSheet(undefined); }, [selOv, sheet]);
 
   const open = (id: SheetId) => () => { useStore.getState().setPlaying(false); setSheet(id); };
+  // barra de baixo (ordem da especificação): Clipes, Texto, Efeitos, Transições, Áudio, Ajustes (+ Overlays)
   const main: Tool[] = [
-    { id: 'scenes', name: 'Cenas', Icon: IconMedia, run: open('scenes') },
-    { id: 'audio', name: 'Áudio', Icon: IconAudio, run: open('audio') },
+    { id: 'scenes', name: 'Clipes', Icon: IconMedia, run: open('scenes') },
     { id: 'text', name: 'Texto', Icon: IconText, run: () => { if (!useStore.getState().recipe.texts?.length) addText(); setSheet('text'); } },
-    { id: 'overlays', name: 'Overlays', Icon: IconOverlay, run: open('overlays') },
     { id: 'effects', name: 'Efeitos', Icon: IconFx, run: open('effects') },
     { id: 'transitions', name: 'Transições', Icon: IconTransition, run: open('transitions') },
-    { id: 'filters', name: 'Filtros', Icon: IconFilter, run: open('filters') },
+    { id: 'audio', name: 'Áudio', Icon: IconAudio, run: open('audio') },
+    { id: 'filters', name: 'Ajustes', Icon: IconFilter, run: open('filters') },
+    { id: 'overlays', name: 'Overlays', Icon: IconOverlay, run: open('overlays') },
   ];
   const cut: Tool[] = [
+    { id: 'fix', name: 'Corrigir com IA', Icon: IconMagic, run: () => { const id = useStore.getState().selectedSlotId; if (id) void runFix(id); } },
     { id: 'scene', name: 'Trocar cena', Icon: IconMedia, run: open('scenes') },
     { id: 'speed', name: 'Velocidade', Icon: IconSlow, run: open('speed') },
     { id: 'fx', name: 'Efeito', Icon: IconFx, run: open('effects') },
@@ -85,13 +90,16 @@ export function MobileEditor() {
   const mode = selTx ? 'Texto' : selOv ? 'Overlay' : selSlot ? `Corte ${useStore.getState().recipe.slots.findIndex((s) => s.id === selSlot) + 1}` : '';
 
   return (
-    <div className="m-editor">
+    <div className={`m-editor${sheet ? ' with-sheet' : ''}`}>
       <header className="m-top">
-        <button className="icon-btn" onClick={goHome} aria-label="Voltar aos projetos">←</button>
+        <button className="icon-btn" onClick={() => { const st = useStore.getState(); st.setPlaying(false); if (st.reference) st.setScreen('review'); else goHome(); }}
+          aria-label={useStore.getState().reference ? 'Voltar ao resultado' : 'Voltar aos projetos'}>←</button>
         <span className="m-name">{projectName || 'Edit'}</span>
-        {useStore.getState().reference && <button className="btn small" onClick={() => { useStore.getState().setPlaying(false); useStore.getState().setScreen('review'); }}>Resultado</button>}
+        <button className="icon-btn" onClick={() => useStore.getState().undo()} disabled={!canUndo} aria-label="Desfazer"><IconUndo size={20} /></button>
+        <button className="icon-btn" onClick={() => useStore.getState().redo()} disabled={!canRedo} aria-label="Refazer"><IconRedo size={20} /></button>
         <button className="btn primary small" onClick={() => { useStore.getState().setPlaying(false); setExporting(true); }}><IconExport size={16} /> Exportar</button>
       </header>
+      <Notice />
       <Preview />
       <Timeline />
       <nav className="m-tools" aria-label={mode ? `Ferramentas do ${mode.toLowerCase()}` : 'Ferramentas'}>
@@ -106,9 +114,10 @@ export function MobileEditor() {
       </nav>
       {sheet && (
         <div className="sheet-back" onClick={() => setSheet(undefined)}>
-          <div className="sheet tall" role="dialog" aria-modal="true" aria-label={SHEETS[sheet].title} onClick={(e) => e.stopPropagation()}>
+          <div className="sheet half" role="dialog" aria-modal="true" aria-label={SHEETS[sheet].title} onClick={(e) => e.stopPropagation()}>
             <div className="sheet-bar">
               <div className="sheet-grip" />
+              <span className="sheet-title">{SHEETS[sheet].title}</span>
               <button className="btn small primary" onClick={() => setSheet(undefined)}>Pronto</button>
             </div>
             <div className="sheet-body">{SHEETS[sheet].body()}</div>
@@ -117,7 +126,6 @@ export function MobileEditor() {
       )}
       {exporting && <ExportModal onClose={() => setExporting(false)} />}
       <AiModal />
-      <Notice />
     </div>
   );
 }

@@ -10,14 +10,15 @@
 //  - a cor do corte (brilho, contraste, saturação, temperatura, preto e branco) comparando com o original
 // Tudo no aparelho: Mediabunny decodifica só os trechos necessários, em tamanho pequeno.
 import { ALL_FORMATS, BlobSource, CanvasSink, Input } from 'mediabunny';
-import type { Aspect, Clip, Frame, Look, Scene, Slot } from '../types';
+import type { Aspect, Clip, Frame, Key, Look, Scene, Slot } from '../types';
+import { sourceTime } from '../render/engine';
 import type { CurveId } from '../render/speed';
 import { THUMB_H, THUMB_W, videoIndex } from './analyze';
 import { cropLike, grainLevel, overlaysIn, type Found } from './overlayDetect';
 
 /** Imagem em tons de cinza em 3 tamanhos (pra recortar sem serrilhado em qualquer zoom). */
 type Pyr = { w: number; h: number; ar: number; lv: { w: number; h: number; px: Float32Array }[] };
-type Crop = { hf: number; cx: number; cy: number; flip: boolean };
+type Crop = { hf: number; cx: number; cy: number; flip: boolean; /** giro em graus (imagem girada no sentido horário) */ rot?: number };
 
 const ASPECT_WH: Record<Aspect, [number, number]> = { '9:16': [9, 16], '4:5': [4, 5], '1:1': [1, 1], '16:9': [16, 9] };
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -42,8 +43,8 @@ function half(px: Float32Array, w: number, h: number) {
   return { w: W, h: H, px: out };
 }
 
-function pyramid(src: CanvasImageSource, w: number, h: number): Pyr {
-  const W = 192, H = Math.max(8, Math.round((W * h) / w));
+function pyramid(src: CanvasImageSource, w: number, h: number, base = 192): Pyr {
+  const W = base, H = Math.max(8, Math.round((W * h) / w));
   const l0 = { w: W, h: H, px: grayOf(src, W, H) };
   const l1 = half(l0.px, l0.w, l0.h);
   const l2 = half(l1.px, l1.w, l1.h);
@@ -101,17 +102,38 @@ function patch(src: CanvasImageSource, pw: number, ph: number, flip = false) {
  * Correlação entre o recorte da referência e a mesma área da cena (1 = igual; aguenta mudança de brilho e
  * contraste). `refAr` = largura/altura da referência; fora da cena conta como preto (vídeo "encaixado").
  */
-function ncc(ref: Float32Array, pw: number, ph: number, refAr: number, P: Pyr, c: Crop) {
+function ncc(ref: Float32Array, pw: number, ph: number, refAr: number, P: Pyr, c: Crop, fine = false) {
   const srcAr = P.ar;
   const wf = (c.hf * refAr) / srcAr;
-  // nível da pirâmide: perto de 1 pixel da cena por amostra
+  // nível da pirâmide: perto de 1 pixel da cena por amostra (no ajuste fino, mais detalhe e leitura entre pixels)
   const spp = (c.hf * P.h) / ph;
-  const L = spp >= 3.5 ? 2 : spp >= 1.8 ? 1 : 0;
+  const L = fine ? (spp >= 5 ? 2 : spp >= 2.5 ? 1 : 0) : spp >= 3.5 ? 2 : spp >= 1.8 ? 1 : 0;
   const lv = P.lv[L];
+  if (fine) return nccFine(ref, pw, ph, wf, srcAr, lv, c);
   const x0 = (c.cx - wf / 2) * lv.w, y0 = (c.cy - c.hf / 2) * lv.h;
   const sx = (wf * lv.w) / pw, sy = (c.hf * lv.h) / ph;
   let sum = 0, sum2 = 0, dot = 0, n = 0;
   const mk = maskOf(pw, ph);
+  if (c.rot) {
+    // girada: cada ponto da referência vem do ponto do original girado de volta em volta do centro do recorte
+    // (em unidades da altura, pra não entortar)
+    const th = (c.rot * Math.PI) / 180, co = Math.cos(th), si = Math.sin(th);
+    for (let j = 0; j < ph; j++) {
+      const dy = ((j + 0.5) / ph - 0.5) * c.hf;
+      for (let i = 0; i < pw; i++) {
+        if (!mk[j * pw + i]) continue;
+        n++;
+        const ii = c.flip ? pw - 1 - i : i;
+        const dx = ((ii + 0.5) / pw - 0.5) * wf * srcAr;
+        const rx = co * dx + si * dy, ry = -si * dx + co * dy;
+        const x = Math.floor((c.cx + rx / srcAr) * lv.w), y = Math.floor((c.cy + ry) * lv.h);
+        const v = x >= 0 && x < lv.w && y >= 0 && y < lv.h ? lv.px[y * lv.w + x] : 0;
+        sum += v; sum2 += v * v; dot += v * ref[j * pw + i];
+      }
+    }
+    const vr = sum2 - (sum * sum) / n;
+    return vr > 1e-3 ? dot / Math.sqrt(vr) : 0;
+  }
   for (let j = 0; j < ph; j++) {
     const y = Math.floor(y0 + (j + 0.5) * sy);
     const row = y >= 0 && y < lv.h ? y * lv.w : -1;
@@ -126,6 +148,33 @@ function ncc(ref: Float32Array, pw: number, ph: number, refAr: number, P: Pyr, c
   }
   const varr = sum2 - (sum * sum) / n;
   return varr > 1e-3 ? dot / Math.sqrt(varr) : 0;
+}
+
+/** Igual ao `ncc`, lendo a cena entre pixels (bilinear) e com giro: pra seguir movimento lento quadro a quadro. */
+function nccFine(ref: Float32Array, pw: number, ph: number, wf: number, srcAr: number, lv: { w: number; h: number; px: Float32Array }, c: Crop) {
+  const th = ((c.rot ?? 0) * Math.PI) / 180, co = Math.cos(th), si = Math.sin(th);
+  const mk = maskOf(pw, ph);
+  let sum = 0, sum2 = 0, dot = 0, n = 0;
+  const W = lv.w, H = lv.h, px = lv.px;
+  for (let j = 0; j < ph; j++) {
+    const dy = ((j + 0.5) / ph - 0.5) * c.hf;
+    for (let i = 0; i < pw; i++) {
+      if (!mk[j * pw + i]) continue;
+      n++;
+      const ii = c.flip ? pw - 1 - i : i;
+      const dx = ((ii + 0.5) / pw - 0.5) * wf * srcAr;
+      const rx = co * dx + si * dy, ry = -si * dx + co * dy;
+      const x = (c.cx + rx / srcAr) * W - 0.5, y = (c.cy + ry) * H - 0.5;
+      let v = 0;
+      if (x >= 0 && y >= 0 && x < W - 1 && y < H - 1) {
+        const x0 = x | 0, y0 = y | 0, fx = x - x0, fy = y - y0, k = y0 * W + x0;
+        v = (px[k] * (1 - fx) + px[k + 1] * fx) * (1 - fy) + (px[k + W] * (1 - fx) + px[k + W + 1] * fx) * fy;
+      }
+      sum += v; sum2 += v * v; dot += v * ref[j * pw + i];
+    }
+  }
+  const vr = sum2 - (sum * sum) / Math.max(1, n);
+  return vr > 1e-3 ? dot / Math.sqrt(vr) : 0;
 }
 
 /** Todos os recortes possíveis da cena com o formato da referência: zoom, posição e espelho. */
@@ -242,7 +291,8 @@ export type AlignInfo = { score: number; at: number; speed: number; zoom: number
 export async function alignSlots(
   refFile: Blob, slots: Slot[], scenes: Scene[], clips: Clip[],
   files: (clip: Clip) => Promise<Blob>, aspect: Aspect, onProgress: (p: number) => void, alive: () => void,
-): Promise<{ slots: Slot[]; found: number; slow: number; zoomed: number; flipped: number; graded: number }> {
+  fps = 30, onTrack?: (p: number) => void, opts: { avoid?: { clipId: string; at: number }[] } = {},
+): Promise<{ slots: Slot[]; found: number; slow: number; zoomed: number; flipped: number; graded: number; refAr?: number; tracked?: number }> {
   const out = slots.map((s) => ({ ...s }));
   const input = new Input({ source: new BlobSource(refFile), formats: ALL_FORMATS });
   const track = await input.getPrimaryVideoTrack();
@@ -291,6 +341,7 @@ export async function alignSlots(
 
   let found = 0, slow = 0, zoomed = 0, flipped = 0, graded = 0, k0 = 0;
   let lastCrop: Crop | null = null;
+  const cropOf = new Map<number, Crop>();
   const dist = (sc: Scene, t: number) => (t < sc.start ? sc.start - t : t > sc.end ? t - sc.end : 0);
   for (let k = 0; k < out.length; k++) {
     const sl = out[k];
@@ -322,6 +373,8 @@ export async function alignSlots(
     for (const d of deep) {
       if (cands.length >= 3 || d.score < 0.3 || (cands.length && d.score < cands[0].score - 0.25)) break;
       if (cands.some((c) => c.clip.id === d.e.clip.id && Math.abs(c.t - d.e.t) < 2.5)) continue;
+      // lugares que a pessoa já recusou ("Corrigir com IA")
+      if (opts.avoid?.some((a) => a.clipId === d.e.clip.id && Math.abs(a.at - d.e.t) < 2.5)) continue;
       cands.push({ clip: d.e.clip, t: d.e.t, score: d.score, crop: d.crop });
     }
     onProgress(0.1 + 0.9 * ((k + 0.3) / out.length));
@@ -499,6 +552,7 @@ export async function alignSlots(
     const scOf = scenes.filter((x) => x.clipId === win!.clip.id)
       .sort((a, b) => dist(a, offset) - dist(b, offset))[0];
     lastCrop = midCrop;
+    cropOf.set(k, midCrop);
     out[k] = {
       ...sl,
       clipId: win.clip.id,
@@ -528,9 +582,10 @@ export async function alignSlots(
     const med = sureSpeeds[Math.floor(sureSpeeds.length / 2)];
     for (const s of out) {
       const a = s.aligned;
-      if (!a || a.sure) continue;
-      const ratio = a.speed / med;
-      if (ratio > 1 / 2.5 && ratio < 2.5) {
+      // corte curto não mede velocidade sozinho; corte longo com velocidade muito fora do edit e nota baixa também não
+      const odd = a && a.sure && (a.speed / med > 2.5 || a.speed / med < 0.4) && a.score < 0.9;
+      if (!a || (a.sure && !odd)) continue;
+      {
         const offset = Math.max(0, (a.mid ?? a.at) - med * (a.midX ?? 0));
         s.speed = med; s.clipOffset = +offset.toFixed(3); s.curve = undefined;
         s.smooth = med < 0.95 ? true : s.smooth;
@@ -538,10 +593,103 @@ export async function alignSlots(
       }
     }
   }
+  // flash(es) de poucos quadros dentro do mesmo plano viraram "cortes": junta de volta num corte só
+  // (de um corte achado até o próximo achado, se tudo no meio é curtinho e o tempo do original continua)
+  for (let a = 0; a < out.length - 2; a++) {
+    const A = out[a];
+    if (!A.aligned || typeof A.speed !== 'number') continue;
+    let c = a + 1;
+    while (c < out.length && !out[c].aligned && out[c].end - out[c].start <= 0.25) c++;
+    if (c >= out.length || c === a + 1 || !out[c].aligned) {
+      // também: o do meio achado mas curtinho (o próprio flash achado)
+      if (c === a + 1 && c + 1 < out.length && out[c].end - out[c].start <= 0.12 && out[c + 1].aligned) c = c + 1; else continue;
+    }
+    const C = out[c];
+    if (C.clipId !== A.clipId || C.start - A.end > 0.6) continue;
+    const pred = A.clipOffset + A.speed * (C.start - A.start);
+    if (Math.abs(pred - C.clipOffset) > 0.3) continue;
+    const sp = (C.clipOffset - A.clipOffset) / Math.max(0.05, C.start - A.start);
+    const speed = sp > 0.05 && sp < 4 ? +sp.toFixed(2) : A.speed;
+    const merged: Slot = { ...A, end: C.end, transitionOut: C.transitionOut, speed, clipEnd: Math.max(A.clipEnd ?? 0, C.clipEnd ?? 0) || A.clipEnd,
+      aligned: { ...A.aligned, speed } };
+    const n = c - a;
+    out.splice(a, n + 1, merged);
+    const moved = new Map<number, Crop>();
+    for (const [i2, cr] of cropOf) { if (i2 <= a) moved.set(i2, cr); else if (i2 > c) moved.set(i2 - n, cr); }
+    cropOf.clear();
+    for (const [i2, cr] of moved) cropOf.set(i2, cr);
+    a--; // pode juntar de novo com o próximo
+  }
   slow = out.filter((s) => s.aligned && (s.aligned.speed < 0.95 || s.aligned.curve)).length;
+  const editSpeed = (() => { const v = out.filter((s) => s.aligned?.sure).map((s) => s.aligned!.speed).sort((x, y) => x - y); return v.length ? v[Math.floor(v.length / 2)] : 1; })();
+
+  // 4) quadro a quadro: posição, zoom, giro, exposição, desfoque e RGB split de cada quadro do corte
+  //    (depois de fechar a velocidade, pra usar exatamente o mesmo tempo que o player vai mostrar)
+  const total = out.reduce((a, s) => a + (s.aligned ? (s.end - s.start) * fps : 0), 0);
+  const every = total > 1500 ? 3 : total > 800 ? 2 : 1;
+  let done = 0;
+  for (let k = 0; k < out.length; k++) {
+    const sl = out[k];
+    const c0 = cropOf.get(k);
+    const clip = clips.find((c) => c.id === sl.clipId);
+    if (!sl.aligned || !c0 || !clip) continue;
+    try {
+      const src = await sinkOf(clip);
+      const over: Found[] = [];
+      const keys = await trackCut(sl, clip, c0, refAr, colorSink, src.color, fps, every, alive, editSpeed, over);
+      if (keys.length >= 2) {
+        // overlays medidos com o recorte exato: só valem os que aparecem nos 2 quadros olhados (fica o grão, medido no tempo)
+        const grain = sl.aligned?.overlays?.filter((o) => o.id === 'grain') ?? [];
+        const sure = over.filter((o) => ((o as any).n ?? 1) >= 2).map((o) => ({ id: o.id, strength: +o.strength.toFixed(2) }));
+        const ovs = [...grain, ...sure];
+        if (sl.aligned) sl.aligned = { ...sl.aligned, overlays: ovs.length ? ovs : undefined };
+        // velocidade medida quadro a quadro (o tempo do original em cada quadro manda; a média vai pro painel)
+        const k0 = keys[0], k1 = keys[keys.length - 1];
+        const sp = k1.t > k0.t ? (k1.s! - k0.s!) / (k1.t - k0.t) : sl.speed;
+        out[k] = { ...sl, keys, keysOn: true, speed: typeof sp === 'number' ? +Math.max(0.05, Math.min(4, sp)).toFixed(2) : sl.speed,
+          clipOffset: +Math.max(0, k0.s! - (typeof sp === 'number' ? sp : 1) * k0.t).toFixed(3),
+          aligned: sl.aligned ? { ...sl.aligned, speed: typeof sp === 'number' ? +sp.toFixed(2) : sl.aligned.speed } : sl.aligned };
+      }
+    } catch (e: any) {
+      if (e?.message === 'cancelado') throw e;
+      // fica registrado pra conferir (o corte continua com o enquadramento simples)
+      (globalThis as any).__edyxTrackErrors = [...((globalThis as any).__edyxTrackErrors ?? []), `${k}: ${e?.message ?? e}`];
+    }
+    done += (sl.end - sl.start) * fps;
+    onTrack?.(Math.min(1, done / Math.max(1, total)));
+  }
+  // corte curtinho e liso na referência (flash branco/preto de poucos quadros): vira cor pura igual à referência
+  const FLASH = new Set(['flash_white', 'flash_black', 'double_flash', 'exposure']);
+  for (let k = 0; k < out.length; k++) {
+    const sl = out[k];
+    if (sl.aligned || sl.end - sl.start > 0.25) continue;
+    try {
+      const w = await colorSink.getCanvas((sl.start + sl.end) / 2);
+      if (!w) continue;
+      const c = w.canvas as any as HTMLCanvasElement;
+      const d = c.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, c.width, c.height).data;
+      let r = 0, g = 0, b = 0, l2 = 0;
+      const n = d.length / 4;
+      for (let i = 0; i < d.length; i += 4) { r += d[i]; g += d[i + 1]; b += d[i + 2]; const y = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]; l2 += y * y; }
+      r /= n; g /= n; b /= n;
+      const ly = 0.299 * r + 0.587 * g + 0.114 * b;
+      const sd = Math.sqrt(Math.max(0, l2 / n - ly * ly));
+      if (sd < 10 && (ly > 215 || ly < 25)) {
+        const hex = (v: number) => Math.round(v).toString(16).padStart(2, '0');
+        out[k] = { ...sl, flat: `#${hex(r)}${hex(g)}${hex(b)}`, transitionOut: FLASH.has(sl.transitionOut) ? 'cut' : sl.transitionOut, mismatch: undefined };
+        if (k > 0 && FLASH.has(out[k - 1].transitionOut)) out[k - 1] = { ...out[k - 1], transitionOut: 'cut' };
+      }
+    } catch (e: any) { if (e?.message === 'cancelado') throw e; }
+  }
+  // entre dois cortes medidos quadro a quadro (ou de cor pura) a luz de cada quadro já está medida: sem flash a mais
+  for (let k = 0; k < out.length - 1; k++) {
+    const a = out[k], b = out[k + 1];
+    const measured = (x: Slot) => !!x.flat || !!x.keys?.length;
+    if (measured(a) && measured(b) && FLASH.has(a.transitionOut)) out[k] = { ...a, transitionOut: 'cut' };
+  }
   for (const s of sinks.values()) (s.input as any).dispose?.();
   (input as any).dispose?.();
-  return { slots: out, found, slow, zoomed, flipped, graded };
+  return { slots: out, found, slow, zoomed, flipped, graded, refAr, tracked: out.filter((s) => s.keys?.length).length };
 }
 
 /**
@@ -580,4 +728,277 @@ export function overlaysFromSlots(slots: Slot[]): import('../types').OverlayItem
     flush();
   }
   return items;
+}
+
+/* ------------------------------------------------------------------------------------------------------------
+ * Quadro a quadro (keyframes medidos)
+ * ---------------------------------------------------------------------------------------------------------- */
+
+/** O recorte do original desenhado como a referência mostra (zoom, posição, giro, espelho), no tamanho pedido. */
+function renderCrop(src: CanvasImageSource & { width: number; height: number }, c: Crop, w: number, h: number) {
+  const out = document.createElement('canvas');
+  out.width = w; out.height = h;
+  const ctx = out.getContext('2d', { willReadFrequently: true })!;
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, w, h);
+  const k = h / (c.hf * src.height);
+  ctx.translate(w / 2, h / 2);
+  if (c.flip) ctx.scale(-1, 1);
+  if (c.rot) ctx.rotate((c.rot * Math.PI) / 180);
+  ctx.scale(k, k);
+  ctx.drawImage(src, -c.cx * src.width, -c.cy * src.height);
+  return out;
+}
+
+function grayData(c: HTMLCanvasElement) {
+  const d = c.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, c.width, c.height).data;
+  const g = new Float32Array(c.width * c.height);
+  for (let i = 0, j = 0; i < g.length; i++, j += 4) g[i] = 0.299 * d[j] + 0.587 * d[j + 1] + 0.114 * d[j + 2];
+  return g;
+}
+
+/** ref ≈ a·orig + b (sem os pontos que destoam: letras, overlays) */
+function lumFit(o: Float32Array, r: Float32Array) {
+  let a = 1, b = 0, keep: Uint8Array | null = null;
+  for (let pass = 0; pass < 2; pass++) {
+    let n = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
+    for (let i = 0; i < o.length; i++) { if (keep && !keep[i]) continue; n++; sx += o[i]; sy += r[i]; sxx += o[i] * o[i]; sxy += o[i] * r[i]; }
+    const den = n * sxx - sx * sx;
+    a = den > 1 ? (n * sxy - sx * sy) / den : 0;
+    a = Math.max(0, Math.min(4, a));
+    b = (sy - a * sx) / Math.max(1, n);
+    let e2 = 0;
+    for (let i = 0; i < o.length; i++) e2 += (r[i] - a * o[i] - b) ** 2;
+    const lim = 2.2 * Math.sqrt(e2 / o.length) + 4;
+    keep = new Uint8Array(o.length);
+    for (let i = 0; i < o.length; i++) keep[i] = Math.abs(r[i] - a * o[i] - b) < lim ? 1 : 0;
+  }
+  return { a, b };
+}
+
+function corr(x: Float32Array, y: Float32Array) {
+  let sx = 0, sy = 0;
+  for (let i = 0; i < x.length; i++) { sx += x[i]; sy += y[i]; }
+  const mx = sx / x.length, my = sy / y.length;
+  let d = 0, nx = 0, ny = 0;
+  for (let i = 0; i < x.length; i++) { const a = x[i] - mx, b = y[i] - my; d += a * b; nx += a * a; ny += b * b; }
+  return nx > 1 && ny > 1 ? d / Math.sqrt(nx * ny) : 0;
+}
+
+function gradEnergy(g: Float32Array, w: number, h: number) {
+  let e = 0;
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+    const i = y * w + x;
+    e += Math.abs(g[i + 1] - g[i - 1]) + Math.abs(g[i + w] - g[i - w]);
+  }
+  return e / ((w - 2) * (h - 2));
+}
+
+/** Desfoque da referência: testa desfoque comum e de movimento (4 direções) no original até bater. */
+function measureBlur(crop: HTMLCanvasElement, refG: Float32Array) {
+  const w = crop.width, h = crop.height;
+  const base = corr(grayData(crop), refG);
+  let best: { score: number; blur?: number; mb?: number; ma?: number } = { score: base };
+  const tmp = document.createElement('canvas');
+  tmp.width = w; tmp.height = h;
+  const t = tmp.getContext('2d', { willReadFrequently: true })!;
+  for (const r of [1.5, 3, 5, 8]) {
+    t.filter = `blur(${r}px)`; t.clearRect(0, 0, w, h); t.drawImage(crop, 0, 0); t.filter = 'none';
+    const sc = corr(grayData(tmp), refG);
+    if (sc > best.score + 0.012) best = { score: sc, blur: r / h };
+  }
+  for (const len of [5, 10, 18, 30, 44]) for (const ang of [0, 45, 90, 135]) {
+    const a = (ang * Math.PI) / 180, steps = 7;
+    t.clearRect(0, 0, w, h);
+    for (let i = 0; i < steps; i++) {
+      const f = i / (steps - 1) - 0.5;
+      t.globalAlpha = 1 / (i + 1);
+      t.drawImage(crop, Math.cos(a) * len * f, Math.sin(a) * len * f);
+    }
+    t.globalAlpha = 1;
+    const sc = corr(grayData(tmp), refG);
+    if (sc > best.score + 0.012) best = { score: sc, mb: len / h, ma: ang };
+  }
+  return best;
+}
+
+/** RGB split: quanto o vermelho está deslocado do azul na horizontal (fração da largura); 0 se não tem. */
+function measureRgb(c: HTMLCanvasElement) {
+  const w = c.width, h = c.height;
+  const d = c.getContext('2d', { willReadFrequently: true })!.getImageData(0, Math.floor(h * 0.25), w, Math.floor(h * 0.5)).data;
+  const rows = Math.floor(h * 0.5);
+  const gr = new Float32Array(w * rows), gb = new Float32Array(w * rows);
+  for (let y = 0; y < rows; y++) for (let x = 1; x < w - 1; x++) {
+    const i = (y * w + x) * 4;
+    gr[y * w + x] = d[i + 4] - d[i - 4];
+    gb[y * w + x] = d[i + 6] - d[i - 2];
+  }
+  const score = (s: number) => {
+    let dot = 0;
+    for (let y = 0; y < rows; y++) for (let x = 8; x < w - 8; x++) dot += gr[y * w + x] * gb[y * w + x + s];
+    return dot;
+  };
+  let bs = 0, bv = -Infinity;
+  const vals: number[] = [];
+  for (let s = -6; s <= 6; s++) { const v = score(s); vals.push(v); if (v > bv) { bv = v; bs = s; } }
+  let sub = bs;
+  const i = bs + 6;
+  if (i > 0 && i < vals.length - 1) { const a = vals[i - 1], b = vals[i], c2 = vals[i + 1], den = a - 2 * b + c2; if (den < 0) sub += 0.5 * (a - c2) / den; }
+  // positivo: azul está à direita do vermelho (o vermelho vai pra esquerda)
+  return Math.abs(sub) >= 1.2 ? sub / w : 0;
+}
+
+async function* frames(sink: CanvasSink, ts: number[]) {
+  for await (const w of sink.canvasesAtTimestamps(ts)) yield w;
+}
+
+/**
+ * Mede cada quadro do corte (ou 1 a cada `every`): recorte (x, y, zoom, giro) que bate com a referência, exposição
+ * (ganho e deslocamento: pega flash branco/preto e luz que pisca), desfoque, motion blur e RGB split.
+ */
+async function trackCut(sl: Slot, clip: Clip, c0: Crop, refAr: number, refSink: CanvasSink, srcSink: CanvasSink, fps: number, every: number, alive: () => void, editSpeed = 1, over?: Found[]): Promise<Key[]> {
+  const dur = sl.end - sl.start;
+  const locals: number[] = [];
+  for (let i = 0; (i + 0.5) / fps < dur - 0.004; i += every) locals.push((i + 0.5) / fps);
+  if (locals.length < 2) return [];
+  const refTs = locals.map((l) => sl.start + l);
+  const pred = locals.map((l) => sourceTime(sl, clip, l).src);
+  // todos os quadros do original no trecho que o corte usa (com folga): o instante de cada quadro é procurado entre eles
+  const from = Math.max(0, Math.min(...pred) - 0.2), to = Math.min(clip.duration, Math.max(...pred) + 0.25);
+  const src: { t: number; P: Pyr; c: HTMLCanvasElement }[] = [];
+  for await (const w of srcSink.canvases(from, to)) {
+    const c = document.createElement('canvas');
+    c.width = w.canvas.width; c.height = w.canvas.height;
+    c.getContext('2d')!.drawImage(w.canvas as any, 0, 0);
+    src.push({ t: w.timestamp, P: pyramid(c, c.width, c.height, 512), c });
+    if (src.length > 360) break;
+    if (src.length % 30 === 0) { await tick(); alive(); }
+  }
+  if (src.length < 2) return [];
+  const PH = 64, PW = Math.max(24, Math.min(116, Math.round(PH * refAr)));
+  const MH = 192, MW = Math.max(60, Math.round(MH * refAr));
+  const keys: (Key & { q: number; w: number })[] = [];
+  let cur: Crop = { ...c0, rot: c0.rot ?? 0 };
+  let lastIdx = 0;
+  const near = (t: number) => { let b = 0; for (let i = 1; i < src.length; i++) if (Math.abs(src[i].t - t) < Math.abs(src[b].t - t)) b = i; return b; };
+  let n = 0;
+  for await (const r of refSink.canvasesAtTimestamps(refTs)) {
+    if (!r) { n++; continue; }
+    const rc = r.canvas as any as HTMLCanvasElement;
+    const ref = patch(rc, PW, PH);
+    // instante: o quadro do original que mais bate perto do previsto (sem voltar no tempo)
+    const p = near(pred[n]);
+    const lo = Math.max(0, Math.min(p, lastIdx) - 1), hi = Math.min(src.length - 1, Math.max(p, lastIdx) + 5);
+    let bi = p, bs = -2;
+    const prof: number[] = [];
+    for (let i = lo; i <= hi; i++) { const v = ncc(ref, PW, PH, refAr, src[i].P, cur); prof.push(v); if (v > bs) { bs = v; bi = i; } }
+    let t = src[bi].t;
+    const pi = bi - lo;
+    // nitidez do pico: em plano parado todos os quadros se parecem e o instante não é confiável
+    const meanP = prof.reduce((x, y) => x + y, 0) / prof.length;
+    const sharp = bs - meanP;
+    if (pi > 0 && pi < prof.length - 1) {
+      const a = prof[pi - 1], b = prof[pi], c2 = prof[pi + 1], den = a - 2 * b + c2;
+      if (den < 0) t += cl((0.5 * (a - c2)) / den, -0.5, 0.5) * (src[bi + 1].t - src[bi - 1].t) / 2;
+    }
+    const P = src[bi].P;
+    // recorte: salto grande (zoom de impacto) e depois ajuste fino em 3 níveis
+    let best = { score: ncc(ref, PW, PH, refAr, P, cur), crop: cur };
+    const coarse = bestCrop(ref, PW, PH, refAr, P, crops(refAr, P.ar, false, cur).map((c) => ({ ...c, rot: cur.rot })));
+    if (coarse.score > best.score + 0.01) best = coarse;
+    // se perdeu (tremor forte, flash): recomeça também a partir do recorte achado no começo
+    const back = bestCrop(ref, PW, PH, refAr, P, crops(refAr, P.ar, false, c0).map((c) => ({ ...c, rot: c0.rot ?? 0 })));
+    if (back.score > best.score + 0.01) best = back;
+    // a partir daqui, comparação fina (entre pixels): a nota do ponto de partida também é a fina
+    best = { score: ncc(ref, PW, PH, refAr, P, best.crop, true), crop: best.crop };
+    for (const [dh, dc, dr] of [[0.03, 0.02, 1.5], [0.012, 0.007, 0.5], [0.004, 0.0025, 0.2], [0.0015, 0.001, 0.1]]) {
+      for (let it = 0; it < 2; it++) {
+        const b0 = best.crop;
+        const wf = (b0.hf * refAr) / P.ar;
+        const cand: Crop[] = [
+          { ...b0, hf: b0.hf * (1 + dh) }, { ...b0, hf: b0.hf * (1 - dh) },
+          { ...b0, cx: b0.cx + dc * wf }, { ...b0, cx: b0.cx - dc * wf },
+          { ...b0, cy: b0.cy + dc * b0.hf }, { ...b0, cy: b0.cy - dc * b0.hf },
+          { ...b0, rot: (b0.rot ?? 0) + dr }, { ...b0, rot: (b0.rot ?? 0) - dr },
+        ];
+        let b = { score: -1, crop: cand[0] };
+        for (const c of cand) { const v = ncc(ref, PW, PH, refAr, P, c, true); if (v > b.score) b = { score: v, crop: c }; }
+        if (b.score > best.score) best = b;
+      }
+    }
+    const sure = best.score > 0.45; // quadro todo branco/preto (flash): a imagem não diz nada, fica o anterior
+    if (sure) { cur = best.crop; lastIdx = bi; }
+    const sc = src[bi].c;
+    // exposição: referência ≈ ganho·original + deslocamento (no mesmo recorte)
+    const cropC = renderCrop(sc, cur, MW, MH);
+    const refSmall = document.createElement('canvas');
+    refSmall.width = MW; refSmall.height = MH;
+    refSmall.getContext('2d')!.drawImage(rc, 0, 0, MW, MH);
+    const rg = grayData(refSmall), og = grayData(cropC);
+    const { a, b } = lumFit(og, rg);
+    const key: Key & { q: number; w: number } = { w: sure && sharp > 0.008 ? sharp : 0, t: +locals[n].toFixed(4), s: +t.toFixed(4), cx: +cur.cx.toFixed(4), cy: +cur.cy.toFixed(4), hf: +cur.hf.toFixed(4), rot: +(cur.rot ?? 0).toFixed(2), gain: +a.toFixed(3), off: +(b / 255).toFixed(3), q: sure ? best.score : 0 };
+    if (sure) {
+      // desfoque: só procura se a referência está menos nítida que o original
+      if (gradEnergy(rg, MW, MH) < 0.85 * Math.max(0.05, a) * gradEnergy(og, MW, MH)) {
+        const bl = measureBlur(cropC, rg);
+        if (bl.blur) key.blur = +bl.blur.toFixed(4);
+        if (bl.mb) { key.mb = +bl.mb.toFixed(4); key.ma = bl.ma; }
+      }
+      const rgb = measureRgb(rc);
+      if (rgb) key.rgb = +rgb.toFixed(4);
+      // overlays: o que a referência tem por cima do MESMO quadro, no recorte exato desse quadro (zoom andando incluso)
+      if (over && (n === Math.floor(locals.length * 0.3) || n === Math.floor(locals.length * 0.7))) {
+        const ow = 160, oh = Math.max(60, Math.round(160 / refAr));
+        const rs = document.createElement('canvas'); rs.width = ow; rs.height = oh; rs.getContext('2d')!.drawImage(rc, 0, 0, ow, oh);
+        for (const f of overlaysIn(rs, renderCrop(sc, cur, ow, oh))) {
+          const was = over.find((x) => x.id === f.id);
+          if (!was) over.push({ ...f, n: 1 } as Found & { n: number }); else { was.strength = Math.max(was.strength, f.strength); (was as any).n = ((was as any).n ?? 1) + 1; }
+        }
+      }
+    }
+    keys.push(key);
+    n++;
+    if (n % 6 === 0) { await tick(); alive(); }
+  }
+  if (keys.length < 2) return [];
+  // tempo do original: reta firme (Theil–Sen) pelos quadros com pico nítido; duas retas só se as metades do corte
+  // tiverem velocidades bem diferentes (rampa de verdade). Plano parado não decide nada sozinho.
+  const good = keys.filter((k) => k.w > 0);
+  const sen = (pts: typeof keys) => {
+    const sl: number[] = [];
+    for (let a = 0; a < pts.length; a++) for (let b = a + 1; b < pts.length; b++) {
+      const dt = pts[b].t - pts[a].t;
+      if (dt >= 0.15) sl.push((pts[b].s! - pts[a].s!) / dt);
+    }
+    if (!sl.length) return null;
+    sl.sort((x, y) => x - y);
+    const m = sl[Math.floor(sl.length / 2)];
+    const ic = pts.map((k) => k.s! - m * k.t).sort((x, y) => x - y);
+    return { m, c: ic[Math.floor(ic.length / 2)] };
+  };
+  const pred0 = (t: number) => sourceTime(sl, clip, t).src;
+  const base = dur > 0 ? (pred0(dur) - pred0(0)) / dur : 1; // velocidade da medida geral (achar o corte)
+  const span = good.length ? good[good.length - 1].t - good[0].t : 0;
+  const cand = good.length >= 6 && span >= dur * 0.5 ? sen(good) : null;
+  // só vale se tem pontos nítidos espalhados e não contradiz muito a medida geral
+  const near1 = (m: number, ref: number) => m / Math.max(0.02, ref) > 0.4 && m / Math.max(0.02, ref) < 2.5;
+  // com muitos pontos nítidos, vale se combina com a velocidade do edit (a medida do corte pode ter errado)
+  const one = cand && cand.m > 0.02 && cand.m < 5 && (near1(cand.m, base) || (good.length >= 8 && near1(cand.m, editSpeed))) ? cand : null;
+  let timeAt = (t: number) => (one ? one.c + one.m * t : pred0(t));
+  if (one && good.length >= 12 && dur >= 1.2) {
+    const mid = dur / 2;
+    const A = sen(good.filter((k) => k.t < mid)), B = sen(good.filter((k) => k.t >= mid));
+    if (A && B && A.m > 0.02 && B.m > 0.02 && Math.max(A.m, B.m) / Math.min(A.m, B.m) > 1.8) {
+      // duas retas que se encontram no meio (sem pulo)
+      const sm = A.c + A.m * mid;
+      timeAt = (t: number) => (t < mid ? sm + A.m * (t - mid) : sm + B.m * (t - mid));
+    }
+  }
+  for (const k of keys) k.s = +Math.max(0, timeAt(k.t)).toFixed(4);
+  // tira o tremido da medida (mediana de 3) sem apagar tremor de verdade nem flash de 1 quadro
+  const med = (f: (k: Key) => number, i: number) => {
+    const v = [keys[Math.max(0, i - 1)], keys[i], keys[Math.min(keys.length - 1, i + 1)]].map(f).sort((x, y) => x - y);
+    return v[1];
+  };
+  return keys.map(({ q: _q, w: _w, ...k }, i) => ({ ...k, cx: med((x) => x.cx, i), cy: med((x) => x.cy, i), hf: med((x) => x.hf, i), rot: med((x) => x.rot, i) }));
 }

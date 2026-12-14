@@ -70,7 +70,7 @@ export function ExportModal({ onClose }: { onClose: () => void }) {
               {(quality === '2K' || quality === '4K') && <p className="hint">2K e 4K pedem um computador forte. Se o vídeo sair travado, use 1080p.</p>}
             </div>
             {empty > 0 && <div className="callout">{empty} corte(s) estão sem clipe e vão sair vazios.</div>}
-            <p className="hint">O vídeo é montado no seu aparelho, quadro a quadro (30 por segundo): não perde quadro e o slowed sai liso. Deixe esta aba aberta até terminar.</p>
+            <p className="hint">O vídeo é montado no seu aparelho, quadro a quadro, no ritmo da referência: não perde quadro e o slowed sai liso. Deixe esta aba aberta até terminar.</p>
             <div className="row" style={{ justifyContent: 'flex-end' }}>
               <button className="btn ghost" onClick={onClose}>Cancelar</button>
               <button className="btn primary" onClick={run}>Exportar</button>

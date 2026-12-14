@@ -65,7 +65,7 @@ export function seek(v: HTMLVideoElement, t: number): Promise<void> {
 }
 
 /** Uma amostra da varredura: tempo, quanto mudou desde a anterior (0..2), brilho médio (0..1) e, se pedido, o quadro. */
-export type Sample = { t: number; diff: number; layout: number; luma: number; frame?: string; gray?: Uint8Array };
+export type Sample = { t: number; diff: number; layout: number; luma: number; frame?: string; gray?: Uint8Array; hist?: Float32Array };
 
 /** Miniaturas cinza 64x36 de cada momento lido de cada vídeo (índice pra achar os cortes da referência). */
 export const THUMB_W = 64, THUMB_H = 36;
@@ -104,6 +104,38 @@ function measure(ctx: CanvasRenderingContext2D, w: number, h: number, prev: Floa
     return { hist, diff, layout: bd, luma: lum / n / 255 };
   }
   return { hist, diff, layout: 0, luma: lum / n / 255 };
+}
+
+/**
+ * Lê TODOS os quadros do arquivo, um por um (Mediabunny/WebCodecs), em vez de tocar acelerado: os cortes ficam
+ * exatos no quadro e iguais em toda leitura, em qualquer aparelho. Usado na referência (até 3 min).
+ */
+export async function scanFile(file: Blob, onProgress: (p: number) => void): Promise<{ samples: Sample[]; duration: number }> {
+  const { ALL_FORMATS, BlobSource, CanvasSink, Input } = await import('mediabunny');
+  const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
+  try {
+    const track = await input.getPrimaryVideoTrack();
+    if (!track) throw new Error('sem vídeo');
+    const duration = await track.computeDuration();
+    const sink = new CanvasSink(track, { width: 64, height: 36, fit: 'fill' });
+    const c = document.createElement('canvas');
+    c.width = 64; c.height = 36;
+    const ctx = c.getContext('2d', { willReadFrequently: true })!;
+    const samples: Sample[] = [];
+    let prev: Float32Array | null = null;
+    let n = 0;
+    for await (const w of sink.canvases()) {
+      ctx.drawImage(w.canvas as any, 0, 0, 64, 36);
+      const m = measure(ctx, 64, 36, prev);
+      prev = m.hist;
+      samples.push({ t: w.timestamp, diff: m.diff, layout: m.layout, luma: m.luma, hist: m.hist });
+      if (++n % 60 === 0) { onProgress(Math.min(1, w.timestamp / duration)); await new Promise((r) => setTimeout(r, 0)); }
+    }
+    onProgress(1);
+    return { samples, duration };
+  } finally {
+    (input as any).dispose?.();
+  }
 }
 
 /**
@@ -208,7 +240,24 @@ export function cutsWithin(samples: Sample[], threshold = 0.42, minGap = 0.25): 
     for (let k = Math.max(1, i - 8); k <= Math.min(samples.length - 1, i + 8); k++) if (k !== i) around.push(score[k]);
     around.sort((a, b) => a - b);
     const typical = around.length ? around[Math.floor(around.length / 2)] : 0;
-    if (s.diff > threshold || (score[i] > 0.15 && score[i] > typical * 4 + 0.05)) cuts.push({ t: s.t, before: samples[i - 1].t, score: score[i] });
+    if (!(s.diff > threshold || (score[i] > 0.15 && score[i] > typical * 4 + 0.05))) continue;
+    // flash/glitch de poucos quadros dentro do mesmo plano: a imagem volta a ser a de antes → não é corte
+    const before = samples[i - 1].hist;
+    if (before) {
+      let back = -1;
+      for (let j = i + 1; j < samples.length && samples[j].t - s.t <= 0.25; j++) {
+        const h = samples[j].hist;
+        if (!h) break;
+        let hd = 0;
+        for (let q = 0; q < BINS * 3; q++) hd += Math.abs(h[q] - before[q]);
+        hd /= 64 * 36 * 3;
+        // volta pra mesma imagem e tudo no meio foi luz pura (branco/preto): é flash, não corte
+        const flash = samples.slice(i, j).every((x) => x.luma > 0.75 || x.luma < 0.1);
+        if (hd < 0.12 && flash) { back = j; break; }
+      }
+      if (back > 0) { i = back; continue; }
+    }
+    cuts.push({ t: s.t, before: samples[i - 1].t, score: score[i] });
   }
   return cuts;
 }

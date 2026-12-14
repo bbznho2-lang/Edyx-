@@ -1,4 +1,4 @@
-import { frameSize, type AudioSource, type Clip, type ColorGrade, type Recipe, type Slot, type TextItem, type TransitionId } from '../types';
+import { frameSize, type AudioSource, type Clip, type ColorGrade, type EffectId, type Key, type Recipe, type Slot, type TextItem, type TransitionId } from '../types';
 import { overlayById } from './overlays';
 import { curveAt } from './speed';
 import { holder } from '../analysis/analyze';
@@ -17,6 +17,21 @@ const GRADE: Record<ColorGrade, string> = {
 /** Mapeia o tempo do slot para o tempo do clipe. Câmera lenta automática quando o clipe é curto. */
 export function sourceTime(slot: Slot, clip: Clip, local: number) {
   const dur = slot.end - slot.start;
+  // instante do original medido em cada quadro da referência: vale exatamente ele (slowed, rampas, congelado)
+  const ks = slot.keysOn !== false ? slot.keys : undefined;
+  if (ks && ks.length > 1 && ks[0].s !== undefined) {
+    const k = keyAt(ks, local);
+    const i = Math.max(0, Math.min(ks.length - 2, ks.findIndex((x) => x.t > local) - 1));
+    const a = ks[i], b = ks[i + 1];
+    const inst = b.t > a.t ? Math.max(0, (b.s! - a.s!) / (b.t - a.t)) : 1;
+    // antes do 1º e depois do último quadro medido: segue a velocidade da ponta
+    let src = k.s!;
+    if (local < ks[0].t) src = ks[0].s! - (ks[0].t - local) * inst;
+    else if (local > ks[ks.length - 1].t) src = ks[ks.length - 1].s! + (local - ks[ks.length - 1].t) * inst;
+    const total = ks[ks.length - 1].t > ks[0].t ? (ks[ks.length - 1].s! - ks[0].s!) / (ks[ks.length - 1].t - ks[0].t) : 1;
+    const limit = clip.duration - 0.05;
+    return { src: clamp(src, 0, limit), rate: clamp(inst || 0.0625, 0.0625, 4), slowmo: total < 0.98, rateValue: total, avail: limit - slot.clipOffset, instRate: clamp(inst, 0.0625, 4) };
+  }
   const limit = Math.min(clip.duration - 0.05, slot.clipEnd ?? clip.duration);
   const avail = Math.max(0.05, limit - slot.clipOffset);
   let rate = slot.speed === 'auto' ? Math.min(1, avail / dur) : slot.speed;
@@ -392,38 +407,51 @@ export class Engine {
     let scale = 1, dx = 0, dy = 0, rot = 0, flip = 1, blur = 0, tile = false;
     let bright = 1, contrast = 1, sat = 1, zblur = 0;
     let mblur: [number, number] | null = null;
-    switch (slot.effect) {
-      case 'zoom_in': scale = 1 + 0.1 * I * easeInOut(p); break;
-      case 'zoom_out': scale = 1 + 0.1 * I * (1 - easeInOut(p)); break;
-      case 'zoom_slow': scale = 1 + 0.06 * I * p; break;
-      case 'zoom_punch': scale = 1 + 0.14 * I * Math.exp(-local * 9); break;
-      case 'speed_ramp': scale = 1 + 0.04 * I * Math.sin(p * Math.PI); break;
-      case 'beat_pulse': scale = 1.02 + 0.08 * I * Math.exp(-sinceBeat * 9); break;
-      case 'radial_blur': zblur = 0.8 * I * Math.exp(-local * 7); scale = 1 + 0.05 * I * Math.exp(-local * 5); break;
-      case 'shake': {
-        const a = 7 * I * k * (1 - p * 0.5);
-        dx = Math.sin(t * 53) * a; dy = Math.cos(t * 41) * a; scale = 1.04; break;
-      }
-      case 'shake_soft': {
-        const a = 3.5 * I * k;
-        dx = (Math.sin(t * 7.1) + 0.6 * Math.sin(t * 13.7)) * a; dy = (Math.cos(t * 6.3) + 0.5 * Math.sin(t * 11.9)) * a;
-        rot = 0.004 * I * Math.sin(t * 5.3); scale = 1.03; break;
-      }
-      case 'shake_beat': {
-        const amp = Math.exp(-sinceBeat * 10);
-        dx = Math.sin(t * 61) * 10 * I * k * amp; dy = Math.cos(t * 47) * 10 * I * k * amp;
-        rot = 0.012 * I * amp * Math.sin(t * 39); scale = 1.04; break;
-      }
-      case 'sway': rot = 0.022 * I * Math.sin(t * 2.4); dx = 6 * k * I * Math.sin(t * 1.7); scale = 1.05; break;
-      case 'strobe': bright = 1 + 0.7 * I * Math.exp(-sinceBeat * 12); break;
-      case 'contrast_pop': contrast = 1 + 0.35 * I * Math.exp(-sinceBeat * 8); sat = 1 + 0.4 * I * Math.exp(-sinceBeat * 8); break;
-      case 'blur_in': if (p < 0.3) blur = 10 * I * (1 - p / 0.3); break;
-      case 'spin_in': {
-        const q = easeInOut(clamp(p / 0.35, 0, 1));
-        rot = (1 - q) * 0.25 * I; scale = 1 + 0.2 * I * (1 - q) + 0.03; tile = true; break;
-      }
-      case 'mirror': flip = -1; break;
+    // pilha de efeitos: o efeito do corte (o corte todo) + os da lista do corte, cada um no seu trecho e com sua força
+    const layers: { id: EffectId; I: number; p: number; local: number }[] = [];
+    if (slot.effect !== 'none') layers.push({ id: slot.effect, I, p, local });
+    for (const f of slot.fx ?? []) {
+      const a = f.start, b = Math.max(f.start + 0.02, f.end);
+      if (local >= a && local < b) layers.push({ id: f.effect, I: f.intensity, p: (local - a) / (b - a), local: local - a });
     }
+    for (const L of layers) {
+      const { I, p, local } = L;
+      switch (L.id) {
+        case 'zoom_in': scale *= 1 + 0.1 * I * easeInOut(p); break;
+        case 'zoom_out': scale *= 1 + 0.1 * I * (1 - easeInOut(p)); break;
+        case 'zoom_slow': scale *= 1 + 0.06 * I * p; break;
+        case 'zoom_punch': scale *= 1 + 0.14 * I * Math.exp(-local * 9); break;
+        case 'speed_ramp': scale *= 1 + 0.04 * I * Math.sin(p * Math.PI); break;
+        case 'beat_pulse': scale *= 1.02 + 0.08 * I * Math.exp(-sinceBeat * 9); break;
+        case 'radial_blur': zblur = Math.max(zblur, 0.8 * I * Math.exp(-local * 7)); scale *= 1 + 0.05 * I * Math.exp(-local * 5); break;
+        case 'shake': {
+          const a = 7 * I * k * (1 - p * 0.5);
+          dx += Math.sin(t * 53) * a; dy += Math.cos(t * 41) * a; scale *= 1.04; break;
+        }
+        case 'shake_soft': {
+          const a = 3.5 * I * k;
+          dx += (Math.sin(t * 7.1) + 0.6 * Math.sin(t * 13.7)) * a; dy += (Math.cos(t * 6.3) + 0.5 * Math.sin(t * 11.9)) * a;
+          rot += 0.004 * I * Math.sin(t * 5.3); scale *= 1.03; break;
+        }
+        case 'shake_beat': {
+          const amp = Math.exp(-sinceBeat * 10);
+          dx += Math.sin(t * 61) * 10 * I * k * amp; dy += Math.cos(t * 47) * 10 * I * k * amp;
+          rot += 0.012 * I * amp * Math.sin(t * 39); scale *= 1.04; break;
+        }
+        case 'sway': rot += 0.022 * I * Math.sin(t * 2.4); dx += 6 * k * I * Math.sin(t * 1.7); scale *= 1.05; break;
+        case 'strobe': bright *= 1 + 0.7 * I * Math.exp(-sinceBeat * 12); break;
+        case 'contrast_pop': contrast *= 1 + 0.35 * I * Math.exp(-sinceBeat * 8); sat *= 1 + 0.4 * I * Math.exp(-sinceBeat * 8); break;
+        case 'blur_in': if (p < 0.3) blur = Math.max(blur, 10 * I * (1 - p / 0.3)); break;
+        case 'spin_in': {
+          const q = easeInOut(clamp(p / 0.35, 0, 1));
+          rot += (1 - q) * 0.25 * I; scale *= 1 + 0.2 * I * (1 - q) + 0.03; tile = true; break;
+        }
+        case 'mirror': flip = -flip; break;
+        default: break;
+      }
+    }
+    /** força do efeito `id` agora (0 = não está ativo) */
+    const fxI = (id: EffectId) => layers.reduce((m, L) => (L.id === id ? Math.max(m, L.I) : m), 0);
     if (slot.frame?.flip) flip = -flip; // espelhada na referência
 
     // saída
@@ -454,11 +482,21 @@ export class Engine {
     }
 
     const filters = [GRADE[recipe.colorGrade]];
+    // keyframes medidos quadro a quadro (movimento, exposição, desfoque, RGB split)
+    const kf = slot.keysOn !== false && slot.keys && slot.keys.length > 1 && clip ? keyAt(slot.keys, local) : null;
     // cor do plano da referência nesse corte
     // cor medida no mesmo quadro do original vale sempre (desliga com matchColor false); a aproximada, só se ligar
       const lk = recipe.matchColor === false ? undefined : slot.look?.exact || recipe.matchColor === true ? slot.look : undefined;
-    if (lk) {
+    if (kf) {
+      // exposição medida no quadro (o deslocamento claro entra depois, somando branco)
+      filters.push(`brightness(${Math.max(0, kf.gain).toFixed(3)})`);
+      if (kf.blur && kf.blur > 0.002) filters.push(`blur(${(kf.blur * H).toFixed(1)}px)`);
+      if (lk) filters.push(`saturate(${lk.saturate})`);
+    }
+    if (lk && !kf) {
       filters.push(`brightness(${lk.bright}) contrast(${lk.contrast}) saturate(${lk.saturate})`);
+    }
+    if (lk) {
       if (lk.warm > 0.02) filters.push(`sepia(${Math.min(0.45, lk.warm * 1.6).toFixed(3)})`);
       else if (lk.warm < -0.02) filters.push(`hue-rotate(${Math.max(-18, lk.warm * 70).toFixed(1)}deg)`);
     }
@@ -468,10 +506,15 @@ export class Engine {
     if (sat !== 1) filters.push(`saturate(${sat.toFixed(3)})`);
     ctx.filter = filters.join(' ').trim() || 'none';
 
-    if (clip && (ov || (v && v.readyState >= 2))) {
+    if (slot.flat) {
+      // quadro de cor pura medido na referência (flash branco/preto de poucos quadros)
+      ctx.filter = 'none';
+      ctx.fillStyle = slot.flat;
+      ctx.fillRect(0, 0, W, H);
+    } else if (clip && (ov || (v && v.readyState >= 2))) {
       // travadinha: segura o quadro e só troca 8 vezes por segundo (posterize time)
       let src: CanvasImageSource = ov ?? v!;
-      if (slot.effect === 'stutter') {
+      if (fxI('stutter')) {
         const key = `${slot.id}:${Math.floor(local * 8)}`;
         if (key !== this.stutterKey || !this.stutter.width) {
           const sw = Math.min(clip.width, 1920), sh = Math.round((clip.height * sw) / clip.width);
@@ -491,6 +534,24 @@ export class Engine {
       const panX = (-fr.x * Math.max(0, dw - W)) / 2, panY = (-fr.y * Math.max(0, dh - H)) / 2;
       const frot = ((fr.rot ?? 0) * Math.PI) / 180;
       const paint = (img: CanvasImageSource, alpha: number) => {
+        if (kf) {
+          // recorte medido na referência: o centro do recorte no meio do quadro, na altura medida, girado e espelhado
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          ctx.translate(W / 2 + dx, H / 2 + dy);
+          if (rot) ctx.rotate(rot);
+          ctx.scale(scale, scale);
+          if (slot.frame?.flip) ctx.scale(-1, 1);
+          if (kf.rot) ctx.rotate((kf.rot * Math.PI) / 180);
+          // saída mais larga que a referência: mantém a largura (igual ao enquadramento simples)
+          const outAr = W / H, refAr = recipe.refAr ?? 9 / 16;
+          const winH = outAr > refAr ? ((kf.hf * refAr) / outAr) * clip.height : kf.hf * clip.height;
+          const s = H / winH;
+          ctx.scale(s, s);
+          ctx.drawImage(img, -kf.cx * clip.width, -kf.cy * clip.height, clip.width, clip.height);
+          ctx.restore();
+          return;
+        }
         ctx.save();
         ctx.globalAlpha = alpha;
         ctx.translate(W / 2 + dx + panX, H / 2 + dy + panY);
@@ -514,7 +575,7 @@ export class Engine {
       // (interpolação por mistura de quadros), em vez de ficar parada e pular
       const inst = sourceTime(slot, clip, local).instRate;
       // câmera lenta lisa em todo trecho lento (a não ser que a pessoa desligue "suave" no corte)
-      const tr = v ? this.track(v, slot.smooth !== false && inst < 0.95 && slot.effect !== 'stutter') : undefined;
+      const tr = v ? this.track(v, slot.smooth !== false && inst < 0.95 && !fxI('stutter')) : undefined;
       const gap = tr ? tr.tb - tr.ta : 0;
       if (tr && v && this.playing && tr.n >= 2 && gap > 0.005 && gap < 0.1 && Math.abs(v.currentTime - tr.tb) < 0.2) {
         const phase = clamp((v.currentTime - tr.tb) / gap, 0, 1);
@@ -530,7 +591,7 @@ export class Engine {
         paint(src, 1);
       }
       ctx.filter = 'none';
-      if (slot.effect === 'echo') this.blend(slot.id, t, clamp(0.55 * I, 0.15, 0.8));
+      if (fxI('echo')) this.blend(slot.id, t, clamp(0.55 * fxI('echo'), 0.15, 0.8));
       else this.blendKey = '';
     } else {
       ctx.filter = 'none';
@@ -562,10 +623,23 @@ export class Engine {
       ctx.restore();
     }
 
+    // keyframe: luz somada (flash branco, exposição estourando) ou escurecida
+    if (kf && Math.abs(kf.off) > 0.01) {
+      ctx.save();
+      if (kf.off > 0) { ctx.globalCompositeOperation = 'lighter'; ctx.fillStyle = `rgba(255,255,255,${Math.min(1, kf.off).toFixed(3)})`; }
+      else { ctx.fillStyle = `rgba(0,0,0,${Math.min(1, -kf.off * 1.5).toFixed(3)})`; }
+      ctx.fillRect(0, 0, W, H);
+      ctx.restore();
+    }
+    // keyframe: motion blur medido (comprimento e direção)
+    if (kf?.mb && kf.mb > 0.004) {
+      const a = ((kf.ma ?? 0) * Math.PI) / 180, len = (kf.mb * H) / (0.088 * Math.max(W, H));
+      this.smear(Math.cos(a) * len, Math.sin(a) * len);
+    }
     // desfoque de movimento (direcional) e zoom blur (radial)
     if (mblur && Math.hypot(mblur[0], mblur[1]) > 0.03) this.smear(mblur[0], mblur[1]);
     if (zblur > 0.03) this.radial(zblur);
-    if (slot.effect === 'glow') this.bloom(0.35 * I, k);
+    if (fxI('glow')) this.bloom(0.35 * fxI('glow'), k);
 
     // guarda o fim deste corte pra transição de duas imagens do próximo
     if (NEEDS_SNAP.has(outT) && local > dur - 0.15) {
@@ -577,12 +651,16 @@ export class Engine {
     }
 
     // efeitos de pós sobre o quadro
-    const glitchNow = slot.effect === 'glitch' || (outT === 'glitch' && outP >= 0) || (inT === 'glitch' && inP >= 0);
-    if (slot.effect === 'rgb_split' || glitchNow) {
+    const glitchNow = !!fxI('glitch') || (outT === 'glitch' && outP >= 0) || (inT === 'glitch' && inP >= 0);
+    // RGB split medido em fração da largura da referência → pixels da saída (mesma altura de imagem)
+    const rgbKey = kf?.rgb && Math.abs(kf.rgb) > 0.0015 ? -(kf.rgb * (recipe.refAr ?? W / H) * H) / 2 : 0;
+    const rgbI = fxI('rgb_split');
+    if (rgbI || glitchNow || rgbKey) {
       this.tmp.width = W; this.tmp.height = H;
       const tctx = this.tmp.getContext('2d')!;
       tctx.drawImage(this.canvas, 0, 0);
-      const off = (slot.effect === 'rgb_split' && !glitchNow ? 3.5 : 6) * (slot.effect === 'rgb_split' || slot.effect === 'glitch' ? I : 1) * k * (glitchNow ? 1 + Math.sin(t * 70) : 1);
+      const off = rgbKey && !rgbI && !glitchNow ? rgbKey
+        : (rgbI && !glitchNow ? 3.5 : 6) * (rgbI || fxI('glitch') || 1) * k * (glitchNow ? 1 + Math.sin(t * 70) : 1);
       // aberração cromática de verdade: separa os canais vermelho, verde e azul e desloca vermelho e azul
       const chan = (i: number, color: string) => {
         const c = this.chans[i];
@@ -717,6 +795,21 @@ export class Engine {
 }
 
 /** Desenha um texto com o estilo dele (fonte, contorno, sombra, caixa, giro) e a animação de entrada. */
+/** Keyframe no tempo local do corte (interpolado entre os dois vizinhos). */
+export function keyAt(keys: Key[], local: number): Key {
+  let i = 0;
+  if (local <= keys[0].t) i = 0;
+  else if (local >= keys[keys.length - 1].t) i = keys.length - 1;
+  else { let lo = 0, hi = keys.length - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (keys[m].t <= local) lo = m; else hi = m; } i = lo; }
+  const a = keys[i], b = keys[Math.min(keys.length - 1, i + 1)];
+  const f = b === a ? 0 : Math.max(0, Math.min(1, (local - a.t) / (b.t - a.t)));
+  const L = (x?: number, y?: number) => (x ?? 0) + ((y ?? 0) - (x ?? 0)) * f;
+  return {
+    t: local, s: a.s !== undefined ? L(a.s, b.s) : undefined, cx: L(a.cx, b.cx), cy: L(a.cy, b.cy), hf: L(a.hf, b.hf), rot: L(a.rot, b.rot), gain: L(a.gain, b.gain), off: L(a.off, b.off),
+    blur: L(a.blur, b.blur), mb: L(a.mb, b.mb), ma: f < 0.5 ? a.ma : b.ma, rgb: L(a.rgb, b.rgb),
+  };
+}
+
 let measureCtx: CanvasRenderingContext2D | null = null;
 /**
  * Caixa do texto em fração do quadro (centro, largura, altura e giro), igual ao que `drawText` desenha:

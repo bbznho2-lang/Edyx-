@@ -278,6 +278,72 @@ export function previewSpan(from: number, to: number) {
   }, 80);
 }
 
+/**
+ * Toque num efeito: o primeiro vira o efeito do corte; os seguintes somam (pilha), cada um no corte inteiro,
+ * e dá pra ajustar o trecho e a força de cada um. O corte toca pra pessoa ver.
+ */
+export function addEffect(effect: EffectId) {
+  const st = useStore.getState();
+  const id = st.selectedSlotId ?? st.recipe.slots[slotAt(st.recipe, st.time)]?.id;
+  const slot = st.recipe.slots.find((x) => x.id === id);
+  if (!slot) return;
+  if (slot.effect === 'none') return applyToCut({ effect });
+  if (slot.effect === effect || slot.fx?.some((f) => f.effect === effect)) return applyToCut({});
+  applyToCut({ fx: [...(slot.fx ?? []), { id: uid(), effect, start: 0, end: +(slot.end - slot.start).toFixed(3), intensity: 1 }] });
+}
+
+/** Efeitos do corte, um embaixo do outro: força, trecho (começo e fim dentro do corte) e tirar. */
+function FxStack({ slotId }: { slotId: string }) {
+  const slot = useStore((s) => s.recipe.slots.find((x) => x.id === slotId));
+  if (!slot) return null;
+  const dur = slot.end - slot.start;
+  const st = () => useStore.getState();
+  const name = (e: EffectId) => EFFECTS.find((x) => x.id === e)?.name ?? e;
+  const rows = [
+    ...(slot.effect !== 'none' ? [{ key: 'main', effect: slot.effect, start: 0, end: dur, intensity: slot.intensity }] : []),
+    ...(slot.fx ?? []).map((f) => ({ key: f.id, ...f })),
+  ];
+  if (!rows.length) return null;
+  const setRow = (key: string, patch: { start?: number; end?: number; intensity?: number }) => {
+    if (key === 'main') { if (patch.intensity !== undefined) st().updateSlot(slotId, { intensity: patch.intensity }); return; }
+    st().updateSlot(slotId, { fx: (slot.fx ?? []).map((f) => (f.id === key ? { ...f, ...patch } : f)) });
+  };
+  const remove = (key: string) => {
+    if (key === 'main') {
+      // o primeiro da pilha vira o efeito do corte
+      const [next, ...rest] = slot.fx ?? [];
+      st().updateSlot(slotId, next ? { effect: next.effect, intensity: next.intensity, fx: rest } : { effect: 'none' });
+    } else st().updateSlot(slotId, { fx: (slot.fx ?? []).filter((f) => f.id !== key) });
+  };
+  return (
+    <div className="fx-stack">
+      <span className="lbl">Efeitos neste corte ({rows.length})</span>
+      {rows.map((r) => (
+        <div key={r.key} className="fx-row">
+          <div className="row" style={{ justifyContent: 'space-between' }}>
+            <b>{name(r.effect)}</b>
+            <button className="icon-btn" aria-label={`Tirar ${name(r.effect)}`} onClick={() => remove(r.key)}><IconTrash size={16} /></button>
+          </div>
+          <label className="hint" htmlFor={`fi-${r.key}`}>Força</label>
+          <input id={`fi-${r.key}`} type="range" min={0.2} max={2} step={0.1} value={r.intensity} onChange={(e) => setRow(r.key, { intensity: +e.target.value })}
+            onPointerUp={() => previewSpan(slot.start + r.start, slot.start + r.end)} />
+          {r.key !== 'main' && (
+            <div className="row" style={{ gap: 6 }}>
+              <label className="hint" htmlFor={`fs-${r.key}`}>De {r.start.toFixed(2)}s</label>
+              <input id={`fs-${r.key}`} type="range" min={0} max={dur} step={0.01} value={r.start} style={{ flex: 1 }}
+                onChange={(e) => setRow(r.key, { start: Math.min(+e.target.value, r.end - 0.05) })} onPointerUp={() => previewSpan(slot.start + r.start, slot.start + r.end)} />
+              <label className="hint" htmlFor={`fe-${r.key}`}>até {r.end.toFixed(2)}s</label>
+              <input id={`fe-${r.key}`} type="range" min={0} max={dur} step={0.01} value={r.end} style={{ flex: 1 }}
+                onChange={(e) => setRow(r.key, { end: Math.max(+e.target.value, r.start + 0.05) })} onPointerUp={() => previewSpan(slot.start + r.start, slot.start + r.end)} />
+            </div>
+          )}
+        </div>
+      ))}
+      <p className="hint" style={{ margin: 0 }}>Toque em outro efeito pra somar a este corte.</p>
+    </div>
+  );
+}
+
 export function EffectsPanel() {
   const sel = useStore((s) => s.selectedSlotId);
   const slot = useStore((s) => s.recipe.slots.find((x) => x.id === s.selectedSlotId));
@@ -286,21 +352,14 @@ export function EffectsPanel() {
       <Head title="Efeitos" />
       <div className="panel-body">
         <p className="hint">Toque num efeito: ele entra {sel ? 'no corte selecionado' : 'no corte que está na agulha'} e o corte toca pra você ver. Também dá pra arrastar até um corte.</p>
-        {slot && slot.effect !== 'none' && (
-          <div className="row" style={{ gap: 8, alignItems: 'center' }}>
-            <label htmlFor="fx-int" className="lbl" style={{ margin: 0 }}>Força</label>
-            <input id="fx-int" type="range" min={0.3} max={2} step={0.1} value={slot.intensity} onChange={(e) => sel && useStore.getState().updateSlot(sel, { intensity: +e.target.value })}
-              onPointerUp={() => sel && slot && previewSpan(slot.start, slot.end)} style={{ flex: 1 }} />
-            <button className="btn small" onClick={() => applyToCut({ effect: 'none' })}>Tirar</button>
-          </div>
-        )}
+        {slot && <FxStack slotId={slot.id} />}
         {[...new Set(EFFECTS.map((e) => e.group))].map((g) => (
           <div key={g} className="fx-group">
             <span className="lbl">{g}</span>
             <div className="grid2">
               {EFFECTS.filter((e) => e.group === g).map((e) => (
                 <button key={e.id} className={`card effect-card${slot?.effect === e.id ? ' active' : ''}`} draggable
-                  onDragStart={(ev) => ev.dataTransfer.setData('edyx/effect', e.id)} onClick={() => applyToCut({ effect: e.id })}>
+                  onDragStart={(ev) => ev.dataTransfer.setData('edyx/effect', e.id)} onClick={() => addEffect(e.id)}>
                   <span className={`fx-thumb fx-${e.id}`} aria-hidden="true" />
                   <strong style={{ fontSize: 13 }}>{e.name}</strong>
                   <span className="hint">{e.desc}</span>

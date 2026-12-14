@@ -6,7 +6,7 @@ import { seekTo } from '../render/engineRef';
 import { effectName } from './Panels';
 import { splitAt } from './Inspector';
 import { placeScene } from '../analysis/analyze';
-import { IconAudio, IconMedia, IconOverlay, IconRedo, IconSplit, IconText, IconTrash, IconUndo } from './Icons';
+import { IconFx, IconAudio, IconMedia, IconOverlay, IconRedo, IconSplit, IconText, IconTrash, IconUndo } from './Icons';
 import { deleteText } from './Panels';
 import { lookFor } from '../analysis/match';
 import { deleteSlot } from './Inspector';
@@ -320,6 +320,7 @@ export function Timeline() {
       <div className="tl-heads" aria-hidden="true">
         <div style={{ height: 26 }} />
         <div className="tl-head" style={{ height: 84 }}><IconMedia size={16} /> Vídeo</div>
+        <div className="tl-head" style={{ height: 30 }}><IconFx size={16} /> Efeitos</div>
         <div className="tl-head" style={{ height: 40 }}><IconOverlay size={16} /> Overlay</div>
         <div className="tl-head" style={{ height: 34 }}><IconText size={16} /> Texto</div>
         {audioUrl && <div className="tl-head" style={{ height: 34 }}><IconAudio size={16} /> Áudio</div>}
@@ -360,6 +361,29 @@ export function Timeline() {
                   {(!mobile || selId === s.id) && <span className="handle" onPointerDown={(e) => resize(e, idx)} aria-hidden="true" />}
                 </div>
               );
+            })}
+          </div>
+
+          {/* efeitos e transições de cada corte (pilha + keyframes medidos + passagem pro próximo) */}
+          <div className="track fx-track" onPointerDown={(e) => { if (!mobile && e.target === e.currentTarget) scrub(e); }}>
+            {recipe.slots.flatMap((s, idx) => {
+              const pick = () => { useStore.getState().select(s.id); seekTo(s.start + 0.01); };
+              const items: JSX.Element[] = [];
+              const rows = [
+                ...(s.effect !== 'none' ? [{ id: 'm', name: effectName(s.effect), a: 0, b: s.end - s.start }] : []),
+                ...(s.fx ?? []).map((f) => ({ id: f.id, name: effectName(f.effect), a: f.start, b: f.end })),
+                ...(s.keys?.length && s.keysOn !== false ? [{ id: 'k', name: 'medido', a: 0, b: s.end - s.start }] : []),
+              ];
+              rows.forEach((r, n) => items.push(
+                <button key={`${s.id}-${r.id}`} className={`fx-chip${r.id === 'k' ? ' kf' : ''}`} onClick={pick}
+                  style={{ left: (s.start + r.a) * pps, width: Math.max(8, (r.b - r.a) * pps - 3), top: 2 + (n % 2) * 12 }}
+                  aria-label={`Corte ${idx + 1}: ${r.name}`}>{r.name}</button>,
+              ));
+              if (s.transitionOut && s.transitionOut !== 'cut' && idx < recipe.slots.length - 1) items.push(
+                <button key={`${s.id}-tr`} className="tr-mark" onClick={pick} style={{ left: s.end * pps - 7 }}
+                  aria-label={`Transição depois do corte ${idx + 1}: ${s.transitionOut}`} title={`Transição: ${s.transitionOut}`} />,
+              );
+              return items;
             })}
           </div>
 

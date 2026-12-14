@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useStore } from '../store';
-import { assignScenes, buildRecipe, cutsWithin, detectBeats, detectScenes, readClip, recipeFromBpm, refineCuts, scanVideo } from '../analysis/analyze';
+import { assignScenes, buildRecipe, cutsWithin, detectBeats, detectScenes, readClip, recipeFromBpm, refineCuts, scanFile, scanVideo, type Sample } from '../analysis/analyze';
 import { hasAI } from '../ai';
 import { readReferenceLocal } from '../analysis/reference';
 import { buildCast, castRule, distribute, referenceFeatures, sceneFeatures } from '../analysis/match';
@@ -99,11 +99,18 @@ export function StartScreen() {
       const refUrl = URL.createObjectURL(ref);
       keepFile(refUrl, ref);
       const ai = hasAI();
-      const { samples: refSamples, duration } = await scanVideo(refUrl, (p) => s.setProgress('Lendo os cortes do edit de referência…', p * 0.25), {
+      // todos os quadros da referência, um por um (cortes exatos); com IA (precisa guardar quadros) ou se o
+      // navegador não decodificar assim, lê tocando acelerado
+      let read: { samples: Sample[]; duration: number } | null = null;
+      if (!ai) {
+        try { read = await scanFile(ref, (p) => s.setProgress('Lendo cada quadro do edit de referência…', p * 0.25)); } catch { read = null; }
+      }
+      read ??= await scanVideo(refUrl, (p) => s.setProgress('Lendo os cortes do edit de referência…', p * 0.25), {
         step: 1 / 15,
         // com IA, guarda quadros da referência pra ela ler os efeitos de cada corte
         keep: ai ? () => ({ w: 216, h: 384 }) : undefined,
       });
+      const { samples: refSamples, duration } = read;
       alive();
       if (duration > 180) throw new Error('O edit de referência pode ter até 3 minutos.');
       const exact = await refineCuts(refUrl, cutsWithin(refSamples), (p) => s.setProgress('Acertando cada corte no quadro exato…', 0.25 + p * 0.05));
@@ -164,8 +171,10 @@ export function StartScreen() {
         // cada corte procurado quadro a quadro nos seus vídeos: momento exato, velocidade, zoom, espelho e cor
         try {
           const al = await alignSlots(ref, recipe.slots, scenes, clips, async (c) => sources[clips.indexOf(c)],
-            recipe.aspect, (p) => s.setProgress('Achando cada corte nos seus vídeos, quadro a quadro…', 0.93 + p * 0.06), alive);
+            recipe.aspect, (p) => s.setProgress('Achando cada corte nos seus vídeos…', 0.93 + p * 0.035), alive,
+            recipe.fps ?? 30, (p) => s.setProgress('Medindo movimento, luz, desfoque e cor de cada quadro…', 0.965 + p * 0.03));
           recipe.slots = al.slots;
+          if (al.refAr) recipe.refAr = al.refAr;
           const ovs = overlaysFromSlots(al.slots);
           if (ovs.length) recipe.overlays = [...recipe.overlays, ...ovs];
           const ovNames = [...new Set(ovs.map((o) => overlayById(o.overlayId)?.name ?? o.overlayId))];
@@ -173,6 +182,7 @@ export function StartScreen() {
             alignNote = `${al.found} de ${recipe.slots.length} cortes achados quadro a quadro nos seus vídeos: momento exato, velocidade`
               + `${al.slow ? ` (${al.slow} em slowed)` : ''}, enquadramento${al.zoomed ? `, ${al.zoomed} com zoom andando` : ''}`
               + `${al.flipped ? `, ${al.flipped} espelhado(s)` : ''}${al.graded ? `, cor de ${al.graded}` : ''}.`
+              + (al.tracked ? ` ${al.tracked} corte(s) com keyframes medidos quadro a quadro (movimento, giro, exposição, desfoque, RGB split).` : '')
               + (ovNames.length ? ` Overlays achados por cima da imagem: ${ovNames.join(', ')}.` : '');
           } else {
             alignNote = 'Nenhum corte da referência foi achado igualzinho nos seus vídeos (são outros planos): as cenas foram escolhidas pela semelhança.';
@@ -272,8 +282,8 @@ export function StartScreen() {
       <main className="setup">
         <div className="setup-intro">
           <Logo size={64} animate />
-          <h1>Copie o edit. Troque as cenas.</h1>
-          <p className="lead">Mande o edit que você quer copiar e as cenas da série. O Edyx repete os cortes, o ritmo, os efeitos e a câmera lenta, só que com as suas cenas.</p>
+          <h1>Qualquer edit. Com o seu personagem.</h1>
+          <p className="lead">Mande o edit que você quer recriar e os vídeos do seu personagem. O Edyx refaz os cortes, o ritmo, o movimento, os efeitos, os textos e a cor. Você só ajusta e exporta.</p>
         </div>
 
         <section className="setup-card" aria-labelledby="s1">
@@ -293,14 +303,14 @@ export function StartScreen() {
         <section className="setup-card" aria-labelledby="s2">
           <div className="setup-num">2</div>
           <div className="setup-body">
-            <h2 id="s2">Cenas da série</h2>
-            <p className="hint">Episódios inteiros ou trechos da série, filme ou personagem. O Edyx corta em cenas sozinho e não repete a mesma cena.</p>
+            <h2 id="s2">Vídeos do personagem</h2>
+            <p className="hint">Episódios inteiros ou trechos com o personagem. O Edyx acha em cada vídeo o momento que combina com cada corte da referência.</p>
             {sources.map((f, i) => (
               <div key={i} className="file-row"><IconCheck size={18} /><span>{f.name}</span><span className="hint">{mb(f)}</span>
                 <button className="btn small ghost" onClick={() => setSources(sources.filter((_, k) => k !== i))}>Tirar</button></div>
             ))}
             <Drop multiple onFiles={(f) => setSources([...sources, ...f])}>
-              <strong>{sources.length ? 'Adicionar mais vídeos' : 'Arraste os vídeos da série aqui'}</strong>
+              <strong>{sources.length ? 'Adicionar mais vídeos' : 'Arraste os vídeos do personagem aqui'}</strong>
             </Drop>
           </div>
         </section>
@@ -326,7 +336,7 @@ export function StartScreen() {
 
         {error && <p role="alert" style={{ color: 'var(--danger)', margin: 0 }}>{error}</p>}
         <button className="btn primary big" disabled={!ref || !sources.length} onClick={create}>
-          {!ref ? 'Envie o edit de referência' : !sources.length ? 'Envie as cenas da série' : 'Criar edit'}
+          {!ref ? 'Envie o edit de referência' : !sources.length ? 'Envie os vídeos do personagem' : 'Recriar edit'}
         </button>
 
         <div className="start-alt">

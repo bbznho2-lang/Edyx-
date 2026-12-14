@@ -89,6 +89,7 @@ export function Preview() {
             <canvas ref={canvas} width={size.w} height={size.h} style={{ aspectRatio: `${size.w} / ${size.h}` }}
               className={size.w > size.h ? 'wide' : ''} onPointerDown={onPointerDown} />
             {cmp === 'wipe' && <Wipe url={refUrl!} />}
+            {cmp === 'ref' && <div className="cmp-over full"><RefVideo url={refUrl!} /><span className="cmp-tag l">Referência</span></div>}
           </div>
         </figure>
       </div>
@@ -102,9 +103,9 @@ export function Preview() {
         </div>
         <div className="pb-right">
         {refUrl && (
-          <button className={`btn small cmp-btn${compare !== 'off' ? ' on' : ''}`} onClick={() => useStore.setState({ compare: compare === 'off' ? 'side' : compare === 'side' ? 'wipe' : 'off' })}
+          <button className={`btn small cmp-btn${compare !== 'off' ? ' on' : ''}`} onClick={() => useStore.setState({ compare: compare === 'off' ? 'side' : compare === 'side' ? 'wipe' : compare === 'wipe' ? 'ref' : 'off' })}
             title="Comparar com a referência (toque pra trocar: lado a lado, cortina, desligado)">
-            {compare === 'off' ? 'Comparar' : compare === 'side' ? 'Lado a lado' : 'Cortina'}
+            {compare === 'off' ? 'Comparar' : compare === 'side' ? 'Lado a lado' : compare === 'wipe' ? 'Cortina' : 'Só referência'}
           </button>
         )}
         <label className="ratio">

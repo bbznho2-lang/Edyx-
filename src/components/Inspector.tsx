@@ -3,7 +3,8 @@ import { sourceTime } from '../render/engine';
 import { overlayById } from '../render/overlays';
 import { seekTo } from '../render/engineRef';
 import { EFFECTS, TRANSITIONS, TextEditor } from './Panels';
-import { IconFrame, IconSlow, IconTrash } from './Icons';
+import { IconFrame, IconMagic, IconSlow, IconTrash } from './Icons';
+import { runFix } from '../fix';
 import { useEffect, useState } from 'react';
 import { CURVES, curvePath, type CurveId } from '../render/speed';
 
@@ -227,7 +228,10 @@ export function Inspector({ initial = 'video' }: { initial?: Tab } = {}) {
                   {clip.name}{scene ? ` · ${fmtT(scene.start)} a ${fmtT(scene.end)} (${(scene.end - scene.start).toFixed(1)}s)` : ''}
                 </p>
               ) : <p className="hint">Sem cena. Escolha uma na aba Cenas.</p>}
-              <button className="btn small" onClick={() => useStore.getState().setLeftTab('scenes')}>Trocar cena</button>
+              <div className="row" style={{ flexWrap: 'wrap' }}>
+                <button className="btn small primary" onClick={() => void runFix(slot.id)}><IconMagic size={16} /> Corrigir com IA</button>
+                <button className="btn small" onClick={() => useStore.getState().setLeftTab('scenes')}>Trocar cena</button>
+              </div>
               {clip && hi > lo && (
                 <>
                   <label htmlFor="offset">Ponto de início: {fmtT(slot.clipOffset)}</label>
@@ -236,6 +240,7 @@ export function Inspector({ initial = 'video' }: { initial?: Tab } = {}) {
                 </>
               )}
             </div>
+            {slot.keys && slot.keys.length > 1 && <MeasuredKeys slot={slot} set={set} />}
             {clip && (
               <div className="field">
                 <span className="lbl row" style={{ justifyContent: 'space-between' }}>
@@ -295,5 +300,50 @@ export function Inspector({ initial = 'video' }: { initial?: Tab } = {}) {
         )}
       </div>
     </aside>
+  );
+}
+
+/**
+ * Keyframes medidos quadro a quadro na referência: resumo do que foi achado, gráfico do zoom, giro e luz ao longo
+ * do corte, e um botão pra usar ou não (desligado volta pro enquadramento simples).
+ */
+function MeasuredKeys({ slot, set }: { slot: import('../types').Slot; set: (p: Partial<import('../types').Slot>) => void }) {
+  const keys = slot.keys!;
+  const on = slot.keysOn !== false;
+  const dur = slot.end - slot.start;
+  const zoom = keys.map((k) => 1 / k.hf), z0 = Math.min(...zoom), z1 = Math.max(...zoom);
+  const rots = keys.map((k) => k.rot), r0 = Math.min(...rots), r1 = Math.max(...rots);
+  const xs = keys.map((k) => k.cx), moved = Math.max(...xs) - Math.min(...xs) > 0.03 || Math.max(...keys.map((k) => k.cy)) - Math.min(...keys.map((k) => k.cy)) > 0.03;
+  const flashes = keys.filter((k) => k.off > 0.5).length;
+  const blur = keys.filter((k) => k.blur).length, mb = keys.filter((k) => k.mb).length, rgb = keys.filter((k) => k.rgb).length;
+  const items = [
+    z1 / z0 > 1.04 && `zoom ${z0.toFixed(2).replace('.', ',')}x → ${z1.toFixed(2).replace('.', ',')}x`,
+    moved && 'câmera andando',
+    r1 - r0 > 0.8 && `giro de ${r0.toFixed(1).replace('.', ',')}° a ${r1.toFixed(1).replace('.', ',')}°`,
+    flashes > 0 && `${flashes} quadro(s) de flash`,
+    blur > 0 && `desfoque em ${blur} quadro(s)`,
+    mb > 0 && `motion blur em ${mb} quadro(s)`,
+    rgb > 0 && `RGB split em ${rgb} quadro(s)`,
+  ].filter(Boolean) as string[];
+  // gráfico: zoom (cheio), giro (tracejado) e luz (pontos de flash)
+  const W = 240, H = 56;
+  const px = (t: number) => (t / dur) * W;
+  const norm = (v: number, a: number, b: number) => (b - a < 1e-6 ? H / 2 : H - 6 - ((v - a) / (b - a)) * (H - 12));
+  const path = (vals: number[], a: number, b: number) => keys.map((k, i) => `${i ? 'L' : 'M'}${px(k.t).toFixed(1)},${norm(vals[i], a, b).toFixed(1)}`).join(' ');
+  return (
+    <div className="field measured">
+      <span className="lbl">Movimento medido na referência</span>
+      <p className="hint" style={{ margin: 0 }}>{keys.length} keyframes, um por quadro{items.length ? `: ${items.join(', ')}` : ' (plano parado)'}.</p>
+      <svg className="kf-chart" viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Zoom, giro e flashes ao longo do corte">
+        <path d={path(zoom, z0, z1)} className="kf-zoom" />
+        {r1 - r0 > 0.3 && <path d={path(rots, r0, r1)} className="kf-rot" />}
+        {keys.filter((k) => k.off > 0.5).map((k, i) => <circle key={i} cx={px(k.t)} cy={8} r={3} className="kf-flash" />)}
+      </svg>
+      <div className="kf-legend"><span className="z">zoom</span>{r1 - r0 > 0.3 && <span className="r">giro</span>}{flashes > 0 && <span className="f">flash</span>}</div>
+      <label className="switch">
+        <input type="checkbox" checked={on} onChange={(e) => set({ keysOn: e.target.checked })} />
+        <span>Usar o movimento, a luz e o desfoque medidos {on ? '' : '(desligado: vale o enquadramento abaixo)'}</span>
+      </label>
+    </div>
   );
 }

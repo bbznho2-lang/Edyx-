@@ -521,7 +521,7 @@ input[type='color'] { width: 40px; height: 34px; padding: 2px; border-radius: 8p
 .cmp-box figcaption { font-size: 12px; font-weight: 700; color: var(--muted); }
 .cmp-box { container-type: size; height: 100%; }
 .cmp.side .cmp-box > video, .cmp-frame { flex: none; width: min(100cqw, (100cqh - 22px) * var(--ar)); aspect-ratio: var(--ar); position: relative; border-radius: 12px; overflow: hidden; background: #000; }
-.cmp.wipe .cmp-frame { width: min(100cqw, 100cqh * var(--ar)); }
+.cmp.wipe .cmp-frame, .cmp.ref .cmp-frame { width: min(100cqw, 100cqh * var(--ar)); }
 .cmp.side .cmp-box > video { object-fit: cover; display: block; }
 .cmp.side .cmp-frame canvas, .cmp.wipe .cmp-frame canvas { width: 100%; height: 100%; max-height: none; max-width: none; border-radius: 0; box-shadow: none; display: block; }
 .cmp-over { position: absolute; inset: 0; pointer-events: none; }
@@ -579,3 +579,50 @@ details.more[open] > summary { margin-bottom: 6px; }
 .notice .notice-body { min-width: 0; flex: 1; }
 .notice-one { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .notice:not(.open) { padding-top: 6px; padding-bottom: 6px; }
+
+.measured { border: 1px solid var(--border); border-radius: 12px; padding: 10px; background: var(--surface); }
+.kf-chart { width: 100%; height: 56px; background: var(--bg); border-radius: 8px; }
+.kf-chart .kf-zoom { fill: none; stroke: var(--accent); stroke-width: 2; }
+.kf-chart .kf-rot { fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 4 3; }
+.kf-chart .kf-flash { fill: var(--text); }
+.kf-legend { display: flex; gap: 12px; font-size: 11px; color: var(--muted); }
+.kf-legend span::before { content: ''; display: inline-block; width: 10px; height: 3px; margin-right: 4px; vertical-align: middle; background: currentColor; }
+.kf-legend .z::before { background: var(--accent); }
+
+.fx-stack { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.fx-row { display: flex; flex-direction: column; gap: 4px; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
+.fx-row:last-of-type { border-bottom: 0; }
+.check-line { display: flex; gap: 6px; align-items: stretch; }
+.check-line .check-row { flex: 1; }
+.check-line .btn { white-space: nowrap; }
+
+/* ---------- celular: gaveta pela metade (o vídeo continua à vista em cima) ---------- */
+.sheet-back:has(.sheet.half) { background: transparent; top: auto; height: 58dvh; }
+.sheet.half { height: 58dvh; max-height: 58dvh; padding: 6px 0 0; box-shadow: 0 -12px 32px rgba(0,0,0,0.5); }
+.sheet-title { position: absolute; left: 16px; top: 4px; font-weight: 700; font-size: 15px; }
+.m-top .icon-btn:disabled { opacity: 0.35; }
+.m-top { gap: 4px; }
+.m-top .m-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; }
+/* só a referência: por cima do resultado, mesmo tempo */
+.cmp.ref { flex: 1; min-height: 0; width: 100%; display: flex; justify-content: center; align-items: stretch; }
+.cmp.ref .cmp-box { flex: 1; }
+.cmp.ref .cmp-frame canvas { width: 100%; height: 100%; max-height: none; max-width: none; border-radius: 0; box-shadow: none; display: block; }
+.cmp-over.full { pointer-events: none; }
+.cmp-over.full video { object-fit: cover; }
+
+/* aviso: fora do vídeo (computador: canto de baixo; celular: faixa fina embaixo do topo) */
+.notice { top: auto; bottom: 18px; left: auto; right: 18px; transform: none; max-width: min(460px, 92vw); }
+.m-editor .notice, .result .notice { position: static; transform: none; max-width: none; margin: 0 10px 6px; border-radius: 10px; box-shadow: none; border-color: var(--border); flex: none; }
+.sheet-body .panel-head h2 { display: none; }
+.sheet-body .panel-head:not(:has(button)) { display: none; }
+
+/* faixa de efeitos da timeline */
+.fx-track { height: 30px; position: relative; }
+.fx-chip { position: absolute; height: 12px; border-radius: 4px; border: 0; padding: 0 4px; font-size: 9px; line-height: 12px; font-weight: 700; color: var(--accent-ink); background: var(--accent); opacity: 0.85; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: left; }
+.fx-chip.kf { background: transparent; color: var(--accent); border: 1px dashed var(--accent); line-height: 10px; }
+.tr-mark { position: absolute; top: 8px; width: 14px; height: 14px; border: 2px solid var(--accent); background: var(--bg); transform: rotate(45deg); border-radius: 3px; padding: 0; }
+
+/* gaveta aberta: o vídeo inteiro fica em cima dela (timeline e barra somem até fechar) */
+.m-editor.with-sheet .timeline, .m-editor.with-sheet .m-tools { display: none; }
+.m-editor.with-sheet .stage { flex: none; height: calc(42dvh - 52px); }
+.m-editor.with-sheet .notice { display: none; }

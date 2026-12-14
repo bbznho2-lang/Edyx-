@@ -16,13 +16,33 @@ export function getKey(): string {
 export function setKey(k: string) {
   try { k ? localStorage.setItem(KEY, k.trim()) : localStorage.removeItem(KEY); } catch {}
 }
-export const hasAI = () => getKey().startsWith('sk-');
+/**
+ * IA pelo servidor (app publicado): endereço da edge function `edyx-ai` do Supabase, configurado no build
+ * (VITE_EDYX_AI_URL). Ela exige login (token da sessão do Supabase) e plano pago; a chave fica no servidor.
+ * Sem isso configurado, só o modo local (chave da própria pessoa, pra teste) funciona.
+ */
+const SERVER_URL: string = (import.meta as any).env?.VITE_EDYX_AI_URL ?? '';
+const SESSION = 'edyx-session-token';
+export const serverAI = () => !!SERVER_URL;
+function sessionToken(): string { try { return localStorage.getItem(SESSION) ?? ''; } catch { return ''; } }
+export const hasAI = () => (serverAI() && !!sessionToken()) || getKey().startsWith('sk-');
 
 type Part = { type: 'text'; text: string } | { type: 'image'; source: { type: 'base64'; media_type: 'image/jpeg'; data: string } };
 const img = (dataUrl: string): Part => ({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: dataUrl.split(',')[1] } });
 const txt = (text: string): Part => ({ type: 'text', text });
 
 async function ask(system: string, content: Part[], maxTokens = 2000): Promise<any> {
+  // app publicado: pelo servidor (chave guardada lá, crédito do plano, cache)
+  if (serverAI() && sessionToken() && !getKey().startsWith('sk-')) {
+    const r = await fetch(SERVER_URL, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${sessionToken()}` },
+      body: JSON.stringify({ system, content, max_tokens: maxTokens }),
+    });
+    const out = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(out.error ? `IA: ${out.error}.` : `A IA não respondeu (${r.status}).`);
+    return JSON.parse(out.text);
+  }
   const res = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: {

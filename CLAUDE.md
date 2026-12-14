@@ -111,6 +111,36 @@ Web app (PWA no futuro) em português do Brasil, com público global. Fluxo:
   toque duplo escreve direto; ✕ apaga. Tocar fora só tira a seleção. Painel de texto: estilos prontos, lugar
   (em cima/meio/embaixo), tamanho, cor, animação; o resto em "Mais opções".
 - Aviso (Notice) numa linha só ("ver tudo" abre), pra não cobrir o vídeo.
+- Leitura da referência quadro a quadro (`scanFile` em analyze.ts, Mediabunny): todos os quadros, um por um, em
+  64x36 (com histograma). Cortes exatos e iguais em toda leitura; cai pro `scanVideo` (tocar acelerado) com IA
+  ligada (guarda quadros) ou se o navegador não decodificar. `cutsWithin`: flash de luz pura que volta pra mesma
+  imagem em até 0,25 s não é corte (vira keyframe de luz no rastreamento).
+- Corte curtinho (≤ 0,25 s) não achado e liso na referência (branco/preto) vira `slot.flat` (cor pura medida);
+  flash de transição entre dois cortes medidos (keys ou flat) vira corte seco (a luz já está nos quadros).
+  Pedacinhos entre duas partes do mesmo plano (tempo do original contínuo) são juntados num corte só.
+- Overlays dos cortes com keyframes são medidos no rastreamento (`overlaysIn` com o recorte exato do quadro, 2
+  quadros; só vale o que aparece nos dois); o grão continua pela medida no tempo.
+- Keyframes medidos (`trackCut` em align.ts, 2ª passada do `alignSlots`, depois de fechar a velocidade): pra cada
+  quadro do corte achado, decodifica todo o trecho do original (Mediabunny, pirâmide base 512) e acha o recorte
+  (cx, cy, hf, giro) com descida por coordenadas e comparação fina bilinear (`nccFine`), voltando ao recorte inicial
+  se perder (tremor). Exposição: ref ≈ ganho·original + desloc. (`lumFit`; pega flash branco/preto dentro do
+  corte). Desfoque/motion blur: testa candidatos no original até bater (`measureBlur`). RGB split: deslocamento
+  vermelho×azul (`measureRgb`). Tempo do original por quadro (`key.s`): reta Theil–Sen pelos quadros com pico nítido
+  (rampa = 2 retas se as metades diferem > 1,8x); só vale com 6+ pontos nítidos cobrindo metade do corte e perto da
+  velocidade do corte ou do edit. `slot.keys` + `keysOn`; `recipe.refAr`. Engine: `keyAt` interpola; `sourceTime`
+  usa `key.s`; desenho com o recorte medido (espelho → giro → escala), brilho(ganho) + branco somado (desloc.),
+  blur, smear e RGB split. Flash de 1–3 quadros que virou "corte" é juntado de volta ao plano.
+- Pilha de efeitos: `slot.fx: FxItem[]` (efeito, início/fim em segundos do corte, força) além de `slot.effect`.
+  Engine soma tudo (`layers`, `fxI`). Painel Efeitos: tocar soma; lista com força, trecho e tirar (`FxStack`).
+  Timeline tem faixa "Efeitos" (chips, "medido" tracejado, losango = transição).
+- Corrigir com IA (src/fix.ts, `runFix`): procura de novo quadro a quadro (com `avoid` = lugares recusados) e, se
+  não achar, pela semelhança; troca só a imagem (tempo, efeitos, transição e texto ficam). Botões no painel do
+  corte, na barra do corte (celular) e em "Pra conferir".
+- Comparação: `compare` 'off' | 'side' | 'wipe' | 'ref' (só referência, no mesmo tempo).
+- Tema: escuro por padrão (identidade); claro só se a pessoa escolher.
+- IA no servidor: supabase/functions/edyx-ai (Deno; JWT do Supabase, plano pago, créditos, cache SHA-256,
+  modelo fixo, só JSON) + supabase/migrations/0001_edyx.sql (profiles, ai_cache, RLS). No app: VITE_EDYX_AI_URL
+  liga o caminho do servidor em `ask()`; o token da sessão vem do login (fase 2, ainda não feito).
 - Cor por corte: `slot.look` (brilho/contraste/saturação/temperatura) leva a cena pra cor do corte da referência
   (`lookFor` em match.ts, limites suaves); só vale com `recipe.matchColor === true` (desligado por padrão: escurecia). A cor medida (`look.exact`) vale sempre, menos com `matchColor === false`. Posição do rosto (`faceInfo`) entra no casamento.
 
