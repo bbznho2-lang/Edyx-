@@ -294,6 +294,7 @@ export async function alignSlots(
   fps = 30, onTrack?: (p: number) => void, opts: { avoid?: { clipId: string; at: number }[] } = {},
 ): Promise<{ slots: Slot[]; found: number; slow: number; zoomed: number; flipped: number; graded: number; refAr?: number; tracked?: number }> {
   const out = slots.map((s) => ({ ...s }));
+  (globalThis as any).__edyxAlign = [];
   const input = new Input({ source: new BlobSource(refFile), formats: ALL_FORMATS });
   const track = await input.getPrimaryVideoTrack();
   if (!track) return { slots, found: 0, slow: 0, zoomed: 0, flipped: 0, graded: 0 };
@@ -343,12 +344,37 @@ export async function alignSlots(
   let lastCrop: Crop | null = null;
   const cropOf = new Map<number, Crop>();
   const dist = (sc: Scene, t: number) => (t < sc.start ? sc.start - t : t > sc.end ? t - sc.end : 0);
-  for (let k = 0; k < out.length; k++) {
+  const offs: number[] = [];
+  for (const p of plan) { offs.push(k0); k0 += p.length; }
+  /** Onde o corte k deveria estar no vídeo se segue o corte achado antes ou depois (edit em sequência). */
+  const guesses = (k: number) => {
+    const g: { clip: Clip; t: number }[] = [];
+    const sl = out[k], d = sl.end - sl.start;
+    for (let i = k - 1; i >= 0 && i >= k - 3; i--) {
+      const P = out[i];
+      if (!P.aligned || !P.clipId) continue;
+      const clip = clips.find((c) => c.id === P.clipId);
+      const sp = typeof P.speed === 'number' ? P.speed : 1;
+      if (clip) g.push({ clip, t: P.clipOffset + sp * (P.end - P.start) + (sl.start - P.end) + d / 2 });
+      break;
+    }
+    for (let i = k + 1; i < out.length && i <= k + 3; i++) {
+      const Q = out[i];
+      if (!Q.aligned || !Q.clipId) continue;
+      const clip = clips.find((c) => c.id === Q.clipId);
+      if (clip) g.push({ clip, t: Q.clipOffset - (Q.start - sl.end) - d / 2 });
+      break;
+    }
+    return g.filter((x) => x.t > 0 && x.t < x.clip.duration);
+  };
+  // 1ª volta: cada corte procurado no vídeo todo; 2ª volta: os que faltaram, também perto de onde os vizinhos foram achados
+  for (const pass of [0, 1]) for (let k = 0; k < out.length; k++) {
     const sl = out[k];
     const n = plan[k].length;
-    const frames = refFrames.slice(k0, k0 + n);
-    k0 += n;
+    const frames = refFrames.slice(offs[k], offs[k] + n);
     if (sl.manual) continue;
+    const near = pass === 1 ? guesses(k) : [];
+    if (pass === 1 && !near.length) continue;
     const mid = frames[Math.floor(n / 2)];
     if (!mid.width) continue;
 
@@ -371,13 +397,21 @@ export async function alignSlots(
     };
     const first = index.map((e) => ({ e, score: bestCrop(r0, PW0, PH0, refAr, e.P, quick(e.P)).score }));
     first.sort((a, b) => b.score - a.score);
-    const deep = first.slice(0, 30).map(({ e }) => ({ e, ...bestCrop(r0, PW0, PH0, refAr, e.P, crops(refAr, e.P.ar, false)) }));
+    const deep = first.slice(0, 40).map(({ e }) => ({ e, ...bestCrop(r0, PW0, PH0, refAr, e.P, crops(refAr, e.P.ar, false)) }));
     deep.sort((a, b) => b.score - a.score);
     // momentos diferentes (2,5 s de distância no mesmo vídeo)
     const cands: { clip: Clip; t: number; score: number; crop: Crop }[] = [];
+    // na 2ª volta: primeiro os lugares que seguem a ordem do edit
+    for (const g of near) {
+      const e = index.filter((x) => x.clip.id === g.clip.id).sort((a, b) => Math.abs(a.t - g.t) - Math.abs(b.t - g.t))[0];
+      if (!e) continue;
+      const b = bestCrop(r0, PW0, PH0, refAr, e.P, crops(refAr, e.P.ar, false));
+      cands.push({ clip: g.clip, t: g.t, score: b.score, crop: b.crop });
+    }
+    const maxC = cands.length + (pass === 1 ? 3 : 6);
     for (const d of deep) {
-      if (cands.length >= 3 || d.score < 0.3 || (cands.length && d.score < cands[0].score - 0.25)) break;
-      if (cands.some((c) => c.clip.id === d.e.clip.id && Math.abs(c.t - d.e.t) < 2.5)) continue;
+      if (cands.length >= maxC || d.score < 0.3 || (cands.length > near.length && d.score < cands[near.length].score - 0.25)) break;
+      if (cands.some((c) => c.clip.id === d.e.clip.id && Math.abs(c.t - d.e.t) < 1.5)) continue;
       // lugares que a pessoa já recusou ("Corrigir com IA")
       if (opts.avoid?.some((a) => a.clipId === d.e.clip.id && Math.abs(a.at - d.e.t) < 2.5)) continue;
       cands.push({ clip: d.e.clip, t: d.e.t, score: d.score, crop: d.crop });
@@ -391,7 +425,7 @@ export async function alignSlots(
       const clip = cand.clip;
       let src;
       try { src = await sinkOf(clip); } catch { continue; }
-      const span = Math.min(6, 1 + (sl.end - sl.start) * 2.2);
+      const span = Math.min(6, 1 + (sl.end - sl.start) * 2.2) + (pass === 1 && near.some((g) => g.clip.id === clip.id && Math.abs(g.t - cand.t) < 0.01) ? 2 : 0);
       const from = Math.max(0, cand.t - span), to = Math.min(clip.duration - 0.02, cand.t + span);
       const ts: number[] = [];
       for (let t = from; t < to; t += 1 / 12) ts.push(+t.toFixed(3));
@@ -437,10 +471,14 @@ export async function alignSlots(
       }
       const score = scs.reduce((a, b) => a + b, 0) / scs.length;
       if (!win || score > win.score) win = { clip, score, times, crops: cs, scores: scs };
+      if (win.score >= 0.88) break; // plano igual de verdade: não precisa olhar os outros lugares
     }
     onProgress(0.1 + 0.9 * ((k + 1) / out.length));
+    ((globalThis as any).__edyxAlign ??= []).push({ k, start: sl.start, cands: cands.map((c) => [+c.t.toFixed(2), +c.score.toFixed(3)]), top: deep.slice(0, 8).map((d) => [+d.e.t.toFixed(2), +d.score.toFixed(3)]), win: win ? [+win.score.toFixed(3), win.scores.map((x) => +x.toFixed(2)), win.times.map((x) => +x.toFixed(2))] : null });
     // plano igual de verdade dá 0,85+; abaixo de 0,75 é só parecido (fica a escolha por semelhança)
-    if (!win || win.score < 0.75) continue;
+    // na 2ª volta, perto de onde a ordem do edit diz, um pouco menos de semelhança basta
+    const inOrder = !!win && near.some((g) => g.clip.id === win!.clip.id && win!.times.some((t) => Math.abs(t - g.t) < 4));
+    if (!win || win.score < (inOrder ? 0.68 : 0.75)) continue;
 
     // 2b) ajuste fino: todos os quadros do vídeo (no ritmo original) em volta do trecho achado
     try {

@@ -151,6 +151,11 @@ Web app (PWA no futuro) em português do Brasil, com público global. Fluxo:
   numa passada em ordem (`framesAt`, em lotes de 10–12 cortes), sem seek de <video>. Com `scanFile` os cortes já
   são exatos e `refineCuts` é pulado. O mais lento que sobra é rosto por cena (rede neural; rápido com GPU).
 
+- Ordem do edit no `alignSlots`: 1ª volta procura cada corte no vídeo todo (até 6 lugares, 1,5 s entre eles, para
+  no primeiro com nota ≥ 0,88); 2ª volta procura os que faltaram também onde a ordem diz (logo depois do corte achado
+  antes / logo antes do achado depois, janela maior) e aceita 0,68 ali. Teste: scripts/seqrun.py + seqvis.py
+  (referência embaralhada com resposta conhecida, em /home/claude/seqtest).
+
 ## Projetos e celular
 - Projetos salvos sozinhos (src/projects.ts): edit no IndexedDB ('edyx' → projects), vídeos no OPFS
   (navigator.storage.getDirectory, pasta edyx/<projeto>) ou, sem createWritable (Safari), no IndexedDB ('files').
