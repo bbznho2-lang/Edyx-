@@ -22,7 +22,7 @@ export type SlotOverlay = { id: string; opacity: number };
 export type OverlayItem = { id: string; overlayId: string; start: number; end: number; opacity: number };
 
 /** Enquadramento da cena dentro do quadro: x/y de -1 a 1 (posição), zoom a partir de 1. */
-export type Frame = { x: number; y: number; zoom: number; rot?: number };
+export type Frame = { x: number; y: number; zoom: number; rot?: number; /** imagem espelhada (medido na referência) */ flip?: boolean };
 
 export type Slot = {
   id: string;
@@ -49,6 +49,8 @@ export type Slot = {
   mismatch?: string;
   /** cor do corte ajustada pra ficar igual ao plano da referência */
   look?: Look;
+  /** o corte foi achado quadro a quadro nos vídeos: confiança, instante, velocidade, zoom, espelho e curva medidos */
+  aligned?: { score: number; at: number; speed: number; zoom: number; flip: boolean; curve?: import('./render/speed').CurveId; sure?: boolean; mid?: number; midX?: number };
 };
 
 /** Estilo de um texto (como o do CapCut): fonte, tamanho, cor, contorno, sombra, posição, giro, opacidade. */
@@ -142,7 +144,9 @@ export type ShotFeatures = {
 /** Uma pessoa reconhecida pelo rosto: recorte, quantas vezes aparece na referência e nas cenas, e o rosto médio. */
 export type CastMember = { id: number; crop: string; inRef: number; inScenes: number; d: number[] };
 
-export type Look = { bright: number; contrast: number; saturate: number; warm: number };
+export type Look = { bright: number; contrast: number; saturate: number; warm: number   /** medido comparando com o mesmo quadro do vídeo original (vale sem ligar a opção de cor) */
+  exact?: boolean;
+};
 
 /** Um trecho contínuo de um vídeo de origem, entre dois cortes. */
 export type Scene = {

@@ -86,8 +86,17 @@ Web app (PWA no futuro) em português do Brasil, com público global. Fluxo:
   referência e nos vídeos (ou `recipe.cast`, escolhido na tela de resultado); se ninguém da referência está nos
   vídeos, a pessoa que mais aparece nos vídeos faz o papel da principal. Cena com outra pessoa sai da escolha.
   Sempre passar o recipe como 4º argumento de `distribute`.
+- Corte achado quadro a quadro (src/analysis/align.ts, `alignSlots`, depois do `distribute`): ao cortar as cenas,
+  `scanVideo` guarda uma miniatura cinza 64x36 de cada momento (`videoIndex`). Pra cada corte, o quadro do meio da
+  referência é comparado (correlação, aguenta brilho/contraste) com todo o índice em vários recortes (zoom, posição,
+  espelho, vídeo encaixado); nos 3 melhores momentos o Mediabunny decodifica a janela a 12 qps (recorte completo e
+  depois fino) e, no vencedor, todos os quadros em volta (ajuste entre quadros). De 3 a 5 pontos do corte saem o
+  instante exato e a reta tempo→vídeo: `clipOffset`, `speed` (slowed medido), curva, `frame` (zoom/posição/`flip`),
+  zoom andando e `look` com `exact` (cor medida no mesmo quadro; vale sem ligar a opção). Aceita só correlação
+  ≥ 0,75 (plano igual dá 0,85+). Corte curto (< 0,25 s de vídeo) usa a velocidade mediana dos cortes longos.
+  Corte achado ganha `slot.aligned` e `manual`, e o `distribute` nunca troca (nem pela regra de elenco).
 - Cor por corte: `slot.look` (brilho/contraste/saturação/temperatura) leva a cena pra cor do corte da referência
-  (`lookFor` em match.ts, limites suaves); só vale com `recipe.matchColor === true` (desligado por padrão: escurecia). Posição do rosto (`faceInfo`) entra no casamento.
+  (`lookFor` em match.ts, limites suaves); só vale com `recipe.matchColor === true` (desligado por padrão: escurecia). A cor medida (`look.exact`) vale sempre, menos com `matchColor === false`. Posição do rosto (`faceInfo`) entra no casamento.
 
 ## Projetos e celular
 - Projetos salvos sozinhos (src/projects.ts): edit no IndexedDB ('edyx' → projects), vídeos no OPFS

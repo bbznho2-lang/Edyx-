@@ -65,7 +65,11 @@ export function seek(v: HTMLVideoElement, t: number): Promise<void> {
 }
 
 /** Uma amostra da varredura: tempo, quanto mudou desde a anterior (0..2), brilho médio (0..1) e, se pedido, o quadro. */
-export type Sample = { t: number; diff: number; layout: number; luma: number; frame?: string };
+export type Sample = { t: number; diff: number; layout: number; luma: number; frame?: string; gray?: Uint8Array };
+
+/** Miniaturas cinza 64x36 de cada momento lido de cada vídeo (índice pra achar os cortes da referência). */
+export const THUMB_W = 64, THUMB_H = 36;
+export const videoIndex = new Map<string, { t: number; g: Uint8Array }[]>();
 
 const BINS = 16;
 /**
@@ -110,7 +114,7 @@ function measure(ctx: CanvasRenderingContext2D, w: number, h: number, prev: Floa
 export async function scanVideo(
   url: string,
   onProgress: (p: number) => void,
-  opts: { step?: number; keep?: (t: number, diff: number) => { w: number; h: number; cover?: boolean } | null } = {},
+  opts: { step?: number; keep?: (t: number, diff: number) => { w: number; h: number; cover?: boolean } | null; gray?: boolean } = {},
 ): Promise<{ samples: Sample[]; duration: number }> {
   const v = await loadVideo(url);
   const duration = v.duration;
@@ -129,6 +133,12 @@ export async function scanVideo(
     const m = measure(ctx, c.width, c.height, prev);
     prev = m.hist;
     const s: Sample = { t, diff: m.diff, layout: m.layout, luma: m.luma };
+    if (opts.gray) {
+      const d = ctx.getImageData(0, 0, c.width, c.height).data;
+      const g = new Uint8Array(c.width * c.height);
+      for (let i = 0, j = 0; i < g.length; i++, j += 4) g[i] = (77 * d[j] + 150 * d[j + 1] + 29 * d[j + 2]) >> 8;
+      s.gray = g;
+    }
     const want = opts.keep?.(t, m.diff + m.layout);
     if (want) {
       shot.width = want.w; shot.height = want.h;
@@ -361,6 +371,7 @@ export async function detectScenes(clip: Clip, onProgress: (p: number) => void):
   let wants = [0.4, 1.6];
   const { samples } = await scanVideo(clip.url, onProgress, {
     step,
+    gray: true,
     keep: (t, diff) => {
       if (diff > 0.3 && t - lastCut >= 0.6) { lastCut = t; wants = [t + 0.4, t + 1.6]; }
       // no formato do próprio vídeo (vídeo em pé fica em pé): sem faixas pretas atrapalhando rosto e cor
@@ -370,6 +381,7 @@ export async function detectScenes(clip: Clip, onProgress: (p: number) => void):
   });
   // cada cena vai da primeira amostra do plano novo até a última amostra antes do próximo corte:
   // assim nunca entra um quadro de outra cena, mesmo com a leitura acelerada
+  videoIndex.set(clip.id, samples.filter((x) => x.gray).map((x) => ({ t: x.t, g: x.gray! })));
   const cuts = cutsWithin(samples, 0.42, 0.5);
   const starts = [0, ...cuts.map((c) => c.t + 0.04)];
   const ends = [...cuts.map((c) => c.before - 0.04), clip.duration - 0.05];

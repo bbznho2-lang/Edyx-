@@ -150,9 +150,11 @@ export function matchScenesToReference(slots: Slot[], scenes: Scene[], keep: Kee
   }
   if (!pool.length || slots.some((s) => !s.refFeat)) return slots;
   const result = slots.map((s) => ({ ...s }));
-  const kept = (s: Slot) => !!s.sceneId && (keep === 'assigned' || (keep === 'manual' && !!s.manual)) && pool.some((p) => p.id === s.sceneId);
+  // corte achado quadro a quadro nos vídeos (aligned) é medida, não escolha: nunca é trocado ao recombinar
+  const kept = (s: Slot) => (keep !== 'none' && !!s.aligned && !!s.clipId)
+    || (!!s.sceneId && (keep === 'assigned' || (keep === 'manual' && !!s.manual)) && pool.some((p) => p.id === s.sceneId));
   const todo = result.map((_s, i) => i).filter((i) => !kept(result[i]));
-  const used = new Set<string>(result.filter(kept).map((s) => s.sceneId!));
+  const used = new Set<string>(result.filter(kept).filter((s) => s.sceneId).map((s) => s.sceneId!));
   while (todo.length) {
     // pares possíveis com as cenas ainda livres (se acabaram, libera todas de novo)
     let free = pool.filter((p) => !used.has(p.id));

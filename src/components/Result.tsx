@@ -36,12 +36,22 @@ export function Result() {
   const review = texts.filter((t) => t.review);
   const drafts = recipe.textDrafts?.length ?? 0;
   const empty = slots.filter((s) => !s.clipId).length;
+  const aligned = slots.filter((s) => s.aligned).length;
+  const clipName = (id?: string) => useStore.getState().clips.find((c) => c.id === id)?.name ?? 'vídeo';
+  const notFound = aligned ? slots.map((s, i) => ({ s, i })).filter((x) => !x.s.aligned && x.s.clipId) : [];
 
   const tName = (id: string) => TRANSITIONS.find((t) => t.id === id)?.name ?? id;
   const eName = (id: string) => EFFECTS.find((e) => e.id === id)?.name ?? id;
   // linha do tempo da referência: tudo no mesmo relógio
   const events = [
-    ...slots.map((s, i) => ({ t: s.start, what: `Corte ${i + 1} começa (${(s.end - s.start).toFixed(3)} s)${s.speed !== 'auto' && (s.speed as number) < 0.95 ? ` · slowed ${s.speed}x` : ''}${s.effect !== 'none' ? ` · ${eName(s.effect)}` : ''}` })),
+    ...slots.map((s, i) => ({ t: s.start, what: `Corte ${i + 1} começa (${(s.end - s.start).toFixed(3)} s)`
+      + (s.aligned ? ` · achado em ${clipName(s.clipId)} ${ts(s.aligned.at)}` : '')
+      + (s.speed !== 'auto' && (s.speed as number) !== 1 ? ` · ${String(s.speed).replace('.', ',')}x` : '')
+      + (s.aligned?.curve ? ` · curva ${s.aligned.curve}` : '')
+      + (s.aligned && Math.abs(s.aligned.zoom - 1) > 0.04 ? ` · zoom ${s.aligned.zoom.toFixed(2).replace('.', ',')}x` : '')
+      + (s.aligned?.flip ? ' · espelhado' : '')
+      + (s.look?.exact ? ' · cor da referência' : '')
+      + (s.effect !== 'none' ? ` · ${eName(s.effect)}` : '') })),
     ...slots.filter((s, i) => i < slots.length - 1 && s.transitionOut !== 'cut').map((s) => ({ t: s.end, what: `Transição: ${tName(s.transitionOut)}` })),
     ...texts.map((t) => ({ t: t.start, what: `Texto “${t.content.replace(/\n/g, ' ')}” até ${ts(t.end)}` })),
   ].sort((a, b) => a.t - b.t);
@@ -67,6 +77,7 @@ export function Result() {
         <aside className="result-side" aria-label="Resumo do edit">
           <h2>Edit montado a partir da referência</h2>
           <ul className="facts">
+            {aligned > 0 && <li><b>{aligned}</b> de {slots.length} cortes achados quadro a quadro nos seus vídeos (momento, velocidade, zoom, espelho e cor medidos)</li>}
             <li><b>{slots.length}</b> cortes no tempo da referência{recipe.fps ? ` (${+recipe.fps.toFixed(2)} qps)` : ''}</li>
             <li><b>{trans}</b> transições copiadas</li>
             <li><b>{slow}</b> trechos em slowed (liso)</li>
@@ -80,11 +91,16 @@ export function Result() {
             <span>Puxar a cor de cada corte pra cor da referência (suave)</span>
           </label>
 
-          {(mismatch.length > 0 || review.length > 0 || empty > 0 || drafts > 0) && (
+          {(mismatch.length > 0 || review.length > 0 || empty > 0 || drafts > 0 || notFound.length > 0) && (
             <div className="checks">
               <h3>Pra conferir</h3>
               {empty > 0 && <p className="hint">{empty} corte(s) sem cena: adicione mais vídeos.</p>}
-              {mismatch.map(({ s, i }) => (
+              {notFound.map(({ s, i }) => (
+                <button key={'nf' + s.id} className="check-row" onClick={() => adjust(s.id)}>
+                  <span className="tag warn">!</span> Corte {i + 1}: não achei esse plano nos seus vídeos, usei a cena mais parecida
+                </button>
+              ))}
+              {mismatch.filter(({ s }) => !notFound.some((n) => n.s.id === s.id)).map(({ s, i }) => (
                 <button key={s.id} className="check-row" onClick={() => adjust(s.id)}>
                   <span className="tag warn">!</span> Corte {i + 1}: {s.mismatch}
                 </button>

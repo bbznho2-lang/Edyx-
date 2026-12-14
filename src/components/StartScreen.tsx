@@ -4,6 +4,7 @@ import { assignScenes, buildRecipe, cutsWithin, detectBeats, detectScenes, readC
 import { hasAI } from '../ai';
 import { readReferenceLocal } from '../analysis/reference';
 import { buildCast, castRule, distribute, referenceFeatures, sceneFeatures } from '../analysis/match';
+import { alignSlots } from '../analysis/align';
 import { referenceFps } from '../analysis/fps';
 import { applyBrief } from '../brief';
 import { readReferenceTexts } from '../analysis/text';
@@ -142,12 +143,13 @@ export function StartScreen() {
       if (local.bw) recipe.colorGrade = 'bw';
       // 3b. pra cada corte, a cena mais parecida: tipo de plano (tamanho do rosto), movimento, cor e duração
       let matchNote = '';
+      let alignNote = '';
       try {
         const useFaces = scenes.length <= 300; // muitas cenas: compara sem rosto pra não demorar demais
         const feats = await referenceFeatures(refUrl, recipe.slots, (p) => s.setProgress('Medindo cada corte da referência (plano, movimento, cor)…', 0.86 + p * 0.03), useFaces);
         alive();
         recipe.slots = recipe.slots.map((sl, i) => ({ ...sl, refFeat: feats[i] }));
-        const measured = await sceneFeatures(scenes, (p) => s.setProgress('Comparando as suas cenas com a referência…', 0.89 + p * 0.06), useFaces);
+        const measured = await sceneFeatures(scenes, (p) => s.setProgress('Comparando as suas cenas com a referência…', 0.89 + p * 0.04), useFaces);
         alive();
         scenes.splice(0, scenes.length, ...measured);
         // quem aparece em cada corte e em cada cena (pelo rosto): corte com a personagem recebe cena com ela
@@ -158,6 +160,22 @@ export function StartScreen() {
           recipe.people = cast.people;
         }
         recipe.slots = distribute(recipe.slots, scenes, 'none', recipe);
+        // cada corte procurado quadro a quadro nos seus vídeos: momento exato, velocidade, zoom, espelho e cor
+        try {
+          const al = await alignSlots(ref, recipe.slots, scenes, clips, async (c) => sources[clips.indexOf(c)],
+            recipe.aspect, (p) => s.setProgress('Achando cada corte nos seus vídeos, quadro a quadro…', 0.93 + p * 0.06), alive);
+          recipe.slots = al.slots;
+          if (al.found) {
+            alignNote = `${al.found} de ${recipe.slots.length} cortes achados quadro a quadro nos seus vídeos: momento exato, velocidade`
+              + `${al.slow ? ` (${al.slow} em slowed)` : ''}, enquadramento${al.zoomed ? `, ${al.zoomed} com zoom andando` : ''}`
+              + `${al.flipped ? `, ${al.flipped} espelhado(s)` : ''}${al.graded ? `, cor de ${al.graded}` : ''}.`;
+          } else {
+            alignNote = 'Nenhum corte da referência foi achado igualzinho nos seus vídeos (são outros planos): as cenas foram escolhidas pela semelhança.';
+          }
+        } catch (e: any) {
+          if (e?.message === 'cancelado') throw e;
+          alignNote = 'Não deu pra comparar quadro a quadro neste navegador: as cenas foram escolhidas pela semelhança.';
+        }
         const weak = recipe.slots.filter((x) => x.mismatch).length;
         const rule = castRule(recipe);
         const sameCast = !!rule && [...rule.allowed].some((id) => recipe.people!.find((p) => p.id === id)?.inRef);
@@ -177,7 +195,7 @@ export function StartScreen() {
       // 4. o pedido: slowed, cor e, com IA, personagens e efeitos da referência
       try {
         const report = await applyBrief({ refFrames: ai ? refSamples.filter((x) => x.frame) : undefined, onProgress: (label, p) => s.setProgress(label, 0.95 + p * 0.04) });
-        s.setNotice([localNote, ...(matchNote ? [matchNote] : []), ...report]);
+        s.setNotice([localNote, ...(alignNote ? [alignNote] : []), ...(matchNote ? [matchNote] : []), ...report]);
       } catch (e: any) {
         s.setNotice([localNote, `A IA não funcionou agora (${e?.message ?? 'erro'}). O edit foi montado sem ela.`]);
       }

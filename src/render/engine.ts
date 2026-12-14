@@ -424,6 +424,7 @@ export class Engine {
       }
       case 'mirror': flip = -1; break;
     }
+    if (slot.frame?.flip) flip = -flip; // espelhada na referência
 
     // saída
     if (outP >= 0) {
@@ -454,7 +455,8 @@ export class Engine {
 
     const filters = [GRADE[recipe.colorGrade]];
     // cor do plano da referência nesse corte
-    const lk = recipe.matchColor === true ? slot.look : undefined; // só se a pessoa ligar: a cor da cena fica como é
+    // cor medida no mesmo quadro do original vale sempre (desliga com matchColor false); a aproximada, só se ligar
+      const lk = recipe.matchColor === false ? undefined : slot.look?.exact || recipe.matchColor === true ? slot.look : undefined;
     if (lk) {
       filters.push(`brightness(${lk.bright}) contrast(${lk.contrast}) saturate(${lk.saturate})`);
       if (lk.warm > 0.02) filters.push(`sepia(${Math.min(0.45, lk.warm * 1.6).toFixed(3)})`);
