@@ -156,6 +156,14 @@ Web app (PWA no futuro) em português do Brasil, com público global. Fluxo:
   antes / logo antes do achado depois, janela maior) e aceita 0,68 ali. Teste: scripts/seqrun.py + seqvis.py
   (referência embaralhada com resposta conhecida, em /home/claude/seqtest).
 
+- IA de imagem (src/analysis/clip.ts): MobileCLIP S0 (parte de visão, fp16, 23 MB) com onnxruntime-web (wasm,
+  1 thread), arquivos em public/clip/*.gz.txt (base64 de gzip, abertos com DecompressionStream). `embed` dá 512
+  números por imagem (quadrado 256 do meio, cores 0–1, sem normalizar; igual ao Python com 0,99). `refFeat.emb`
+  (quadro do meio do corte) e `features.emb` (1º quadro da cena). `shotDistance` soma (1 − semelhança) × EMB_W (3);
+  o "!" olha o custo sem isso e, à parte, semelhança < SIM_BAD (0,5). No `alignSlots`, as 2 cenas mais parecidas
+  (≥ 0,55) viram lugares de busca com janela da cena toda. Sem a IA (falhou ao carregar), tudo segue como antes.
+  Modelo veio de huggingface.co/Xenova/mobileclip_s0 (vision_model.onnx); a versão quantized é instável, não usar.
+
 ## Projetos e celular
 - Projetos salvos sozinhos (src/projects.ts): edit no IndexedDB ('edyx' → projects), vídeos no OPFS
   (navigator.storage.getDirectory, pasta edyx/<projeto>) ou, sem createWritable (Safari), no IndexedDB ('files').

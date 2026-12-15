@@ -2,6 +2,7 @@
 // médio, aberto), mesma quantidade de movimento, brilho e cor parecidos e duração que cabe no corte.
 // Tudo medido no navegador, sem IA. Quando nenhuma cena parece, usa a mais próxima e marca o corte.
 import { assignScenes, framesAt } from './analyze';
+import { embed, similarity } from './clip';
 import { faceDistance, facesIn, type FaceHit } from './faces';
 import type { CastMember, Look, Recipe, Scene, ShotFeatures, Slot } from '../types';
 
@@ -57,7 +58,8 @@ export async function referenceFeatures(src: Blob | string, slots: Slot[], onPro
     for (let k = k0; k < k1; k++) {
       const p = plan[k];
       need.push(p.a, p.b, p.m);
-      if (faces) { need.push(p.f); faceT.add(k4(p.m)); if (p.d > 0.5) faceT.add(k4(p.f)); }
+      faceT.add(k4(p.m)); // o quadro do meio fica guardado sempre: rosto e IA de imagem
+      if (faces) { need.push(p.f); if (p.d > 0.5) faceT.add(k4(p.f)); }
     }
     await framesAt(src, need, 640, (t, frame) => {
       sctx.drawImage(frame, 0, 0, SW, SH);
@@ -70,6 +72,9 @@ export async function referenceFeatures(src: Blob | string, slots: Slot[], onPro
         bigs.set(k4(t), c);
       }
     });
+    const embs = await embed(plan.slice(k0, k1).map((p) => bigs.get(k4(p.m))).filter(Boolean) as HTMLCanvasElement[]);
+    const embOf = new Map<number, number[] | null>();
+    { let j = 0; for (let k = k0; k < k1; k++) if (bigs.get(k4(plan[k].m))) embOf.set(k, embs[j++]); }
     for (let k = k0; k < k1; k++) {
       const p = plan[k];
       const a = stats.get(k4(p.a)), b = stats.get(k4(p.b)), m = stats.get(k4(p.m));
@@ -85,7 +90,7 @@ export async function referenceFeatures(src: Blob | string, slots: Slot[], onPro
       }
       refHits[k] = hits;
       const fi = biggest(hits) ?? { size: 0, x: -1, y: -1 };
-      out.push({ face: fi.size, fx: fi.x, fy: fi.y, faceOk: faces, motion: Math.min(1, motionOf(a.px, b.px) * Math.sqrt(1.2 / Math.max(0.1, p.iv))), bright: m.bright, sat: m.sat, warm: m.warm, con: m.con });
+      out.push({ face: fi.size, fx: fi.x, fy: fi.y, faceOk: faces, motion: Math.min(1, motionOf(a.px, b.px) * Math.sqrt(1.2 / Math.max(0.1, p.iv))), bright: m.bright, sat: m.sat, warm: m.warm, con: m.con, emb: embOf.get(k) ?? null });
       onProgress((k + 1) / slots.length);
     }
   }
@@ -100,7 +105,7 @@ export async function sceneFeatures(scenes: Scene[], onProgress: (p: number) => 
   const out: Scene[] = [];
   for (let k = 0; k < scenes.length; k++) {
     const sc = scenes[k];
-    if (sc.features && (sc.features.faceOk || !faces) || !sc.frames?.length) { out.push(sc); continue; }
+    if (sc.features && (sc.features.faceOk || !faces) && sc.features.emb !== undefined || !sc.frames?.length) { out.push(sc); continue; }
     const imgs = await Promise.all(sc.frames.slice(0, 2).map(loadImg));
     sctx.drawImage(imgs[0], 0, 0, SW, SH);
     const a = colorStats(sctx);
@@ -115,7 +120,8 @@ export async function sceneFeatures(scenes: Scene[], onProgress: (p: number) => 
     }
     sceneHits.set(sc.id, hits);
     const fi = biggest(hits) ?? { size: 0, x: -1, y: -1 };
-    out.push({ ...sc, features: { face: fi.size, fx: fi.x, fy: fi.y, faceOk: faces, motion, bright: a.bright, sat: a.sat, warm: a.warm, con: a.con } });
+    const [emb] = await embed([imgs[0]]);
+    out.push({ ...sc, features: { face: fi.size, fx: fi.x, fy: fi.y, faceOk: faces, motion, bright: a.bright, sat: a.sat, warm: a.warm, con: a.con, emb } });
     onProgress((k + 1) / scenes.length);
   }
   return out;
@@ -136,8 +142,15 @@ export function shotDistance(r: ShotFeatures, s: ShotFeatures) {
   d += Math.abs(r.bright - s.bright) * 1.2;
   d += Math.abs(r.sat - s.sat) * 0.6;
   d += Math.abs(r.warm - s.warm) * 0.6;
+  // jeito da imagem (pose, enquadramento, lugar, clima): pesa mais que cor e brilho
+  const sim = similarity(r.emb, s.emb);
+  if (sim != null) d += (1 - sim) * EMB_W;
   return d;
 }
+/** peso da IA de imagem na escolha da cena */
+export const EMB_W = 3;
+/** abaixo disso a cena escolhida não tem o jeito do corte da referência */
+export const SIM_BAD = 0.5;
 
 /** Por que a cena não combina (pra mostrar no corte). */
 export function mismatchReason(r: ShotFeatures, s: ShotFeatures): string {
@@ -189,7 +202,14 @@ export function matchScenesToReference(slots: Slot[], scenes: Scene[], keep: Kee
     const offset = len > need ? sc.start + (len - need) / 2 : sc.start;
     result[best.i] = {
       ...sl, clipId: sc.clipId, sceneId: sc.id, clipOffset: +offset.toFixed(3), clipEnd: sc.end,
-      mismatch: best.cost > 1.1 ? (castCost(rule, sl.refFeat!, sc.features!) >= 1.6 ? 'sem a mesma pessoa da referência' : mismatchReason(sl.refFeat!, sc.features!)) : undefined,
+      mismatch: (() => {
+        // o aviso olha o mesmo de antes (plano, movimento, cor, pessoa) e, à parte, o jeito da imagem
+        const sim = similarity(sl.refFeat!.emb, sc.features!.emb);
+        const base = best.cost - (sim != null ? (1 - sim) * EMB_W : 0);
+        if (base > 1.1) return castCost(rule, sl.refFeat!, sc.features!) >= 1.6 ? 'sem a mesma pessoa da referência' : mismatchReason(sl.refFeat!, sc.features!);
+        if (sim != null && sim < SIM_BAD) return 'pose e lugar diferentes da referência';
+        return undefined;
+      })(),
       look: lookFor(sl.refFeat!, sc.features!),
     };
     used.add(sc.id);

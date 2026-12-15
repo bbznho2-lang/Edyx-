@@ -199,7 +199,8 @@ export function StartScreen() {
         const rule = castRule(recipe);
         const sameCast = !!rule && [...rule.allowed].some((id) => recipe.people!.find((p) => p.id === id)?.inRef);
         const what = !recipe.people?.length ? 'tipo de plano, movimento e cor' : sameCast ? 'mesmas pessoas, tipo de plano, movimento e cor' : 'tipo de plano, movimento e cor';
-        matchNote = `Cada corte recebeu a cena mais parecida (${what})`
+        const withLook = recipe.slots.some((x) => x.refFeat?.emb);
+        matchNote = `Cada corte recebeu a cena mais parecida (${withLook ? 'pose, lugar, ' : ''}${what})`
           + (recipe.people?.length && !sameCast && rule?.allowed.size ? '. Ninguém da referência aparece nos seus vídeos: usei a pessoa que mais aparece neles' : '')
           + (weak ? `. ${weak} corte(s) sem cena parecida, marcados com ! na timeline` : '') + '.';
       } catch (e: any) {

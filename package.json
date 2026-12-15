@@ -14,7 +14,8 @@
     "zustand": "^4.5.7",
     "@vladmandic/face-api": "^1.7.15",
     "tesseract.js": "^5.1.1",
-    "mediabunny": "^1.66.7"
+    "mediabunny": "^1.66.7",
+    "onnxruntime-web": "^1.31.1"
   },
   "devDependencies": {
     "@types/react": "^18.3.32",

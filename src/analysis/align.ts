@@ -14,6 +14,7 @@ import type { Aspect, Clip, Frame, Key, Look, Scene, Slot } from '../types';
 import { sourceTime } from '../render/engine';
 import type { CurveId } from '../render/speed';
 import { THUMB_H, THUMB_W, videoIndex } from './analyze';
+import { similarity } from './clip';
 import { cropLike, grainLevel, overlaysIn, type Found } from './overlayDetect';
 
 /** Imagem em tons de cinza em 3 tamanhos (pra recortar sem serrilhado em qualquer zoom). */
@@ -400,17 +401,33 @@ export async function alignSlots(
     const deep = first.slice(0, 40).map(({ e }) => ({ e, ...bestCrop(r0, PW0, PH0, refAr, e.P, crops(refAr, e.P.ar, false)) }));
     deep.sort((a, b) => b.score - a.score);
     // momentos diferentes (2,5 s de distância no mesmo vídeo)
-    const cands: { clip: Clip; t: number; score: number; crop: Crop }[] = [];
+    const cands: { clip: Clip; t: number; score: number; crop: Crop; wide?: number }[] = [];
     // na 2ª volta: primeiro os lugares que seguem a ordem do edit
     for (const g of near) {
       const e = index.filter((x) => x.clip.id === g.clip.id).sort((a, b) => Math.abs(a.t - g.t) - Math.abs(b.t - g.t))[0];
       if (!e) continue;
       const b = bestCrop(r0, PW0, PH0, refAr, e.P, crops(refAr, e.P.ar, false));
-      cands.push({ clip: g.clip, t: g.t, score: b.score, crop: b.crop });
+      cands.push({ clip: g.clip, t: g.t, score: b.score, crop: b.crop, wide: 2 });
     }
+    // as cenas que a IA de imagem acha com o mesmo jeito do corte (pose, lugar, enquadramento): olha a cena toda
+    const looks = scenes
+      .map((sc) => ({ sc, sim: similarity(sl.refFeat?.emb, sc.features?.emb) ?? -1 }))
+      .filter((x) => x.sim >= 0.55)
+      .sort((a, b) => b.sim - a.sim)
+      .slice(0, 2);
+    for (const { sc } of looks) {
+      const clip = clips.find((c) => c.id === sc.clipId);
+      if (!clip) continue;
+      const t = (sc.start + sc.end) / 2;
+      const e = index.filter((x) => x.clip.id === clip.id).sort((a, b) => Math.abs(a.t - t) - Math.abs(b.t - t))[0];
+      if (!e) continue;
+      const b = bestCrop(r0, PW0, PH0, refAr, e.P, crops(refAr, e.P.ar, false));
+      cands.push({ clip, t, score: b.score, crop: b.crop, wide: Math.min(4, (sc.end - sc.start) / 2) });
+    }
+    const pre = cands.length;
     const maxC = cands.length + (pass === 1 ? 3 : 6);
     for (const d of deep) {
-      if (cands.length >= maxC || d.score < 0.3 || (cands.length > near.length && d.score < cands[near.length].score - 0.25)) break;
+      if (cands.length >= maxC || d.score < 0.3 || (cands.length > pre && d.score < cands[pre].score - 0.25)) break;
       if (cands.some((c) => c.clip.id === d.e.clip.id && Math.abs(c.t - d.e.t) < 1.5)) continue;
       // lugares que a pessoa já recusou ("Corrigir com IA")
       if (opts.avoid?.some((a) => a.clipId === d.e.clip.id && Math.abs(a.at - d.e.t) < 2.5)) continue;
@@ -425,7 +442,7 @@ export async function alignSlots(
       const clip = cand.clip;
       let src;
       try { src = await sinkOf(clip); } catch { continue; }
-      const span = Math.min(6, 1 + (sl.end - sl.start) * 2.2) + (pass === 1 && near.some((g) => g.clip.id === clip.id && Math.abs(g.t - cand.t) < 0.01) ? 2 : 0);
+      const span = Math.min(6, 1 + (sl.end - sl.start) * 2.2) + (cand.wide ?? 0);
       const from = Math.max(0, cand.t - span), to = Math.min(clip.duration - 0.02, cand.t + span);
       const ts: number[] = [];
       for (let t = from; t < to; t += 1 / 12) ts.push(+t.toFixed(3));
