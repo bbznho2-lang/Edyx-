@@ -73,6 +73,15 @@ Web app (PWA no futuro) em português do Brasil, com público global. Fluxo:
   transições com força `slot.trStrength`, slowed, P&B, texto: conteúdo, animação, fonte, cor, tamanho, lugar,
   duração; overlay: força, tirar). Não entendeu e a IA está ligada: o Claude só reescreve o pedido em comandos que
   as regras entendem (nunca mexe no edit direto). Tudo passa por `commit` (desfaz).
+- Chat de edição (src/editChat.ts, `chatTurn`; gaveta ✦ IA quando `hasAI()`): manda a lista do edit, a conversa
+  (8 últimas) e 2 imagens por instante (quadro da referência por `framesAt` + quadro do canvas do edit depois de
+  `seekTo`) no corte selecionado/agulha e num "corte N" citado. A Claude responde {resposta, acoes}; `apply` valida
+  cada ação (ids de efeito/transição/fonte, limites) e aplica num `commit` só; trocar_cena e comando vão depois.
+  "Conferir com a referência" = rodada sem pedido. Conversa guardada por projeto (`chatMemory`). Teste com Claude
+  falsa: scripts/ai_mock.py (page.route em api.anthropic.com).
+- Letras pela IA (src/analysis/textAI.ts, `readTextsAI`): com IA ligada substitui o OCR (que vira reserva se falhar):
+  quadros a cada 0,5 s (máx. 60, 384 px, lotes de 12), a Claude lista texto/x/y/altura/cor/contorno/peso/tipo de
+  fonte; junta por texto+lugar no tempo, texto que cresce = 'type', senão 'pop'; bordas grudam no corte perto.
 - `slot.orig` e `text.orig`: como saíram da leitura da referência (gravados no fim da análise e no OCR).
 - `slot.trStrength`: força da transição (flash mais forte e dura √força mais).
 - Overlays são blocos na faixa da timeline (`recipe.overlays`), com início e fim próprios (arrastar/esticar).

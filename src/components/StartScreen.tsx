@@ -9,7 +9,9 @@ import { overlayById } from '../render/overlays';
 import { referenceFps } from '../analysis/fps';
 import { hasAudioTrack } from '../analysis/audio';
 import { applyBrief } from '../brief';
+import { readTextsAI } from '../analysis/textAI';
 import { readReferenceTexts } from '../analysis/text';
+import type { TextItem } from '../types';
 import { keepFile, startProject } from '../projects';
 import { AiModal, BriefBox } from './Brief';
 import { ASPECTS, type Aspect, type Clip, type Scene } from '../types';
@@ -243,7 +245,15 @@ export function StartScreen() {
       show('Lendo os textos escritos na referência…');
       const project = useStore.getState().projectId;
       const cuts = useStore.getState().recipe.slots.map((x) => x.start);
-      const { items, drafts, review } = await readReferenceTexts(refUrl, cuts, (d, n) => show(`Lendo os textos escritos na referência… ${Math.round((d / n) * 100)}%`));
+      // com a IA ligada, a Claude lê as letras (lê bem letra estilizada); sem ela, ou se falhar, o leitor do aparelho
+      let ai: TextItem[] | null = null;
+      if (hasAI()) {
+        const dur = (() => { const sl = useStore.getState().recipe.slots; return sl[sl.length - 1]?.end ?? 0; })();
+        ai = await readTextsAI(refUrl, dur, cuts, (p) => show(`A IA está lendo as letras da referência… ${Math.round(p * 100)}%`));
+      }
+      const { items, drafts, review } = ai
+        ? { items: ai, drafts: [] as TextItem[], review: 0 }
+        : await readReferenceTexts(refUrl, cuts, (d, n) => show(`Lendo os textos escritos na referência… ${Math.round((d / n) * 100)}%`));
       // a pessoa saiu ou abriu outro projeto enquanto lia: não mexe
       if (useStore.getState().projectId !== project) return;
       const withOrig = items.map((t) => ({ ...t, orig: { content: t.content, anim: t.anim, start: t.start, end: t.end, style: t.style } }));

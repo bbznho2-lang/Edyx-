@@ -17,6 +17,7 @@ import { runFix } from '../fix';
 import { slotAt } from '../render/engine';
 import { currentTarget, runCommand, suggestions, targetLabel } from '../command';
 import { hasAI } from '../ai';
+import { chatTurn, type ChatMsg } from '../editChat';
 
 type SheetId = 'ai' | 'scenes' | 'audio' | 'text' | 'overlays' | 'effects' | 'transitions' | 'filters' | 'adjust' | 'speed' | 'overlay-adjust';
 
@@ -208,19 +209,30 @@ const SHEET_OF: Record<string, SheetId> = {
   overlays: 'overlays', 'ov-swap': 'overlays', audio: 'audio', filters: 'filters', adjust: 'adjust', speed: 'speed', 'ov-adjust': 'overlay-adjust',
 };
 
+/** A conversa do chat continua ao fechar e abrir a gaveta (some ao trocar de projeto). */
+const chatMemory: { project?: string; history: ChatMsg[]; log: { q: string; a: string }[] } = { history: [], log: [] };
+
 /** Gaveta da IA: pedido em português sobre o que está selecionado. */
 function AiPanel() {
+  const pid = useStore.getState().projectId;
+  if (chatMemory.project !== pid) { chatMemory.project = pid; chatMemory.history = []; chatMemory.log = []; }
   useStore((s) => [s.selectedSlotId, s.selectedTextId, s.selectedOverlayId]);
   const target = currentTarget();
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
-  const [log, setLog] = useState<{ q: string; a: string }[]>([]);
+  const [log, setLogState] = useState<{ q: string; a: string }[]>(() => chatMemory.log);
+  const setLog = (f: (l: { q: string; a: string }[]) => { q: string; a: string }[]) => setLogState((l) => (chatMemory.log = f(l)));
   const input = useRef<HTMLTextAreaElement>(null);
-  const go = async (q: string) => {
-    if (!q.trim() || busy) return;
+  // com a IA ligada: chat de edição (vê a referência e o edit, lembra a conversa); sem ela: pedidos simples no aparelho
+  const chat = hasAI();
+  const history = chatMemory;
+  const go = async (q: string, check = false) => {
+    if ((!q.trim() && !check) || busy) return;
     setBusy(true);
     try {
-      const a = await runCommand(q, currentTarget());
+      const a = chat ? await chatTurn(history.history, q, check) : await runCommand(q, currentTarget());
+      if (chat) history.history = [...history.history, { role: 'user' as const, text: check ? '(conferir com a referência)' : q }, { role: 'ai' as const, text: a }].slice(-12);
+      q = check ? 'Conferir com a referência' : q;
       setLog((l) => [...l.slice(-4), { q, a }]);
       setText('');
     } catch (e: any) {
@@ -239,12 +251,13 @@ function AiPanel() {
         </div>
       )}
       <form className="ai-ask" onSubmit={(e) => { e.preventDefault(); void go(text); }}>
-        <textarea ref={input} rows={2} value={text} placeholder="Ex.: troque essa cena por outra do mesmo personagem"
+        <textarea ref={input} rows={2} value={text} placeholder={chat ? 'Fale como fala com um editor: "o corte 3 tá errado, a letra entra com pop igual à referência"' : 'Ex.: troque essa cena por outra do mesmo personagem'}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void go(text); } }} />
-        <button className="btn primary" disabled={busy || !text.trim()}>{busy ? 'Fazendo…' : 'Fazer'}</button>
+        <button className="btn primary" disabled={busy || !text.trim()}>{busy ? (chat ? 'Olhando…' : 'Fazendo…') : 'Fazer'}</button>
       </form>
-      <p className="hint">Tudo pode ser desfeito no ↶. {hasAI() ? 'IA completa ligada: pedidos livres também.' : <>Pedidos simples funcionam sem a IA completa. <button className="linklike" onClick={() => useStore.getState().setAiOpen(true)}>Ligar IA completa</button></>}</p>
+      {chat && <button className="btn small" disabled={busy} onClick={() => void go('', true)}>Conferir com a referência</button>}
+      <p className="hint">Tudo pode ser desfeito no ↶. {chat ? 'IA completa ligada: ela vê a referência e o seu edit e ajusta até ficar igual. Cada rodada custa centavos.' : <>Pedidos simples funcionam sem a IA completa. <button className="linklike" onClick={() => useStore.getState().setAiOpen(true)}>Ligar IA completa</button></>}</p>
     </div>
   );
 }
