@@ -626,3 +626,75 @@ details.more[open] > summary { margin-bottom: 6px; }
 .m-editor.with-sheet .timeline, .m-editor.with-sheet .m-tools { display: none; }
 .m-editor.with-sheet .stage { flex: none; height: calc(42dvh - 52px); }
 .m-editor.with-sheet .notice { display: none; }
+
+/* ---------- editor novo (um só pra celular e computador) ---------- */
+.m-main { flex: 1; min-height: 0; display: flex; position: relative; }
+.m-work { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.m-stage { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
+.m-stage .stage { flex: 1; min-height: 0; }
+/* aviso: faixa fina por cima do vídeo, sem empurrar nada */
+.m-editor .m-stage .notice { position: absolute; z-index: 5; top: 6px; left: 10px; right: 10px; margin: 0; max-width: 560px; margin-inline: auto;
+  background: color-mix(in srgb, var(--surface) 92%, transparent); backdrop-filter: blur(8px); border: 1px solid var(--border); font-size: 12px; }
+/* celular: player, timeline, ferramentas embaixo (CapCut) */
+.m-editor .m-tools { order: 3; }
+.m-editor .timeline { order: 2; }
+.m-tools { scrollbar-width: none; mask-image: linear-gradient(90deg, #000 88%, transparent); }
+.m-tools::-webkit-scrollbar { display: none; }
+.m-tool.on { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
+.m-tool.ai { color: var(--accent); }
+.m-tool.ai .m-ico { filter: drop-shadow(0 0 6px color-mix(in srgb, var(--accent) 60%, transparent)); }
+.ai-btn { gap: 6px; border-color: color-mix(in srgb, var(--accent) 50%, var(--border)); color: var(--accent); }
+.ai-btn.on { background: var(--accent); color: var(--bg); }
+.m-top .hint { font-weight: 500; }
+.m-top .m-name { text-align: left; }
+@media (max-width: 900px) { .m-top .m-name { text-align: center; } .m-top .btn.small { padding: 0 10px; } }
+/* faixas da timeline com nome no celular também */
+.m-editor .tl-heads { width: 60px; }
+.m-editor .tl-head { font-size: 10px; gap: 4px; }
+.m-editor .tl-tools .tl-info { display: none; }
+
+/* computador: ferramentas logo abaixo do player, timeline larga embaixo, gaveta abre ao lado */
+.m-editor.wide .m-tools { order: 1; justify-content: center; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); padding: 4px 12px; mask-image: none; }
+.m-editor.wide .m-tool { width: 84px; min-height: 52px; }
+.m-editor.wide .timeline { max-height: 38vh; }
+.m-editor.wide .tl-heads { width: 92px; }
+.m-editor.wide .tl-head { font-size: 11px; }
+.m-editor.wide .stage canvas { max-height: 100%; }
+.m-editor.wide.with-sheet .timeline, .m-editor.wide.with-sheet .m-tools { display: flex; }
+.m-editor.wide.with-sheet .timeline { display: block; }
+.m-editor.wide .sheet-back { position: static; inset: auto; background: none; display: block; z-index: auto; width: 380px; flex: none; border-left: 1px solid var(--border); }
+.m-editor.wide .sheet { width: 100%; height: 100%; max-height: none; border-radius: 0; border: 0; animation: none; padding: 8px 12px; }
+.m-editor.wide .sheet-grip { display: none; }
+
+/* gaveta da IA */
+.ai-panel { display: flex; flex-direction: column; gap: 12px; padding: 8px 2px 4px; }
+.ai-target { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 14px; }
+.ai-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.ai-chips .chip { border: 1px solid var(--border); background: var(--bg); color: var(--text); border-radius: 999px; padding: 8px 12px; font-size: 13px; text-align: left; }
+.ai-chips .chip:hover { border-color: var(--accent); }
+.ai-log { display: flex; flex-direction: column; gap: 8px; max-height: 26vh; overflow: auto; }
+.ai-turn { display: flex; flex-direction: column; gap: 4px; }
+.ai-q { align-self: flex-end; background: color-mix(in srgb, var(--accent) 18%, transparent); border-radius: 12px 12px 2px 12px; padding: 6px 10px; font-size: 13px; max-width: 90%; }
+.ai-a { align-self: flex-start; background: var(--bg); border: 1px solid var(--border); border-radius: 12px 12px 12px 2px; padding: 6px 10px; font-size: 13px; max-width: 90%; }
+.ai-ask { display: flex; gap: 8px; align-items: flex-end; }
+.ai-ask textarea { flex: 1; resize: none; border-radius: 12px; border: 1px solid var(--border); background: var(--bg); color: var(--text); padding: 10px 12px; font: inherit; font-size: 14px; }
+.ai-ask textarea:focus { outline: none; border-color: var(--accent); }
+.linklike { background: none; border: 0; padding: 0; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.dot.on { background: var(--accent); }
+/* ajustes do editor novo */
+.m-editor.wide .timeline { max-height: 30vh; }
+.m-editor.wide .stage { padding: 10px 16px 6px; }
+.m-editor.wide .stage canvas:not(.wide) { flex: 1; height: 0; min-height: 0; width: auto; max-height: none; }
+.m-editor .m-stage .notice:not(.open) { padding: 2px 4px 2px 12px; min-height: 0; }
+.m-editor .m-stage .notice .btn.small { min-height: 28px; padding: 0 8px; }
+.m-editor .m-stage .notice .icon-btn { width: 28px; height: 28px; }
+/* gaveta da IA: campo de escrever sempre visível embaixo */
+.ai-sheet .sheet-body { overflow: hidden; }
+.ai-panel { flex: 1; min-height: 0; }
+.ai-log { flex: 1; min-height: 40px; max-height: none; }
+.ai-ask { position: sticky; bottom: 0; background: var(--surface); padding-top: 6px; }
+.m-editor.wide .sheet-back { align-self: stretch; display: flex; }
+.m-editor.wide .sheet { flex: 1; height: auto; }
+.m-main { overflow: hidden; }
+.m-editor.wide .sheet-back, .m-editor.wide .sheet { min-height: 0; max-height: 100%; }

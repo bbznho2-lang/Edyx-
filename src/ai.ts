@@ -27,11 +27,11 @@ export const serverAI = () => !!SERVER_URL;
 function sessionToken(): string { try { return localStorage.getItem(SESSION) ?? ''; } catch { return ''; } }
 export const hasAI = () => (serverAI() && !!sessionToken()) || getKey().startsWith('sk-');
 
-type Part = { type: 'text'; text: string } | { type: 'image'; source: { type: 'base64'; media_type: 'image/jpeg'; data: string } };
+export type Part = { type: 'text'; text: string } | { type: 'image'; source: { type: 'base64'; media_type: 'image/jpeg'; data: string } };
 const img = (dataUrl: string): Part => ({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: dataUrl.split(',')[1] } });
-const txt = (text: string): Part => ({ type: 'text', text });
+export const txt = (text: string): Part => ({ type: 'text', text });
 
-async function ask(system: string, content: Part[], maxTokens = 2000): Promise<any> {
+export async function ask(system: string, content: Part[], maxTokens = 2000): Promise<any> {
   // app publicado: pelo servidor (chave guardada lá, crédito do plano, cache)
   if (serverAI() && sessionToken() && !getKey().startsWith('sk-')) {
     const r = await fetch(SERVER_URL, {

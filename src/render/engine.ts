@@ -412,8 +412,9 @@ export class Engine {
     // transição: um pedaço no fim deste corte (saída) e um no começo (entrada, vindo do corte anterior)
     const outT: TransitionId = next ? slot.transitionOut : 'cut';
     const inT: TransitionId = prev ? prev.transitionOut : 'cut';
-    const outD = Math.min(TRANS_DUR[outT]?.out ?? 0, dur * 0.45);
-    const inD = Math.min(TRANS_DUR[inT]?.in ?? 0, dur * 0.45);
+    // transição mais forte também dura um pouco mais (raiz da força: 2x = 41% mais longa)
+    const outD = Math.min((TRANS_DUR[outT]?.out ?? 0) * Math.sqrt(slot.trStrength ?? 1), dur * 0.45);
+    const inD = Math.min((TRANS_DUR[inT]?.in ?? 0) * Math.sqrt(prev?.trStrength ?? 1), dur * 0.45);
     const outP = outD > 0 && local > dur - outD ? (local - (dur - outD)) / outD : -1; // 0 → 1 até o corte
     const inP = inD > 0 && local < inD ? local / inD : -1; // 0 → 1 depois do corte
 
@@ -731,8 +732,8 @@ export class Engine {
       if (tr === 'double_flash') { flash = Math.sin(q * Math.PI) * 0.95; flashColor = '#fff'; } // um flash antes e outro depois do corte
       if (tr === 'exposure') { flash = 0.45 * (entering ? (1 - q) * (1 - q) : q * q); flashColor = '#fff'; }
     };
-    if (outP >= 0) flashOf(outT, outP, false);
-    if (inP >= 0) flashOf(inT, inP, true);
+    if (outP >= 0) { flashOf(outT, outP, false); flash *= slot.trStrength ?? 1; }
+    if (inP >= 0) { const f0 = flash; flash = 0; flashOf(inT, inP, true); flash = Math.max(f0, flash * (prev?.trStrength ?? 1)); }
     if (flash > 0) { ctx.globalAlpha = clamp(flash, 0, 1); ctx.fillStyle = flashColor; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; }
     ctx.restore();
   }

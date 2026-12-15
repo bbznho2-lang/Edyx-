@@ -63,9 +63,18 @@ Web app (PWA no futuro) em português do Brasil, com público global. Fluxo:
 - Velocidade estilo CapCut (src/render/speed.ts): Normal (0,1x–4x) ou Curva (slowed suave, montagem, herói, bala,
   salto, flash in/out), normalizada pra média 1. `smooth` = câmera lenta suave: o engine guarda os 2 últimos quadros de cada deck (requestVideoFrameCallback) e mistura um no outro conforme o tempo avança (interpolação), em vez de repetir quadro.
 - Cortes da referência refinados quadro a quadro (`refineCuts`) depois da leitura acelerada.
-- Layout do editor estilo CapCut: abas no topo do painel esquerdo (Cenas, Áudio, Texto, Overlays, Efeitos,
-  Transições, Filtros), player com proporção, painel direito com abas (Vídeo, Velocidade, Animação),
-  timeline com cabeçalho das faixas.
+- Editor ÚNICO (src/components/MobileEditor.tsx, usado em qualquer tela; Editor.tsx só o chama): topo (voltar,
+  nome, desfazer/refazer, tema no computador, ✦ IA, Exportar), player grande, barra de ferramentas que muda com a
+  seleção (nada / corte / texto / overlay; IA sempre a 1ª), timeline com faixas nomeadas. Cada ferramenta abre uma
+  gaveta: no celular sobe de baixo; no computador (classe `wide`) abre fixa ao lado do player. Atalhos de teclado
+  em `useShortcuts`. Desfazer/refazer só no topo (a timeline não repete).
+- Botão de IA (src/command.ts, `runCommand`): pedido em português sobre o item selecionado (`currentTarget`) ou o
+  edit todo. Regras no aparelho (trocar cena → `runFix`, igual à referência → `slot.orig`/`text.orig`, efeitos,
+  transições com força `slot.trStrength`, slowed, P&B, texto: conteúdo, animação, fonte, cor, tamanho, lugar,
+  duração; overlay: força, tirar). Não entendeu e a IA está ligada: o Claude só reescreve o pedido em comandos que
+  as regras entendem (nunca mexe no edit direto). Tudo passa por `commit` (desfaz).
+- `slot.orig` e `text.orig`: como saíram da leitura da referência (gravados no fim da análise e no OCR).
+- `slot.trStrength`: força da transição (flash mais forte e dura √força mais).
 - Overlays são blocos na faixa da timeline (`recipe.overlays`), com início e fim próprios (arrastar/esticar).
 - IA (src/ai.ts): modo local com a chave do próprio usuário no localStorage, chamando a API da Anthropic direto
   do navegador (`anthropic-dangerous-direct-browser-access`). Só pra uso local/teste. No app publicado, trocar

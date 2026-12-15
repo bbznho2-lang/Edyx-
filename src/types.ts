@@ -47,6 +47,8 @@ export type Slot = {
   intensity: number;        // 0 a 2
   speed: 'auto' | number;   // auto = câmera lenta se a cena for curta
   transitionOut: TransitionId;
+  /** força da transição de saída (1 = normal; flash mais forte e mais longo acima de 1) */
+  trStrength?: number;
   /** y = centro do texto (0 topo, 1 base); size = altura da letra em fração da altura do quadro */
   text?: { content: string; anim: TextAnim; y?: number; size?: number; color?: string; fromReference?: boolean };
   frame?: Frame;
@@ -70,6 +72,8 @@ export type Slot = {
   keys?: Key[];
   /** usar os keyframes medidos (a pessoa pode desligar e voltar ao enquadramento simples) */
   keysOn?: boolean;
+  /** como o corte saiu da leitura da referência (antes de qualquer ajuste): "igual à referência" volta pra isso */
+  orig?: { effect: EffectId; intensity: number; transitionOut: TransitionId; fx?: FxItem[]; speed: 'auto' | number; curve?: import('./render/speed').CurveId; smooth?: boolean; keysOn?: boolean; look?: Look };
   /** o corte foi achado quadro a quadro nos vídeos: confiança, instante, velocidade, zoom, espelho e curva medidos */
   aligned?: { score: number; at: number; speed: number; zoom: number; flip: boolean; curve?: import('./render/speed').CurveId; sure?: boolean; mid?: number; midX?: number; /** overlays medidos (o que a referência tem por cima do quadro original) */ overlays?: { id: string; strength: number }[] };
 };
@@ -100,6 +104,8 @@ export type TextItem = {
   anim: TextAnim;
   style: TextStyle;
   fromReference?: boolean;
+  /** como o texto foi lido na referência (pra "refazer igual à referência") */
+  orig?: { content: string; anim: TextAnim; start: number; end: number; style: TextStyle };
   /** por que conferir (leitura incerta), quando vem da referência */
   review?: string;
 };

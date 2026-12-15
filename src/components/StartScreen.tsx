@@ -211,6 +211,8 @@ export function StartScreen() {
       s.setReference({ name: ref.name, url: refUrl, duration });
       s.addClips(clips);
       s.addScenes(scenes);
+      // guarda como cada corte saiu da referência (o botão de IA usa pra "igual à referência")
+      recipe.slots = recipe.slots.map((x) => ({ ...x, orig: { effect: x.effect, intensity: x.intensity, transitionOut: x.transitionOut, fx: x.fx, speed: x.speed, curve: x.curve, smooth: x.smooth, keysOn: x.keysOn, look: x.look } }));
       s.setRecipe(recipe);
       // 4. o pedido: slowed, cor e, com IA, personagens e efeitos da referência
       try {
@@ -244,7 +246,8 @@ export function StartScreen() {
       const { items, drafts, review } = await readReferenceTexts(refUrl, cuts, (d, n) => show(`Lendo os textos escritos na referência… ${Math.round((d / n) * 100)}%`));
       // a pessoa saiu ou abriu outro projeto enquanto lia: não mexe
       if (useStore.getState().projectId !== project) return;
-      if (items.length || drafts.length) useStore.getState().commit((rec) => ({ ...rec, texts: [...(rec.texts ?? []), ...items], textDrafts: drafts }));
+      const withOrig = items.map((t) => ({ ...t, orig: { content: t.content, anim: t.anim, start: t.start, end: t.end, style: t.style } }));
+      if (items.length || drafts.length) useStore.getState().commit((rec) => ({ ...rec, texts: [...(rec.texts ?? []), ...withOrig], textDrafts: drafts }));
       show(items.length
         ? `${items.length} texto(s) copiados da referência, com tempo, posição, tamanho e cor${review ? `. ${review} pra conferir (com !)` : ''}${drafts.length ? `. ${drafts.length} leitura(s) que não pareciam texto do edit ficaram de fora: estão na aba Texto` : ''}.`
         : 'A referência não tem texto escrito (ou as letras são pequenas demais pra ler).');

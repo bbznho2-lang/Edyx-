@@ -176,6 +176,12 @@ function TextLayer({ canvas }: { canvas: React.RefObject<HTMLCanvasElement> }) {
   const sel = useStore((s) => s.selectedTextId);
   const [rect, setRect] = useState<{ l: number; t: number; w: number; h: number } | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
+  // botão "Escrever" da barra do texto: abre a escrita direto no vídeo
+  useEffect(() => {
+    const go = () => { const id = useStore.getState().selectedTextId; if (id) setEditing(id); };
+    window.addEventListener('edyx:edit-text', go);
+    return () => window.removeEventListener('edyx:edit-text', go);
+  }, []);
   const [guide, setGuide] = useState({ x: false, y: false });
   const lastTap = useRef({ id: '', at: 0 });
 

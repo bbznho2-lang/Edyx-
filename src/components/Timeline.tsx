@@ -302,9 +302,6 @@ export function Timeline() {
   return (
     <section className="timeline" aria-label="Timeline">
       <div className="tl-tools">
-        <button className="icon-btn" onClick={() => useStore.getState().undo()} disabled={!canUndo} aria-label="Desfazer" title="Desfazer (Ctrl+Z)"><IconUndo size={18} /></button>
-        <button className="icon-btn" onClick={() => useStore.getState().redo()} disabled={!canRedo} aria-label="Refazer" title="Refazer (Ctrl+Shift+Z)"><IconRedo size={18} /></button>
-        <span className="sep" />
         <button className="icon-btn" onClick={() => recipe.slots[cur] && splitAt(recipe.slots[cur].id, time)} aria-label="Dividir na agulha" title="Dividir (S)"><IconSplit size={18} /></button>
         <button className="icon-btn" onClick={deleteSelected} aria-label="Apagar selecionado" title="Apagar (Delete)"><IconTrash size={18} /></button>
         <span className="sep" />
