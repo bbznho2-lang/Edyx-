@@ -92,10 +92,18 @@ const TRANS: TransitionId[] = TR_LIST.map((t) => t.id);
  * Olha 3 quadros de cada corte da referência e diz o que aconteceu ali: efeito, velocidade (slowed) e transição.
  * Só o que dá pra ver: se não tem efeito claro, "none".
  */
+/** Overlays que a IA pode dizer que vê na referência (nome em português → overlay do Edyx). */
+export const AI_OVERLAYS: Record<string, string> = {
+  luz_quente: 'leak_warm', luz_fria: 'leak_cool', arco_iris: 'leak_rainbow', brilho_suave: 'glow', vinheta: 'vignette',
+  grao: 'grain', poeira_riscos: 'dust', poeira_na_luz: 'dust_light', brasas: 'embers', faixas_cinema: 'letterbox',
+  nevoa: 'fog', bokeh: 'bokeh', flare: 'flare', brilhos: 'sparkles', vhs: 'vhs',
+};
+const GRADES = ['none', 'teal_orange', 'bw', 'vintage', 'high_contrast'];
+
 export async function readReference(slots: Slot[], frames: Sample[], onProgress: (p: number) => void):
-  Promise<{ effect: EffectId; speed: 'auto' | number; transitionOut?: TransitionId }[]> {
+  Promise<{ effect: EffectId; speed: 'auto' | number; transitionOut?: TransitionId; overlays: string[]; grade?: string }[]> {
   const near = (t: number) => frames.reduce((a, b) => (Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a), frames[0]);
-  const out: { effect: EffectId; speed: 'auto' | number; transitionOut?: TransitionId }[] = [];
+  const out: { effect: EffectId; speed: 'auto' | number; transitionOut?: TransitionId; overlays: string[]; grade?: string }[] = [];
   const BATCH = 6;
   for (let i = 0; i < slots.length; i += BATCH) {
     const batch = slots.slice(i, i + BATCH);
@@ -109,11 +117,15 @@ export async function readReference(slots: Slot[], frames: Sample[], onProgress:
       `Para cada corte diga o efeito de câmera/edição visível, a velocidade e a transição pro próximo corte.\n` +
       `efeito: ${EFFECTS.join(', ')}\nvelocidade: "normal", "lenta" (slowed / câmera lenta, movimento arrastado ou com rastro) ou "rapida"\n` +
       `transicao: ${TRANS.join(', ')}\n` +
-      `Responda só JSON: {"cortes":[{"efeito":"...","velocidade":"...","transicao":"..."}]} na mesma ordem.`,
+      `overlays (camadas por cima da imagem, só as que você vê): ${Object.keys(AI_OVERLAYS).join(', ')}\n` +
+      `cor (tratamento de cor do edit): ${GRADES.join(', ')}\n` +
+      `Ignore a marca d'água do TikTok/Instagram e o nome do perfil.\n` +
+      `Responda só JSON: {"cortes":[{"efeito":"...","velocidade":"...","transicao":"...","overlays":["..."],"cor":"..."}]} na mesma ordem.`,
     ));
     const res = await ask(
       'Você analisa edits de vídeo (TikTok/Reels) quadro a quadro. Descreva só o que dá pra ver nos quadros. ' +
       'Zoom: o enquadramento fecha (zoom_in) ou abre (zoom_out) entre o começo e o fim. Tremor: imagem tremida/deslocada. ' +
+      'Light leak = manchas de luz colorida borradas (laranja/vermelha = luz_quente, azul/roxa = luz_fria) nas bordas ou passando. ' +
       'Se não houver efeito claro, use "none" e "cut". Não invente.',
       content, 900,
     );
@@ -122,7 +134,9 @@ export async function readReference(slots: Slot[], frames: Sample[], onProgress:
       const effect = EFFECTS.includes(c.efeito) ? c.efeito : 'none';
       const speed = c.velocidade === 'lenta' ? 0.5 : c.velocidade === 'rapida' ? 1.5 : 'auto';
       const transitionOut = TRANS.includes(c.transicao) ? c.transicao : undefined;
-      out.push({ effect, speed, transitionOut });
+      const overlays = (Array.isArray(c.overlays) ? c.overlays : []).map((x: string) => AI_OVERLAYS[x]).filter(Boolean);
+      const grade = GRADES.includes(c.cor) ? c.cor : undefined;
+      out.push({ effect, speed, transitionOut, overlays, grade });
     });
     onProgress(Math.min(1, (i + BATCH) / slots.length));
   }

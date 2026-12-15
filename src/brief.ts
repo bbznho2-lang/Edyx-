@@ -57,7 +57,27 @@ export async function applyBrief(opts: { refFrames?: Sample[]; onProgress?: (lab
       })),
     });
     const fx = read.filter((x) => x.effect !== 'none').length, slow = read.filter((x) => x.speed === 0.5).length;
-    report.push(`Referência copiada: ${fx} cortes com efeito e ${slow} com câmera lenta.`);
+    // overlays que a IA viu (só onde nada foi medido): cortes seguidos com o mesmo overlay viram um bloco
+    const rec = useStore.getState().recipe;
+    const measured = (a: number, b: number) => rec.overlays.some((o) => o.start < b && o.end > a);
+    const blocks: { id: string; start: number; end: number }[] = [];
+    rec.slots.forEach((s, i) => {
+      for (const id of read[i]?.overlays ?? []) {
+        if (measured(s.start, s.end)) continue;
+        const open = blocks.find((b) => b.id === id && Math.abs(b.end - s.start) < 0.05);
+        if (open) open.end = s.end; else blocks.push({ id, start: s.start, end: s.end });
+      }
+    });
+    const added = blocks.filter((b) => b.end - b.start >= 0.3).map((b) => ({ id: Math.random().toString(36).slice(2, 9), overlayId: b.id, start: +b.start.toFixed(3), end: +b.end.toFixed(3), opacity: 0.7 }));
+    // cor do edit: a que a IA viu na maioria dos cortes
+    const votes = new Map<string, number>();
+    read.forEach((x) => x.grade && x.grade !== 'none' && votes.set(x.grade, (votes.get(x.grade) ?? 0) + 1));
+    const top = [...votes.entries()].sort((a, b) => b[1] - a[1])[0];
+    const grade = top && top[1] >= read.length * 0.4 ? top[0] : undefined;
+    if (added.length || grade) {
+      useStore.getState().setRecipe({ ...rec, overlays: [...rec.overlays, ...added], ...(grade && rec.colorGrade === 'none' ? { colorGrade: grade as any } : {}) });
+    }
+    report.push(`Referência copiada: ${fx} cortes com efeito e ${slow} com câmera lenta${added.length ? `, ${added.length} overlay(s) (${[...new Set(added.map((a) => a.overlayId))].join(', ')})` : ''}${grade ? `, cor ${grade}` : ''}.`);
   }
 
   // 2. escolher as cenas que combinam com o pedido (IA)

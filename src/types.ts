@@ -47,6 +47,8 @@ export type Slot = {
   intensity: number;        // 0 a 2
   speed: 'auto' | number;   // auto = câmera lenta se a cena for curta
   transitionOut: TransitionId;
+  /** este corte repete a imagem de um corte anterior da referência (id dele): recebe a mesma cena, no mesmo ponto */
+  repeatOf?: string;
   /** força da transição de saída (1 = normal; flash mais forte e mais longo acima de 1) */
   trStrength?: number;
   /** y = centro do texto (0 topo, 1 base); size = altura da letra em fração da altura do quadro */
@@ -143,6 +145,8 @@ export type Recipe = {
   volume?: number;
   beats: number[];
   colorGrade: ColorGrade;
+  /** a referência é de outra série (os planos não estão nos vídeos): elenco é trocado (casal → casal), nunca "mesma pessoa" */
+  otherShow?: boolean;
   aspect: Aspect;
   slots: Slot[];
   overlays: OverlayItem[];

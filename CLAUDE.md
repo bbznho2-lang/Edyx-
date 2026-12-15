@@ -182,6 +182,20 @@ Web app (PWA no futuro) em português do Brasil, com público global. Fluxo:
   (≥ 0,55) viram lugares de busca com janela da cena toda. Sem a IA (falhou ao carregar), tudo segue como antes.
   Modelo veio de huggingface.co/Xenova/mobileclip_s0 (vision_model.onnx); a versão quantized é instável, não usar.
 
+- Teste com vídeos reais da pessoa (/home/claude/real: ref.mp4 = edit de Maxton Hall do TikTok, cenas.mp4 = HEVC
+  2560x1440 50 qps de outra série; cenas_h264.mp4 = cópia pra testar aqui). scripts/realrun.py mede etapas e imprime
+  cortes/cenas/textos. Lições:
+  - Cortes por forma (`shapeCorr` das miniaturas cinza em `cutsWithin`): luz passando não é corte; cena escura é.
+  - `editEnd`: tira do fim a tela do TikTok/assinatura (escuro e parado, até 6 s).
+  - `findRepeats` (`slot.repeatOf`): mesma duração (±2 quadros) + imagem parecida = trecho repetido; `distribute`
+    e `alignSlots` só tratam os originais e `applyRepeats` copia cena/ponto.
+  - Cenas lidas por decodificação (`scanByDecode`, Mediabunny, a cada step); sem abrir (HEVC sem suporte, largura 0)
+    → erro claro pedindo H.264, nunca 1 cena só.
+  - Outra série: `alignSlots` desiste depois de 6–8 cortes sem achar (`otherShow`); `recipe.otherShow` faz o elenco
+    trocar casal por casal (ignora "mesma pessoa" entre atores parecidos) e refaz o `distribute`. Velocidade < 0,2
+    com nota < 0,9 não vale como achado. Cena quase preta sem ninguém custa +1,5.
+  - IA (readReference) também diz overlays e cor por corte (`AI_OVERLAYS`); textos com @perfil/TikTok/.aep saem.
+
 ## Projetos e celular
 - Projetos salvos sozinhos (src/projects.ts): edit no IndexedDB ('edyx' → projects), vídeos no OPFS
   (navigator.storage.getDirectory, pasta edyx/<projeto>) ou, sem createWritable (Safari), no IndexedDB ('files').

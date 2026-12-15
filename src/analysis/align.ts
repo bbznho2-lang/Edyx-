@@ -293,7 +293,7 @@ export async function alignSlots(
   refFile: Blob, slots: Slot[], scenes: Scene[], clips: Clip[],
   files: (clip: Clip) => Promise<Blob>, aspect: Aspect, onProgress: (p: number) => void, alive: () => void,
   fps = 30, onTrack?: (p: number) => void, opts: { avoid?: { clipId: string; at: number }[] } = {},
-): Promise<{ slots: Slot[]; found: number; slow: number; zoomed: number; flipped: number; graded: number; refAr?: number; tracked?: number }> {
+): Promise<{ slots: Slot[]; found: number; slow: number; zoomed: number; flipped: number; graded: number; refAr?: number; tracked?: number; otherShow?: boolean }> {
   const out = slots.map((s) => ({ ...s }));
   (globalThis as any).__edyxAlign = [];
   const input = new Input({ source: new BlobSource(refFile), formats: ALL_FORMATS });
@@ -369,11 +369,15 @@ export async function alignSlots(
     return g.filter((x) => x.t > 0 && x.t < x.clip.duration);
   };
   // 1ª volta: cada corte procurado no vídeo todo; 2ª volta: os que faltaram, também perto de onde os vizinhos foram achados
-  for (const pass of [0, 1]) for (let k = 0; k < out.length; k++) {
+  // edit de outra série (os planos da referência não estão nos vídeos): depois de 6 cortes sem nada parecido,
+  // para de procurar. A busca é a parte mais cara e não ia achar nada; as cenas ficam pela semelhança.
+  let tried = 0, bestSeen = 0, gaveUp = false;
+  passes: for (const pass of [0, 1]) for (let k = 0; k < out.length; k++) {
+    if (gaveUp) break passes;
     const sl = out[k];
     const n = plan[k].length;
     const frames = refFrames.slice(offs[k], offs[k] + n);
-    if (sl.manual) continue;
+    if (sl.manual || sl.repeatOf) continue;
     const near = pass === 1 ? guesses(k) : [];
     if (pass === 1 && !near.length) continue;
     const mid = frames[Math.floor(n / 2)];
@@ -495,6 +499,10 @@ export async function alignSlots(
     // plano igual de verdade dá 0,85+; abaixo de 0,75 é só parecido (fica a escolha por semelhança)
     // na 2ª volta, perto de onde a ordem do edit diz, um pouco menos de semelhança basta
     const inOrder = !!win && near.some((g) => g.clip.id === win!.clip.id && win!.times.some((t) => Math.abs(t - g.t) < 4));
+    if (pass === 0 && out[k].end - out[k].start >= 0.3) {
+      tried++; bestSeen = Math.max(bestSeen, win?.score ?? 0);
+      if (found === 0 && ((tried >= 6 && bestSeen < 0.62) || tried >= 8)) { gaveUp = true; (globalThis as any).__edyxOtherShow = true; }
+    }
     if (!win || win.score < (inOrder ? 0.68 : 0.75)) continue;
 
     // 2b) ajuste fino: todos os quadros do vídeo (no ritmo original) em volta do trecho achado
@@ -609,6 +617,9 @@ export async function alignSlots(
       }
     } catch (e: any) { if (e?.message === 'cancelado') throw e; /* sem cor: fica a do vídeo */ }
 
+    // velocidade absurda (o vídeo "quase parado" pra encaixar) com nota que não é de plano igual: era uma imagem
+    // parecida, não o mesmo plano. Não aceita (antes entrava em edit de outra série com 0,1x).
+    if (speed < 0.2 && win.score < 0.9) continue;
     const scOf = scenes.filter((x) => x.clipId === win!.clip.id)
       .sort((a, b) => dist(a, offset) - dist(b, offset))[0];
     lastCrop = midCrop;
@@ -749,7 +760,7 @@ export async function alignSlots(
   }
   for (const s of sinks.values()) (s.input as any).dispose?.();
   (input as any).dispose?.();
-  return { slots: out, found, slow, zoomed, flipped, graded, refAr, tracked: out.filter((s) => s.keys?.length).length };
+  return { slots: out, found, slow, zoomed, flipped, graded, refAr, otherShow: gaveUp, tracked: out.filter((s) => s.keys?.length).length };
 }
 
 /**

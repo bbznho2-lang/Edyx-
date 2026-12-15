@@ -142,6 +142,8 @@ export function shotDistance(r: ShotFeatures, s: ShotFeatures) {
   d += Math.abs(r.bright - s.bright) * 1.2;
   d += Math.abs(r.sat - s.sat) * 0.6;
   d += Math.abs(r.warm - s.warm) * 0.6;
+  // cena quase preta e sem ninguém (escuro entre planos, faixa preta): só serve pra corte da referência igual
+  if (s.bright < 0.08 && !(s.face > 0) && (r.bright > 0.15 || r.face > 0)) d += 1.5;
   // jeito da imagem (pose, enquadramento, lugar, clima): pesa mais que cor e brilho
   const sim = similarity(r.emb, s.emb);
   if (sim != null) d += (1 - sim) * EMB_W;
@@ -169,7 +171,7 @@ export function mismatchReason(r: ShotFeatures, s: ShotFeatures): string {
  * cena enquanto houver cena livre. `keepManual` mantém os cortes em que a pessoa escolheu a cena.
  */
 export type Keep = 'none' | 'manual' | 'assigned';
-export function matchScenesToReference(slots: Slot[], scenes: Scene[], keep: Keep = 'none', cast?: Pick<Recipe, 'people' | 'cast'>): Slot[] {
+export function matchScenesToReference(slots: Slot[], scenes: Scene[], keep: Keep = 'none', cast?: Pick<Recipe, 'people' | 'cast' | 'otherShow'>): Slot[] {
   const rule = cast ? castRule(cast) : null;
   let pool = scenes.filter((s) => s.enabled && s.features);
   // cenas com quem não está no edit ficam de fora (se sobrar cena suficiente)
@@ -219,7 +221,36 @@ export function matchScenesToReference(slots: Slot[], scenes: Scene[], keep: Kee
 }
 
 /** Distribui as cenas: pela semelhança com a referência quando já dá pra comparar; senão, em ordem. */
-export function distribute(slots: Slot[], scenes: Scene[], keep: Keep = 'none', cast?: Pick<Recipe, 'people' | 'cast'>): Slot[] {
+/**
+ * Cortes que repetem a imagem de um corte anterior da referência (edit que mostra as cenas e depois repete na
+ * mesma ordem) recebem a mesma cena e o mesmo ponto do original. O tempo, efeito e transição continuam os do
+ * próprio corte (lidos da referência).
+ */
+export function applyRepeats(slots: Slot[]): Slot[] {
+  const byId = new Map(slots.map((s) => [s.id, s]));
+  return slots.map((s) => {
+    if (!s.repeatOf) return s;
+    const o = byId.get(s.repeatOf);
+    if (!o || (!o.clipId && !o.flat)) return s;
+    return {
+      ...s, sceneId: o.sceneId, clipId: o.clipId, clipOffset: o.clipOffset, clipEnd: o.clipEnd, frame: o.frame, look: o.look,
+      flat: o.flat, mismatch: o.mismatch, aligned: o.aligned, keys: o.keys, keysOn: o.keysOn,
+      ...(o.aligned ? { speed: o.speed, curve: o.curve } : {}),
+    };
+  });
+}
+
+export function distribute(slots: Slot[], scenes: Scene[], keep: Keep = 'none', cast?: Pick<Recipe, 'people' | 'cast' | 'otherShow'>): Slot[] {
+  // só os cortes originais recebem cena nova; os que repetem copiam a do original (e não gastam cena)
+  if (slots.some((s) => s.repeatOf)) {
+    const own = slots.filter((s) => !s.repeatOf);
+    const done = new Map(distributeOwn(own, scenes, keep, cast).map((s) => [s.id, s]));
+    return applyRepeats(slots.map((s) => done.get(s.id) ?? s));
+  }
+  return distributeOwn(slots, scenes, keep, cast);
+}
+
+function distributeOwn(slots: Slot[], scenes: Scene[], keep: Keep = 'none', cast?: Pick<Recipe, 'people' | 'cast' | 'otherShow'>): Slot[] {
   const canMatch = slots.length > 0 && slots.every((s) => s.refFeat) && scenes.some((s) => s.enabled && s.features);
   if (canMatch) return matchScenesToReference(slots, scenes, keep, cast);
   const base = keep === 'none' ? slots.map((s) => ({ ...s, sceneId: undefined })) : keep === 'manual' ? slots.map((s) => (s.manual ? s : { ...s, sceneId: undefined })) : slots;
@@ -308,18 +339,27 @@ export function buildCast(slots: Slot[], scenes: Scene[]): { slots: Slot[]; scen
  * nos vídeos. Se ninguém da referência está nos vídeos (outro personagem, mesmo estilo), a pessoa que mais aparece
  * nos vídeos faz o papel de quem mais aparece na referência.
  */
-export function castRule(recipe: Pick<Recipe, 'people' | 'cast'>) {
+export function castRule(recipe: Pick<Recipe, 'people' | 'cast' | 'otherShow'>) {
   const people = recipe.people ?? [];
   if (!people.length) return null;
   const chosen = recipe.cast?.length ? recipe.cast : null;
-  const inBoth = people.filter((p) => p.inRef && p.inScenes);
+  // outra série: rosto parecido entre atores diferentes não é a mesma pessoa
+  const inBoth = recipe.otherShow ? [] : people.filter((p) => p.inRef && p.inScenes);
   const allowed = new Set(chosen ?? (inBoth.length ? inBoth.map((p) => p.id) : []));
   // personagem da referência que não está nos vídeos → o principal dos vídeos
   const stand = new Map<number, number>();
   if (!chosen && !inBoth.length) {
-    const lead = people.filter((p) => p.inScenes).sort((a, b) => b.inScenes - a.inScenes)[0];
-    const refLead = people.filter((p) => p.inRef).sort((a, b) => b.inRef - a.inRef)[0];
-    if (lead) { allowed.add(lead.id); if (refLead) stand.set(refLead.id, lead.id); }
+    // elenco de outra série: os principais da referência (quem aparece bastante; até 3) viram os principais dos
+    // vídeos, na mesma ordem (casal → casal). Quem aparece pouco nos vídeos (figurante) fica de fora.
+    const refMain = people.filter((p) => p.inRef).sort((a, b) => b.inRef - a.inRef);
+    const topRef = refMain[0]?.inRef ?? 0;
+    const refLeads = refMain.filter((p, i) => i === 0 || p.inRef >= Math.max(2, topRef * 0.25)).slice(0, 3);
+    const vidMain = people.filter((p) => p.inScenes).sort((a, b) => b.inScenes - a.inScenes);
+    const topVid = vidMain[0]?.inScenes ?? 0;
+    // 2ª pessoa precisa aparecer em boa parte das cenas (40% da 1ª), 3ª em mais ainda (60%): figurante fica fora
+    const vidLeads = vidMain.filter((p, i) => i === 0 || p.inScenes >= Math.max(2, topVid * (i === 1 ? 0.4 : 0.6))).slice(0, Math.max(1, refLeads.length));
+    vidLeads.forEach((p) => allowed.add(p.id));
+    refLeads.forEach((p, i) => { const to = vidLeads[i] ?? vidLeads[0]; if (to) stand.set(p.id, to.id); });
   }
   if (chosen) {
     // escolhido à mão: quem da referência não foi escolhido é substituído pelo 1º escolhido

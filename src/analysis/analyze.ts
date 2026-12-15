@@ -153,7 +153,9 @@ export async function scanFile(file: Blob, onProgress: (p: number) => void): Pro
       ctx.drawImage(w.canvas as any, 0, 0, 64, 36);
       const m = measure(ctx, 64, 36, prev);
       prev = m.hist;
-      samples.push({ t: w.timestamp, diff: m.diff, layout: m.layout, luma: m.luma, hist: m.hist });
+      const d = ctx.getImageData(0, 0, 64, 36).data, gray = new Uint8Array(64 * 36);
+      for (let i = 0, j = 0; i < d.length; i += 4, j++) gray[j] = (d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8;
+      samples.push({ t: w.timestamp, diff: m.diff, layout: m.layout, luma: m.luma, hist: m.hist, gray });
       if (++n % 60 === 0) { onProgress(Math.min(1, w.timestamp / duration)); await new Promise((r) => setTimeout(r, 0)); }
     }
     onProgress(1);
@@ -252,6 +254,18 @@ export async function scanVideo(
 }
 
 /** Pontos de corte: onde a imagem muda de plano entre uma amostra e a anterior. `before` é a última amostra ainda do plano antigo. */
+/** Correlação (−1 a 1) entre duas miniaturas cinza; null se faltar uma. Aguenta mudança de brilho e contraste. */
+function shapeCorr(a?: Uint8Array, b?: Uint8Array): number | null {
+  if (!a || !b || a.length !== b.length) return null;
+  let ma = 0, mb = 0;
+  for (let i = 0; i < a.length; i++) { ma += a[i]; mb += b[i]; }
+  ma /= a.length; mb /= b.length;
+  let sab = 0, saa = 0, sbb = 0;
+  for (let i = 0; i < a.length; i++) { const x = a[i] - ma, y = b[i] - mb; sab += x * y; saa += x * x; sbb += y * y; }
+  // imagem lisa (tela preta/branca): sem forma pra comparar
+  if (saa < a.length * 4 || sbb < a.length * 4) return saa < a.length * 4 && sbb < a.length * 4 ? 1 : 0;
+  return sab / Math.sqrt(saa * sbb);
+}
 export function cutsWithin(samples: Sample[], threshold = 0.42, minGap = 0.25): { t: number; before: number; score: number }[] {
   const cuts: { t: number; before: number; score: number }[] = [];
   const score = samples.map((s) => s.diff + s.layout);
@@ -265,7 +279,11 @@ export function cutsWithin(samples: Sample[], threshold = 0.42, minGap = 0.25): 
     for (let k = Math.max(1, i - 8); k <= Math.min(samples.length - 1, i + 8); k++) if (k !== i) around.push(score[k]);
     around.sort((a, b) => a - b);
     const typical = around.length ? around[Math.floor(around.length / 2)] : 0;
-    if (!(s.diff > threshold || (score[i] > 0.15 && score[i] > typical * 4 + 0.05))) continue;
+    // forma da imagem (correlação das miniaturas cinza): luz passando (light leak, flash suave, cor) muda brilho e
+    // cor mas mantém a forma; corte de verdade muda a forma, mesmo em cena escura onde a diferença de brilho é pequena
+    const r = shapeCorr(samples[i - 1].gray, s.gray);
+    const byShape = r !== null && r < 0.6;
+    if (!(byShape || ((s.diff > threshold || (score[i] > 0.15 && score[i] > typical * 4 + 0.05)) && (r === null || r < 0.85)))) continue;
     // flash/glitch de poucos quadros dentro do mesmo plano: a imagem volta a ser a de antes → não é corte
     const before = samples[i - 1].hist;
     if (before) {
@@ -286,6 +304,64 @@ export function cutsWithin(samples: Sample[], threshold = 0.42, minGap = 0.25): 
   }
   return cuts;
 }
+/**
+ * Fim da referência que não é edit: tela final do TikTok/Reels (logo, @perfil) e assinatura do editor em fundo
+ * preto. De trás pra frente, tira os trechos escuros e quase parados (até 6 s e no máximo 40% do vídeo).
+ * Devolve onde o edit de verdade termina.
+ */
+export function editEnd(samples: Sample[], cuts: number[], duration: number): number {
+  const bounds = [0, ...cuts, duration];
+  let end = duration;
+  for (let k = bounds.length - 2; k >= 1; k--) {
+    const a = bounds[k], b = bounds[k + 1];
+    const seg = samples.filter((x) => x.t >= a && x.t < b);
+    if (!seg.length) break;
+    const luma = seg.reduce((s, x) => s + x.luma, 0) / seg.length;
+    let still = 0, m = 0;
+    for (let i = 1; i < seg.length; i++) { const r = shapeCorr(seg[i - 1].gray, seg[i].gray); if (r !== null) { still += r; m++; } }
+    const calm = m ? still / m : 1;
+    // escuro e parado (ou quase preto): é tela final/assinatura
+    const outro = (luma < 0.2 && calm > 0.9) || luma < 0.06;
+    if (!outro || duration - a > 6 || a < duration * 0.6) break;
+    end = a;
+  }
+  return end;
+}
+/**
+ * Cortes que repetem a imagem de um corte anterior (edit que mostra as cenas e depois repete na mesma ordem):
+ * mesma forma no meio e num ponto a mais (correlação das miniaturas). Marca `repeatOf` com o id do original.
+ */
+export function findRepeats(slots: Slot[], samples: Sample[]): Slot[] {
+  const at = (t: number) => {
+    let best: Sample | undefined, bd = Infinity;
+    for (const x of samples) { const d = Math.abs(x.t - t); if (d < bd && x.gray) { bd = d; best = x; } }
+    return best?.gray;
+  };
+  const out = slots.map((s) => ({ ...s, repeatOf: undefined as string | undefined }));
+  const pts = out.map((s) => { const d = s.end - s.start; return [0.25, 0.5, 0.75].map((p) => at(s.start + d * p)); });
+  const fr = 1 / 30;
+  for (let j = 1; j < out.length; j++) {
+    const dj = out[j].end - out[j].start;
+    if (dj < 0.1) continue;
+    let best = -1, bs = 0;
+    for (let i = 0; i < j; i++) {
+      const di = out[i].end - out[i].start;
+      if (di < 0.1 || dj / di > 2.2 || di / dj > 2.2) continue;
+      const rs = [0, 1, 2].map((q) => shapeCorr(pts[i][q], pts[j][q]));
+      if (rs.some((r) => r === null)) continue;
+      const mean = (rs as number[]).reduce((a, b) => a + b, 0) / 3;
+      // mesma duração (até 2 quadros) é a marca do trecho repetido; aí a imagem só precisa ser parecida
+      // (luz e letra por cima mudam um pouco); com duração diferente, tem que ser bem igual
+      const sameLen = Math.abs(di - dj) <= 2 * fr + 0.001;
+      if (!(mean >= 0.85 || (sameLen && mean >= 0.7))) continue;
+      const sc = mean + (sameLen ? 0.1 : 0);
+      if (sc > bs) { bs = sc; best = i; }
+    }
+    if (best >= 0) out[j].repeatOf = out[best].repeatOf ?? out[best].id;
+  }
+  return out;
+}
+
 export const cutsFrom = (samples: Sample[], threshold = 0.42, minGap = 0.25) => cutsWithin(samples, threshold, minGap).map((c) => +c.t.toFixed(3));
 
 /**
@@ -435,21 +511,84 @@ export async function readClip(file: File): Promise<Clip> {
  * Corta um vídeo da série em cenas num passe só: acha as trocas de plano e já guarda a miniatura
  * (pra tela) e um quadro maior (pra IA reconhecer personagens) de cada cena.
  */
+/** Nome do codec do vídeo (pra explicar quando o navegador não abre). */
+async function codecOf(clip: Clip): Promise<string> {
+  const { ALL_FORMATS, BlobSource, Input } = await import('mediabunny');
+  const input = new Input({ source: new BlobSource(await (await fetch(clip.url)).blob()), formats: ALL_FORMATS });
+  try { const t = await input.getPrimaryVideoTrack(); const c = t ? await t.codec : ''; return c === 'hevc' ? 'HEVC (H.265)' : c === 'avc' ? 'H.264' : String(c ?? ''); }
+  finally { (input as any).dispose?.(); }
+}
+
+/**
+ * Lê um vídeo por decodificação (Mediabunny/WebCodecs), a cada `step` segundos: miniatura cinza 64x36 com
+ * histograma (cortes e índice) e, quando `keep` pede, um quadro maior em JPEG (rostos, cor, IA).
+ */
+async function scanByDecode(clip: Clip, step: number, keep: (t: number, diff: number) => { w: number; h: number; cover?: boolean } | null, onProgress: (p: number) => void): Promise<Sample[]> {
+  const { ALL_FORMATS, BlobSource, CanvasSink, Input } = await import('mediabunny');
+  const input = new Input({ source: new BlobSource(await (await fetch(clip.url)).blob()), formats: ALL_FORMATS });
+  try {
+    const track = await input.getPrimaryVideoTrack();
+    if (!track || !(await track.canDecode())) return [];
+    const dur = await track.computeDuration();
+    const big = 640 / Math.max(track.displayWidth, track.displayHeight);
+    const sink = new CanvasSink(track, { width: Math.round(track.displayWidth * big), height: Math.round(track.displayHeight * big), fit: 'fill', poolSize: 2 });
+    const times: number[] = [];
+    for (let t = 0.02; t < dur - 0.02; t += step) times.push(+t.toFixed(3));
+    const small = document.createElement('canvas'); small.width = 64; small.height = 36;
+    const sctx = small.getContext('2d', { willReadFrequently: true })!;
+    const out: Sample[] = [];
+    let prev: Float32Array | null = null, n = 0;
+    for await (const w of sink.canvasesAtTimestamps(times)) {
+      const t = times[n++];
+      if (!w) continue;
+      sctx.drawImage(w.canvas as any, 0, 0, 64, 36);
+      const m = measure(sctx, 64, 36, prev);
+      prev = m.hist;
+      const d = sctx.getImageData(0, 0, 64, 36).data, gray = new Uint8Array(64 * 36);
+      for (let i = 0, j = 0; i < d.length; i += 4, j++) gray[j] = (d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8;
+      const sample: Sample = { t, diff: m.diff, layout: m.layout, luma: m.luma, hist: m.hist, gray };
+      const want = keep(t, m.diff);
+      if (want) {
+        const c = document.createElement('canvas'); c.width = want.w; c.height = want.h;
+        c.getContext('2d')!.drawImage(w.canvas as any, 0, 0, want.w, want.h);
+        sample.frame = c.toDataURL('image/jpeg', 0.8);
+      }
+      out.push(sample);
+      if (n % 25 === 0) { onProgress(Math.min(1, t / dur)); await new Promise((r) => setTimeout(r, 0)); }
+    }
+    onProgress(1);
+    return out;
+  } finally { (input as any).dispose?.(); }
+}
+
 export async function detectScenes(clip: Clip, onProgress: (p: number) => void): Promise<Scene[]> {
   const step = clip.duration > 600 ? 0.25 : clip.duration > 120 ? 0.15 : 0.1;
   // guarda 2 quadros de cada cena (0,4 s e 1,6 s depois do corte): miniatura, rostos e IA
   let lastCut = 0;
   let wants = [0.4, 1.6];
-  const { samples } = await scanVideo(clip.url, onProgress, {
-    step,
-    gray: true,
-    keep: (t, diff) => {
-      if (diff > 0.3 && t - lastCut >= 0.6) { lastCut = t; wants = [t + 0.4, t + 1.6]; }
-      // no formato do próprio vídeo (vídeo em pé fica em pé): sem faixas pretas atrapalhando rosto e cor
-      if (wants.length && t >= wants[0]) { wants.shift(); const k = 640 / Math.max(clip.width, clip.height); return { w: Math.round(clip.width * k), h: Math.round(clip.height * k), cover: true }; }
-      return null;
-    },
-  });
+  const keep = (t: number, diff: number) => {
+    if (diff > 0.3 && t - lastCut >= 0.6) { lastCut = t; wants = [t + 0.4, t + 1.6]; }
+    // no formato do próprio vídeo (vídeo em pé fica em pé): sem faixas pretas atrapalhando rosto e cor
+    if (wants.length && t >= wants[0]) { wants.shift(); const k = 640 / Math.max(clip.width, clip.height); return { w: Math.round(clip.width * k), h: Math.round(clip.height * k), cover: true }; }
+    return null;
+  };
+  // 1º jeito: decodificar os quadros direto do arquivo (WebCodecs), sem tocar o vídeo. Aguenta vídeo pesado
+  // (1440p, 50 qps, HEVC com placa de vídeo), que tocando acelerado não dá conta. Se o navegador não decodificar,
+  // tenta tocando; se nem assim, avisa (antes ficava 1 cena só e o edit inteiro com o mesmo trecho).
+  let samples: Sample[] = [];
+  try { samples = await scanByDecode(clip, step, keep, onProgress); } catch (e) { console.warn('[edyx] leitura por decodificação falhou', e); samples = []; }
+  if (samples.length < 3 && (!clip.width || !clip.height)) samples = []; // o navegador nem abriu a imagem
+  else if (samples.length < 3) {
+    lastCut = 0; wants = [0.4, 1.6];
+    try { samples = (await scanVideo(clip.url, onProgress, { step, gray: true, keep })).samples; } catch { samples = []; }
+  }
+  if (!clip.width || !clip.height || samples.filter((x) => x.gray).length < Math.min(20, clip.duration / step / 2)) {
+    const hevc = await codecOf(clip).catch(() => '');
+    throw new Error(`Não consegui abrir as imagens de "${clip.name}"${hevc ? ` (vídeo em ${hevc})` : ''}. ` +
+      (/hevc|h\.?265|hvc|hev/i.test(hevc)
+        ? 'Esse formato (HEVC/H.265) não abre neste navegador. Exporte o vídeo em MP4 H.264 (no CapCut: Exportar → Codec H.264), ou abra o Edyx no Safari ou no Chrome de um computador com placa de vídeo.'
+        : 'Tente exportar o vídeo de novo em MP4 H.264.'));
+  }
   // cada cena vai da primeira amostra do plano novo até a última amostra antes do próximo corte:
   // assim nunca entra um quadro de outra cena, mesmo com a leitura acelerada
   videoIndex.set(clip.id, samples.filter((x) => x.gray).map((x) => ({ t: x.t, g: x.gray! })));
@@ -465,7 +604,20 @@ export async function detectScenes(clip: Clip, onProgress: (p: number) => void):
   }
   // cena sem quadro guardado (o corte achado não bateu com a leitura rápida): pega um quadro agora,
   // senão ela fica sem rosto e sem cor e não entra na escolha
-  const missing = scenes.filter((s) => !s.frames?.length);
+  let missing = scenes.filter((s) => !s.frames?.length);
+  if (missing.length) {
+    // primeiro decodificando (rápido e aguenta vídeo pesado)
+    try {
+      const k = 640 / Math.max(clip.width, clip.height);
+      const want = new Map<number, Scene>();
+      for (const s of missing) want.set(+Math.min(s.start + 0.4, (s.start + s.end) / 2).toFixed(3), s);
+      await framesAt(clip.url, [...want.keys()], Math.round(clip.width * k), (t, c) => {
+        const sc = want.get(+t.toFixed(3)); if (!sc) return;
+        const u = c.toDataURL('image/jpeg', 0.8); sc.frames = [u]; sc.thumb = u; sc.aiFrame = u;
+      });
+    } catch { /* tenta pulando no vídeo */ }
+    missing = scenes.filter((s) => !s.frames?.length);
+  }
   if (missing.length) {
     const v = await loadVideo(clip.url);
     const k = 640 / Math.max(clip.width, clip.height);

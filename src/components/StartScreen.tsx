@@ -9,6 +9,8 @@ import { overlayById } from '../render/overlays';
 import { referenceFps } from '../analysis/fps';
 import { hasAudioTrack } from '../analysis/audio';
 import { applyBrief } from '../brief';
+import { editEnd, findRepeats } from '../analysis/analyze';
+import { applyRepeats } from '../analysis/match';
 import { readTextsAI } from '../analysis/textAI';
 import { readReferenceTexts } from '../analysis/text';
 import type { TextItem } from '../types';
@@ -114,12 +116,21 @@ export function StartScreen() {
         // com IA, guarda quadros da referência pra ela ler os efeitos de cada corte
         keep: ai ? () => ({ w: 216, h: 384 }) : undefined,
       });
-      const { samples: refSamples, duration } = read;
+      const { samples: refSamples } = read;
+      let duration = read.duration;
+      let tailNote = '';
       alive();
       if (duration > 180) throw new Error('O edit de referência pode ter até 3 minutos.');
       // lida quadro a quadro: os cortes já estão no quadro exato; lida tocando: refina cada corte
       const exact = exactRead ? cutsWithin(refSamples).map((c) => +c.t.toFixed(4))
         : await refineCuts(refUrl, cutsWithin(refSamples), (p) => s.setProgress('Acertando cada corte no quadro exato…', 0.25 + p * 0.05));
+      // tela final do TikTok/Reels e assinatura do editor no fim não são edit: saem
+      const realEnd = editEnd(refSamples, exact, duration);
+      if (realEnd < duration - 0.1) {
+        tailNote = (`O fim da referência (${(duration - realEnd).toFixed(1)} s de tela final/assinatura) ficou de fora.`);
+        exact.splice(0, exact.length, ...exact.filter((t) => t < realEnd - 0.05));
+        duration = realEnd;
+      }
       s.setProgress('Ouvindo as batidas da música…', 0.3);
       alive();
       const { beats, bpm: foundBpm } = await detectBeats(ref);
@@ -142,6 +153,8 @@ export function StartScreen() {
       // 3. a receita copia o edit; só a imagem vem das suas cenas
       s.setProgress('Montando o edit com as suas cenas…', 0.82);
       const recipe = buildRecipe(refSamples, duration, beats, foundBpm, aspect, exact);
+      // trechos que repetem cenas anteriores (mostra e repete na mesma ordem): mesma cena no corte repetido
+      recipe.slots = findRepeats(recipe.slots, refSamples);
       // base de tempo = quadros da referência: cada corte cai exatamente num quadro dela
       const fps = await referenceFps(ref);
       if (fps) {
@@ -179,7 +192,12 @@ export function StartScreen() {
           const al = await alignSlots(ref, recipe.slots, scenes, clips, async (c) => sources[clips.indexOf(c)],
             recipe.aspect, (p) => s.setProgress('Achando cada corte nos seus vídeos…', 0.93 + p * 0.035), alive,
             recipe.fps ?? 30, (p) => s.setProgress('Medindo movimento, luz, desfoque e cor de cada quadro…', 0.965 + p * 0.03));
-          recipe.slots = al.slots;
+          recipe.slots = applyRepeats(al.slots);
+          // outra série: refaz a escolha das cenas trocando o elenco (casal da referência → casal dos vídeos)
+          if (al.otherShow && recipe.people?.length) {
+            recipe.otherShow = true;
+            recipe.slots = distribute(recipe.slots, scenes, 'manual', recipe);
+          }
           if (al.refAr) recipe.refAr = al.refAr;
           const ovs = overlaysFromSlots(al.slots);
           if (ovs.length) recipe.overlays = [...recipe.overlays, ...ovs];
@@ -191,7 +209,9 @@ export function StartScreen() {
               + (al.tracked ? ` ${al.tracked} corte(s) com keyframes medidos quadro a quadro (movimento, giro, exposição, desfoque, RGB split).` : '')
               + (ovNames.length ? ` Overlays achados por cima da imagem: ${ovNames.join(', ')}.` : '');
           } else {
-            alignNote = 'Nenhum corte da referência foi achado igualzinho nos seus vídeos (são outros planos): as cenas foram escolhidas pela semelhança.';
+            alignNote = al.otherShow
+              ? 'As cenas da referência são de outra série (não estão nos seus vídeos): copiei o ritmo, os cortes, a repetição, as letras e os efeitos, e escolhi as suas cenas pelo tipo de plano (close, beijo, mãos), pessoas e movimento.'
+              : 'Nenhum corte da referência foi achado igualzinho nos seus vídeos (são outros planos): as cenas foram escolhidas pela semelhança.';
           }
         } catch (e: any) {
           if (e?.message === 'cancelado') throw e;
@@ -219,7 +239,7 @@ export function StartScreen() {
       // 4. o pedido: slowed, cor e, com IA, personagens e efeitos da referência
       try {
         const report = await applyBrief({ refFrames: ai ? refSamples.filter((x) => x.frame) : undefined, onProgress: (label, p) => s.setProgress(label, 0.95 + p * 0.04) });
-        s.setNotice([localNote, ...(alignNote ? [alignNote] : []), ...(matchNote ? [matchNote] : []), ...report]);
+        s.setNotice([localNote, ...(tailNote ? [tailNote] : []), ...(alignNote ? [alignNote] : []), ...(matchNote ? [matchNote] : []), ...report]);
       } catch (e: any) {
         s.setNotice([localNote, `A IA não funcionou agora (${e?.message ?? 'erro'}). O edit foi montado sem ela.`]);
       }
@@ -256,6 +276,11 @@ export function StartScreen() {
         : await readReferenceTexts(refUrl, cuts, (d, n) => show(`Lendo os textos escritos na referência… ${Math.round((d / n) * 100)}%`));
       // a pessoa saiu ou abriu outro projeto enquanto lia: não mexe
       if (useStore.getState().projectId !== project) return;
+      // marca d'água (@perfil, logo do TikTok/Instagram/CapCut) não é letra do edit; nada depois do fim do edit
+      const endT = (() => { const sl = useStore.getState().recipe.slots; return sl[sl.length - 1]?.end ?? Infinity; })();
+      const mark = /^\s*@|tik\s*tok|instagram|capcut|reels?\b|youtube|\.aep\b/i;
+      const kept = items.filter((t) => !mark.test(t.content) && t.start < endT - 0.1).map((t) => ({ ...t, end: Math.min(t.end, endT) }));
+      items.splice(0, items.length, ...kept);
       const withOrig = items.map((t) => ({ ...t, orig: { content: t.content, anim: t.anim, start: t.start, end: t.end, style: t.style } }));
       if (items.length || drafts.length) useStore.getState().commit((rec) => ({ ...rec, texts: [...(rec.texts ?? []), ...withOrig], textDrafts: drafts }));
       show(items.length
