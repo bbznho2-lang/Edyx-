@@ -11,6 +11,8 @@ import { hasAudioTrack } from '../analysis/audio';
 import { applyBrief } from '../brief';
 import { editEnd, findRepeats } from '../analysis/analyze';
 import { applyRepeats } from '../analysis/match';
+import { convertForBrowser } from '../analysis/convert';
+import { opensHere } from '../analysis/analyze';
 import { readTextsAI } from '../analysis/textAI';
 import { readReferenceTexts } from '../analysis/text';
 import type { TextItem } from '../types';
@@ -94,6 +96,8 @@ export function StartScreen() {
 
   async function create() {
     if (!ref || !sources.length) return;
+    // os arquivos das cenas (um vídeo que o navegador não abre é trocado pela cópia convertida)
+    const files = [...sources];
     setError('');
     s.reset();
     s.setScreen('analyzing');
@@ -139,12 +143,21 @@ export function StartScreen() {
       // 2. as cenas da série: corta cada vídeo nos pontos de troca de plano
       const clips: Clip[] = [];
       const scenes: Scene[] = [];
-      for (let i = 0; i < sources.length; i++) {
-        const base = 0.3 + (0.5 * i) / sources.length, span = 0.5 / sources.length;
-        s.setProgress(`Abrindo ${sources[i].name}…`, base);
-        const clip = await readClip(sources[i]);
+      for (let i = 0; i < files.length; i++) {
+        const base = 0.3 + (0.5 * i) / files.length, span = 0.5 / files.length;
+        s.setProgress(`Abrindo ${files[i].name}…`, base);
+        let clip = await readClip(files[i]);
+        // o navegador não abre esse vídeo (ex.: HEVC/H.265): converte aqui mesmo pra H.264 e segue
+        if (!(await opensHere(clip))) {
+          const name = files[i].name;
+          const conv = await convertForBrowser(files[i], clip.width || 1920, clip.height || 1080, (p) =>
+            s.setProgress(`Preparando ${name} (esse formato não abre direto no navegador; só na 1ª vez)… ${Math.round(p * 100)}%`, base + span * 0.5 * p));
+          alive();
+          files[i] = conv;
+          clip = await readClip(conv);
+        }
         clips.push(clip);
-        const found = await detectScenes(clip, (p) => s.setProgress(`Cortando as cenas de ${sources[i].name} (${i + 1}/${sources.length})…`, base + span * p));
+        const found = await detectScenes(clip, (p) => s.setProgress(`Cortando as cenas de ${files[i].name} (${i + 1}/${files.length})…`, base + span * p));
         scenes.push(...found);
         alive();
       }
@@ -189,7 +202,7 @@ export function StartScreen() {
         recipe.slots = distribute(recipe.slots, scenes, 'none', recipe);
         // cada corte procurado quadro a quadro nos seus vídeos: momento exato, velocidade, zoom, espelho e cor
         try {
-          const al = await alignSlots(ref, recipe.slots, scenes, clips, async (c) => sources[clips.indexOf(c)],
+          const al = await alignSlots(ref, recipe.slots, scenes, clips, async (c) => files[clips.indexOf(c)],
             recipe.aspect, (p) => s.setProgress('Achando cada corte nos seus vídeos…', 0.93 + p * 0.035), alive,
             recipe.fps ?? 30, (p) => s.setProgress('Medindo movimento, luz, desfoque e cor de cada quadro…', 0.965 + p * 0.03));
           recipe.slots = applyRepeats(al.slots);

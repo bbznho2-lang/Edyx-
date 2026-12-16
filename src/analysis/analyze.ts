@@ -511,6 +511,17 @@ export async function readClip(file: File): Promise<Clip> {
  * Corta um vídeo da série em cenas num passe só: acha as trocas de plano e já guarda a miniatura
  * (pra tela) e um quadro maior (pra IA reconhecer personagens) de cada cena.
  */
+/** O navegador consegue abrir as imagens desse vídeo direto (WebCodecs)? Sem isso o Edyx converte antes. */
+export async function opensHere(clip: Clip): Promise<boolean> {
+  if (!clip.width || !clip.height) return false;
+  try {
+    const { ALL_FORMATS, BlobSource, Input } = await import('mediabunny');
+    const input = new Input({ source: new BlobSource(await (await fetch(clip.url)).blob()), formats: ALL_FORMATS });
+    try { const t = await input.getPrimaryVideoTrack(); return !!t && (await t.canDecode()); }
+    finally { (input as any).dispose?.(); }
+  } catch { return true; } // sem como testar: segue como antes
+}
+
 /** Nome do codec do vídeo (pra explicar quando o navegador não abre). */
 async function codecOf(clip: Clip): Promise<string> {
   const { ALL_FORMATS, BlobSource, Input } = await import('mediabunny');

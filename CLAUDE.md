@@ -194,6 +194,10 @@ Web app (PWA no futuro) em português do Brasil, com público global. Fluxo:
   - Outra série: `alignSlots` desiste depois de 6–8 cortes sem achar (`otherShow`); `recipe.otherShow` faz o elenco
     trocar casal por casal (ignora "mesma pessoa" entre atores parecidos) e refaz o `distribute`. Velocidade < 0,2
     com nota < 0,9 não vale como achado. Cena quase preta sem ninguém custa +1,5.
+  - Vídeo que o navegador não abre (`opensHere` falso: largura 0 ou sem WebCodecs pro codec): converte sozinho pra
+    H.264 720p ≤30 qps com ffmpeg.wasm (src/analysis/convert.ts; core single-thread em public/ffmpeg, .wasm em
+    base64 de gzip; arquivo lido por WORKERFS) e segue com a cópia (guardada no projeto). 3,5 min de HEVC 1440p50
+    levou ~11 min aqui (CPU lenta).
   - IA (readReference) também diz overlays e cor por corte (`AI_OVERLAYS`); textos com @perfil/TikTok/.aep saem.
 
 ## Projetos e celular
