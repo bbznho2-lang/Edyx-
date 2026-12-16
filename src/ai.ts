@@ -25,13 +25,96 @@ const SERVER_URL: string = (import.meta as any).env?.VITE_EDYX_AI_URL ?? '';
 const SESSION = 'edyx-session-token';
 export const serverAI = () => !!SERVER_URL;
 function sessionToken(): string { try { return localStorage.getItem(SESSION) ?? ''; } catch { return ''; } }
-export const hasAI = () => (serverAI() && !!sessionToken()) || getKey().startsWith('sk-');
+
+/**
+ * IA pela conta do Claude de quem está usando (Edyx aberto dentro do Claude): a capacidade `sample` do artifact
+ * pergunta pra Claude sem chave e sem sair da página (a página não pode acessar a internet). Gasta o uso do plano
+ * da pessoa, como uma mensagem no chat; na 1ª vez o Claude pede permissão. Fora do Claude, vale a chave ou o servidor.
+ */
+let sampleFn: any = null;
+let imgMax = 0;
+const readyFns: (() => void)[] = [];
+export const onAIReady = (f: () => void) => { if (sampleFn) f(); else readyFns.push(f); };
+export const viaClaude = () => !!sampleFn;
+(async () => {
+  try {
+    const c = (globalThis as any).claude;
+    if (!c?.use) return;
+    const fn = await c.use('sample');
+    if (!fn) return;
+    const lim = await fn.limits?.().catch(() => null);
+    imgMax = lim?.images?.maxCount ?? 0;
+    sampleFn = fn;
+    readyFns.splice(0).forEach((f) => { try { f(); } catch { /* */ } });
+  } catch { /* sem Claude: segue com chave/servidor */ }
+})();
+
+export const hasAI = () => viaClaude() || (serverAI() && !!sessionToken()) || getKey().startsWith('sk-');
+
+function b64ToBlob(b64: string, type = 'image/jpeg'): Blob {
+  const bin = atob(b64); const a = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i);
+  return new Blob([a], { type });
+}
+
+/** Junta imagens numeradas em folhas (até `per` por folha), com o número escrito no canto de cada uma. */
+async function sheets(imgs: { n: number; data: string }[], per: number): Promise<Blob[]> {
+  const out: Blob[] = [];
+  for (let i = 0; i < imgs.length; i += per) {
+    const group = imgs.slice(i, i + per);
+    const bitmaps = await Promise.all(group.map((g) => createImageBitmap(b64ToBlob(g.data))));
+    const cols = Math.ceil(Math.sqrt(group.length)), rows = Math.ceil(group.length / cols);
+    const cw = 512, ch = Math.round(cw * Math.max(...bitmaps.map((b) => b.height / b.width)));
+    const c = document.createElement('canvas'); c.width = cw * cols; c.height = ch * rows;
+    const ctx = c.getContext('2d')!; ctx.fillStyle = '#000'; ctx.fillRect(0, 0, c.width, c.height);
+    bitmaps.forEach((b, k) => {
+      const x = (k % cols) * cw, y = Math.floor(k / cols) * ch, sc = Math.min(cw / b.width, ch / b.height);
+      ctx.drawImage(b, x + (cw - b.width * sc) / 2, y + (ch - b.height * sc) / 2, b.width * sc, b.height * sc);
+      ctx.fillStyle = '#ff0'; ctx.fillRect(x, y, 70, 40); ctx.fillStyle = '#000'; ctx.font = 'bold 30px sans-serif';
+      ctx.fillText(`#${group[k].n}`, x + 6, y + 30);
+      ctx.strokeStyle = '#ff0'; ctx.lineWidth = 3; ctx.strokeRect(x + 1, y + 1, cw - 2, ch - 2);
+    });
+    out.push(await new Promise<Blob>((r) => c.toBlob((b) => r(b!), 'image/jpeg', 0.85)));
+  }
+  return out;
+}
+
+async function askClaude(system: string, content: Part[]): Promise<any> {
+  const imgs: { n: number; data: string }[] = [];
+  const text = content.map((p) => {
+    if (p.type === 'text') return p.text;
+    imgs.push({ n: imgs.length + 1, data: p.source.data });
+    return `[imagem #${imgs.length}]`;
+  }).join('\n');
+  let blobs: Blob[] = [];
+  let note = '';
+  if (imgs.length) {
+    if (!imgMax) throw new Error('A IA desta página não pode receber imagens agora.');
+    if (imgs.length <= imgMax) blobs = imgs.map((i) => b64ToBlob(i.data));
+    else {
+      const per = Math.ceil(imgs.length / imgMax);
+      blobs = await sheets(imgs, per);
+      note = `\n\n(As ${imgs.length} imagens vêm juntadas em ${blobs.length} folha(s); cada imagem tem o número #N escrito no canto amarelo, igual às marcas [imagem #N] do texto.)`;
+    }
+  }
+  try {
+    return await sampleFn.json(`${system}\n\n${text}${note}`, { images: blobs.length ? blobs : undefined, cache: false });
+  } catch (e: any) {
+    const code = e?.code;
+    if (code === 'not_granted') throw new Error('A IA precisa da sua permissão: toque em "Permitir" quando o Claude perguntar.');
+    if (code === 'rate_limited') throw new Error('Limite de uso do Claude atingido por agora. Tente de novo mais tarde.');
+    if (code === 'invalid_json') { const m = String(e.text ?? '').match(/\{[\s\S]*\}/); if (m) return JSON.parse(m[0]); }
+    throw new Error(`A IA não respondeu (${code ?? 'erro'}).`);
+  }
+}
 
 export type Part = { type: 'text'; text: string } | { type: 'image'; source: { type: 'base64'; media_type: 'image/jpeg'; data: string } };
 const img = (dataUrl: string): Part => ({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: dataUrl.split(',')[1] } });
 export const txt = (text: string): Part => ({ type: 'text', text });
 
 export async function ask(system: string, content: Part[], maxTokens = 2000): Promise<any> {
+  // dentro do Claude: pela conta da pessoa (sem chave; a página não pode sair pra internet)
+  if (viaClaude()) return askClaude(system, content);
   // app publicado: pelo servidor (chave guardada lá, crédito do plano, cache)
   if (serverAI() && sessionToken() && !getKey().startsWith('sk-')) {
     const r = await fetch(SERVER_URL, {

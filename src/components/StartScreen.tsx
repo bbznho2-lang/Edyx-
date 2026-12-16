@@ -9,7 +9,7 @@ import { overlayById } from '../render/overlays';
 import { referenceFps } from '../analysis/fps';
 import { hasAudioTrack } from '../analysis/audio';
 import { applyBrief } from '../brief';
-import { editEnd, findRepeats } from '../analysis/analyze';
+import { editEnd, findRepeats, framesAt } from '../analysis/analyze';
 import { applyRepeats } from '../analysis/match';
 import { convertForBrowser } from '../analysis/convert';
 import { opensHere } from '../analysis/analyze';
@@ -59,6 +59,7 @@ const mb = (f: File) => `${(f.size / 1e6).toFixed(0)} MB`;
 
 export function AiButton() {
   useStore((s) => s.aiOpen);
+  useStore((s) => (s as any).aiReady);
   const on = hasAI();
   return (
     <button className={`btn small ${on ? '' : 'ghost'}`} onClick={() => useStore.getState().setAiOpen(true)} title="IA do Edyx">
@@ -112,14 +113,21 @@ export function StartScreen() {
       // navegador não decodificar assim, lê tocando acelerado
       let read: { samples: Sample[]; duration: number } | null = null;
       let exactRead = false;
-      if (!ai) {
-        try { read = await scanFile(ref, (p) => s.setProgress('Lendo cada quadro do edit de referência…', p * 0.25)); exactRead = true; } catch { read = null; }
-      }
+      try { read = await scanFile(ref, (p) => s.setProgress('Lendo cada quadro do edit de referência…', p * 0.25)); exactRead = true; } catch { read = null; }
       read ??= await scanVideo(refUrl, (p) => s.setProgress('Lendo os cortes do edit de referência…', p * 0.25), {
         step: 1 / 15,
         // com IA, guarda quadros da referência pra ela ler os efeitos de cada corte
         keep: ai ? () => ({ w: 216, h: 384 }) : undefined,
       });
+      // com IA: quadros da referência (4 por segundo) pra ela ler efeitos, overlays e cor de cada corte
+      let aiFrames: Sample[] = read.samples.filter((x) => x.frame);
+      if (ai && !aiFrames.length) {
+        const ts: number[] = [];
+        for (let t = 0.12; t < read.duration; t += 0.25) ts.push(+t.toFixed(3));
+        try {
+          await framesAt(ref, ts, 216, (t, c) => { aiFrames.push({ t, diff: 0, layout: 0, luma: 0, frame: c.toDataURL('image/jpeg', 0.8) } as Sample); });
+        } catch { aiFrames = []; }
+      }
       const { samples: refSamples } = read;
       let duration = read.duration;
       let tailNote = '';
@@ -251,7 +259,7 @@ export function StartScreen() {
       s.setRecipe(recipe);
       // 4. o pedido: slowed, cor e, com IA, personagens e efeitos da referência
       try {
-        const report = await applyBrief({ refFrames: ai ? refSamples.filter((x) => x.frame) : undefined, onProgress: (label, p) => s.setProgress(label, 0.95 + p * 0.04) });
+        const report = await applyBrief({ refFrames: ai ? aiFrames : undefined, onProgress: (label, p) => s.setProgress(label, 0.95 + p * 0.04) });
         s.setNotice([localNote, ...(tailNote ? [tailNote] : []), ...(alignNote ? [alignNote] : []), ...(matchNote ? [matchNote] : []), ...report]);
       } catch (e: any) {
         s.setNotice([localNote, `A IA não funcionou agora (${e?.message ?? 'erro'}). O edit foi montado sem ela.`]);

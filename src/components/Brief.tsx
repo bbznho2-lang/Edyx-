@@ -1,13 +1,14 @@
 import { useState } from 'react';
 import { useStore } from '../store';
 import { PROMPT_SUGGESTIONS, applyBrief, readBrief } from '../brief';
-import { hasAI, getKey, setKey } from '../ai';
+import { hasAI, getKey, setKey, viaClaude } from '../ai';
 import { IconMagic, IconClose } from './Icons';
 
 /** Campo do pedido com prompts recomendados. Com `withApply`, mostra o botão que aplica o pedido no edit. */
 export function BriefBox({ withApply, id = 'brief' }: { withApply?: boolean; id?: string }) {
   const brief = useStore((s) => s.brief);
   useStore((s) => s.aiOpen); // atualiza quando a chave é salva
+  useStore((s) => (s as any).aiReady);
   const [busy, setBusy] = useState('');
   const [report, setReport] = useState<string[]>([]);
   const r = readBrief(brief);
@@ -70,6 +71,9 @@ export function AiModal() {
           <button className="icon-btn" onClick={close} aria-label="Fechar"><IconClose /></button>
         </div>
         <p className="hint">Com a IA, o Edyx lê o seu pedido, reconhece os personagens nas cenas e copia os efeitos e o slowed de cada corte da referência.</p>
+        {viaClaude() ? (
+          <p><span className="dot on" /> <b>IA ligada pela sua conta do Claude.</b> Não precisa de chave: cada pedido usa o limite do seu plano, como uma mensagem no chat. Na primeira vez o Claude pergunta se pode.</p>
+        ) : <>
         <div className="field">
           <label htmlFor="aikey">Chave da API do Claude</label>
           <input id="aikey" type="password" value={val} onChange={(e) => setVal(e.target.value)} placeholder="sk-ant-..." autoComplete="off" />
@@ -79,6 +83,7 @@ export function AiModal() {
           {getKey() && <button className="btn ghost" onClick={() => { setKey(''); setVal(''); close(); }}>Remover chave</button>}
           <button className="btn primary" disabled={!val.trim().startsWith('sk-')} onClick={() => { setKey(val); close(); }}>Salvar</button>
         </div>
+        </>}
       </div>
     </div>
   );

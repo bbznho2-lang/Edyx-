@@ -16,7 +16,7 @@ import { ThemeToggle } from './StartScreen';
 import { runFix } from '../fix';
 import { slotAt } from '../render/engine';
 import { currentTarget, runCommand, suggestions, targetLabel } from '../command';
-import { hasAI } from '../ai';
+import { hasAI, viaClaude } from '../ai';
 import { chatTurn, type ChatMsg } from '../editChat';
 
 type SheetId = 'ai' | 'scenes' | 'audio' | 'text' | 'overlays' | 'effects' | 'transitions' | 'filters' | 'adjust' | 'speed' | 'overlay-adjust';
@@ -217,6 +217,7 @@ function AiPanel() {
   const pid = useStore.getState().projectId;
   if (chatMemory.project !== pid) { chatMemory.project = pid; chatMemory.history = []; chatMemory.log = []; }
   useStore((s) => [s.selectedSlotId, s.selectedTextId, s.selectedOverlayId]);
+  useStore((s) => (s as any).aiReady);
   const target = currentTarget();
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
@@ -257,7 +258,7 @@ function AiPanel() {
         <button className="btn primary" disabled={busy || !text.trim()}>{busy ? (chat ? 'Olhando…' : 'Fazendo…') : 'Fazer'}</button>
       </form>
       {chat && <button className="btn small" disabled={busy} onClick={() => void go('', true)}>Conferir com a referência</button>}
-      <p className="hint">Tudo pode ser desfeito no ↶. {chat ? 'IA completa ligada: ela vê a referência e o seu edit e ajusta até ficar igual. Cada rodada custa centavos.' : <>Pedidos simples funcionam sem a IA completa. <button className="linklike" onClick={() => useStore.getState().setAiOpen(true)}>Ligar IA completa</button></>}</p>
+      <p className="hint">Tudo pode ser desfeito no ↶. {chat ? (viaClaude() ? 'IA ligada pela sua conta do Claude: ela vê a referência e o seu edit e ajusta até ficar igual. Usa o limite do seu plano.' : 'IA completa ligada: ela vê a referência e o seu edit e ajusta até ficar igual. Cada rodada custa centavos.') : <>Pedidos simples funcionam sem a IA completa. <button className="linklike" onClick={() => useStore.getState().setAiOpen(true)}>Ligar IA completa</button></>}</p>
     </div>
   );
 }

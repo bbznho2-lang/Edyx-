@@ -82,6 +82,12 @@ Web app (PWA no futuro) em português do Brasil, com público global. Fluxo:
 - Letras pela IA (src/analysis/textAI.ts, `readTextsAI`): com IA ligada substitui o OCR (que vira reserva se falhar):
   quadros a cada 0,5 s (máx. 60, 384 px, lotes de 12), a Claude lista texto/x/y/altura/cor/contorno/peso/tipo de
   fonte; junta por texto+lugar no tempo, texto que cresce = 'type', senão 'pop'; bordas grudam no corte perto.
+- IA dentro do Claude (artifact publicado): a página não acessa a internet (fetch direto pra api.anthropic.com dá
+  "Failed to fetch"). Por isso `ask()` usa primeiro a capacidade `sample` do artifact (`claude.use('sample')`,
+  declarada com `{sample: {images: true}}`): roda pela conta/plano do Claude de quem abre, pede permissão na 1ª vez,
+  sem chave. Imagens acima de `limits().images.maxCount` são juntadas em folhas com rótulo "#N" (`sheets`).
+  `viaClaude()` diz se está nesse modo; `onAIReady` liga `aiReady` no store. Teste: scripts/ai_sample.py.
+  Com IA, a leitura continua com `scanFile` (cortes exatos) e os quadros pra IA vêm de `framesAt` a cada 0,25 s.
 - `slot.orig` e `text.orig`: como saíram da leitura da referência (gravados no fim da análise e no OCR).
 - `slot.trStrength`: força da transição (flash mais forte e dura √força mais).
 - Overlays são blocos na faixa da timeline (`recipe.overlays`), com início e fim próprios (arrastar/esticar).

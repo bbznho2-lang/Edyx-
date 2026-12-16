@@ -6,6 +6,7 @@ import { Editor } from './components/Editor';
 import { Projects } from './components/Projects';
 import { Result } from './components/Result';
 import { startAutosave } from './projects';
+import { onAIReady } from './ai';
 import './styles.css';
 
 function App() {
@@ -19,6 +20,8 @@ function App() {
 }
 
 startAutosave();
+// IA pela conta do Claude fica pronta um pouco depois de abrir: avisa a tela pra mostrar "IA ligada"
+onAIReady(() => useStore.setState({ aiReady: true } as any));
 
 createRoot(document.getElementById('root')!).render(<App />);
 
