@@ -268,7 +268,9 @@ export function applyRepeats(slots: Slot[]): Slot[] {
   });
 }
 
-export function distribute(slots: Slot[], scenes: Scene[], keep: Keep = 'none', cast?: Pick<Recipe, 'people' | 'cast' | 'otherShow'>, bad?: Set<string>): Slot[] {
+export function distribute(slots: Slot[], scenes: Scene[], keep: Keep = 'none', cast?: Pick<Recipe, 'people' | 'cast' | 'otherShow' | 'badWins'>, bad?: Set<string>): Slot[] {
+  // trechos de cena recusados (sem o personagem) ficam recusados em toda escolha nova
+  if (!bad && cast?.badWins?.length) bad = new Set(cast.badWins);
   // só os cortes originais recebem cena nova; os que repetem copiam a do original (e não gastam cena)
   if (slots.some((s) => s.repeatOf)) {
     const own = slots.filter((s) => !s.repeatOf);
@@ -306,7 +308,8 @@ export async function keepMainOnly(slots: Slot[], scenes: Scene[], recipe: Recip
       const file = fileOf(clipId);
       if (!file) continue;
       // 2 quadros por trecho (a 30% e 75%): o personagem tem que estar nos dois
-      const times = list.flatMap((s) => [s.clipOffset + (s.end - s.start) * 0.3, s.clipOffset + (s.end - s.start) * 0.75]);
+      const len = (s: Slot) => (s.end - s.start) * (typeof s.speed === 'number' ? s.speed : 1); // trecho do vídeo usado (slowed usa menos)
+      const times = list.flatMap((s) => [s.clipOffset + len(s) * 0.3, s.clipOffset + len(s) * 0.75]);
       const seen = new Map<number, boolean>();
       const frames: [number, HTMLCanvasElement][] = [];
       await framesAt(file, times, 640, (t, c) => { const k = document.createElement('canvas'); k.width = c.width; k.height = c.height; k.getContext('2d')!.drawImage(c, 0, 0); frames.push([t, k]); });
@@ -317,8 +320,8 @@ export async function keepMainOnly(slots: Slot[], scenes: Scene[], recipe: Recip
         seen.set(+t.toFixed(2), isMain && !isOther);
       }
       for (const s of list) {
-        const a = seen.get(+(s.clipOffset + (s.end - s.start) * 0.3).toFixed(2));
-        const b = seen.get(+(s.clipOffset + (s.end - s.start) * 0.75).toFixed(2));
+        const a = seen.get(+(s.clipOffset + len(s) * 0.3).toFixed(2));
+        const b = seen.get(+(s.clipOffset + len(s) * 0.75).toFixed(2));
         const key = `${s.sceneId}@${s.win ?? 0}`;
         if (a === false && b === false) { bad.add(key); found++; } else ok.add(key);
         onProgress?.(Math.min(1, (round + ++done / check.length) / 3));
@@ -327,6 +330,7 @@ export async function keepMainOnly(slots: Slot[], scenes: Scene[], recipe: Recip
     if (!found) break;
     cur = distribute(cur, scenes, 'manual', recipe, bad);
   }
+  recipe.badWins = [...bad];
   return cur;
 }
 

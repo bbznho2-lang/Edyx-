@@ -8,7 +8,7 @@ import { alignSlots, overlaysFromSlots } from '../analysis/align';
 import { overlayById } from '../render/overlays';
 import { referenceFps } from '../analysis/fps';
 import { hasAudioTrack } from '../analysis/audio';
-import { applyBrief } from '../brief';
+import { applyBrief, readBrief } from '../brief';
 import { editEnd, findRepeats, framesAt } from '../analysis/analyze';
 import { applyRepeats } from '../analysis/match';
 import { convertForBrowser } from '../analysis/convert';
@@ -214,6 +214,9 @@ export function StartScreen() {
           scenes.splice(0, scenes.length, ...cast.scenes);
           recipe.people = cast.people;
         }
+        // slowed pedido na descrição entra antes da escolha: corte lento precisa de menos cena
+        const asked = readBrief(useStore.getState().brief).speed;
+        if (asked) recipe.slots = recipe.slots.map((x) => (x.flat ? x : { ...x, speed: asked, smooth: asked < 1 ? true : x.smooth }));
         recipe.slots = distribute(recipe.slots, scenes, 'none', recipe);
         // cada corte procurado quadro a quadro nos seus vídeos: momento exato, velocidade, zoom, espelho e cor
         try {

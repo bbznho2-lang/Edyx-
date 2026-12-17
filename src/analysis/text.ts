@@ -531,8 +531,10 @@ export async function readReferenceTexts(url: string, cuts: number[], onProgress
         await Promise.all(jobs);
       }
     }
-  } finally {
+  } catch (e) {
     await scheduler.terminate();
+    throw e;
+  } finally {
     v.removeAttribute('src');
   }
   const seen0: Seen[] = [];
@@ -753,8 +755,314 @@ export async function readReferenceTexts(url: string, cuts: number[], onProgress
     if (prev && !grows && fuzzyIn(it.content, prev.content) >= 0.65) { prev.end = Math.max(prev.end, it.end); continue; }
     final.push(it);
   }
-  return { items: final, drafts, review: final.filter((x) => x.review).length };
+  // letra de música quadro a quadro: o quadro exato de cada sílaba (a leitura a cada 0,25 s chegava atrasada)
+  let out = final;
+  try {
+    const lyricIds = new Set(lyric.map((x) => x.id));
+    const readLyric = async (c: HTMLCanvasElement, st: TextItem['style']) => {
+      const ctx = c.getContext('2d', { willReadFrequently: true })!;
+      const band: Box = { x0: 0, x1: W, y0: Math.max(0, (st.y - st.size * 0.9) * H), y1: Math.min(H, (st.y + st.size * 0.9) * H) };
+      const got = toSeen(0, ctx, await readRegion(ctx, band, true)).filter((s) => !s.text.includes('\n'));
+      if (!got.length) return null;
+      const b = got.reduce((p, q) => (q.conf * norm(q.text).length > p.conf * norm(p.text).length ? q : p));
+      return { text: clean(b.text), conf: b.conf };
+    };
+    if (key && lyricIds.size >= 2) out = await lyricByFrame(url, key, final, lyricIds, confOf, duration, W, H, readLyric);
+  } catch (e) {
+    console.warn('letra quadro a quadro falhou', e);
+  } finally {
+    await scheduler.terminate();
+  }
+  return { items: out, drafts, review: out.filter((x) => x.review).length };
 }
+
+/**
+ * Letra de música quadro a quadro. A letra cresce sílaba por sílaba ("all" → "all rea-" → "all reason") e cada
+ * etapa entra num quadro exato. A largura da tinta da cor da letra, na faixa dela, em todo quadro mostra isso:
+ * largura parada = uma etapa; largura que encolhe ou some = frase nova. O texto da frase vem da leitura (refeita
+ * no quadro mais completo) e cada etapa é o começo dela com a largura medida (com hífen se corta a palavra e a
+ * largura diz que tem hífen).
+ */
+async function lyricByFrame(
+  url: string, key: RGB, items: TextItem[], lyricIds: Set<string>, confOf: Map<string, number>, duration: number,
+  W: number, H: number, read: (c: HTMLCanvasElement, st: TextItem['style']) => Promise<{ text: string; conf: number } | null>,
+): Promise<TextItem[]> {
+  const ly = items.filter((it) => lyricIds.has(it.id));
+  const st = ly[0].style;
+  const { framesAt } = await import('./analyze');
+  const blob = await (await fetch(url)).blob();
+  const FPS = 30, WD = 480;
+  const n = Math.floor(duration * FPS);
+  const times: number[] = [];
+  for (let f = 0; f < n; f++) times.push(+(f / FPS).toFixed(4));
+  const wid = new Float32Array(n);
+  const prof: (Uint16Array | undefined)[] = new Array(n);
+  const scratch = document.createElement('canvas');
+  const sx = scratch.getContext('2d', { willReadFrequently: true })!;
+  const kl = key[0] * 0.3 + key[1] * 0.59 + key[2] * 0.11;
+  await framesAt(blob, times, WD, (t, cv) => {
+    const w = cv.width, h = cv.height;
+    if (scratch.width !== w || scratch.height !== h) { scratch.width = w; scratch.height = h; }
+    sx.drawImage(cv as any, 0, 0);
+    const y0 = Math.max(0, Math.round((st.y - st.size * 0.6) * h)), y1 = Math.min(h, Math.round((st.y + st.size * 0.6) * h));
+    if (y1 <= y0) return;
+    const d = sx.getImageData(0, y0, w, y1 - y0).data;
+    const col = new Uint16Array(w);
+    let ink = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      const r = d[i], g = d[i + 1], b = d[i + 2];
+      if (Math.abs(r - key[0]) + Math.abs(g - key[1]) + Math.abs(b - key[2]) < 60 && r * 0.3 + g * 0.59 + b * 0.11 > kl * 0.8) { col[(i >> 2) % w]++; ink++; }
+    }
+    if (ink < 6) return;
+    // grupos de colunas com tinta (espaço entre palavras < 5% da largura); fica o grupo no lugar da letra
+    const gs: [number, number][] = [];
+    let s = -1, last = -1;
+    for (let x = 0; x < w; x++) if (col[x] >= 2) { if (s < 0 || x - last > w * 0.05) { if (s >= 0) gs.push([s, last]); s = x; } last = x; }
+    if (s >= 0) gs.push([s, last]);
+    const cx = st.x * w;
+    const g = gs.find(([a, b]) => a <= cx + w * 0.06 && b >= cx - w * 0.06);
+    if (g) { const f = Math.round(t * FPS); wid[f] = (g[1] - g[0] + 1) / w; prof[f] = col.slice(g[0], g[1] + 1); }
+  });
+  // mesma letra? perfil de tinta coluna a coluna, alinhado pela esquerda (a letra crescendo mantém o começo)
+  const same = (p: Uint16Array | undefined, q: Uint16Array | undefined, th = 0.3) => corr(p, q) > th;
+  const corr = (p: Uint16Array | undefined, q: Uint16Array | undefined) => {
+    if (!p || !q) return 1;
+    const m = Math.min(p.length, q.length);
+    if (m < 6) return 1;
+    // perfil suavizado (3 colunas) e deslocado até 3 colunas: a borda da letra varia um pouco de quadro a quadro
+    const sm = (a: Uint16Array) => Array.from(a, (_, i) => (a[i - 1] ?? a[i]) + a[i] * 2 + (a[i + 1] ?? a[i]));
+    const P = sm(p), Q = sm(q);
+    let bestC = -1;
+    for (let sh = -3; sh <= 3; sh++) {
+      let sp = 0, sq = 0, k = 0;
+      for (let i = 0; i < m; i++) { const j = i + sh; if (j < 0 || j >= Q.length) continue; sp += P[i]; sq += Q[j]; k++; }
+      if (k < 6) continue;
+      sp /= k; sq /= k;
+      let c = 0, vp = 0, vq = 0;
+      for (let i = 0; i < m; i++) { const j = i + sh; if (j < 0 || j >= Q.length) continue; const x = P[i] - sp, y = Q[j] - sq; c += x * y; vp += x * x; vq += y * y; }
+      if (!vp || !vq) return 1;
+      bestC = Math.max(bestC, c / Math.sqrt(vp * vq));
+    }
+    return bestC;
+  };
+  // etapas: largura parada. Um quadro diferente sozinho não muda nada; dois seguidos começam outra etapa
+  const tol = 0.016;
+  const med = (a: number[]) => [...a].sort((p, q) => p - q)[a.length >> 1];
+  type Seg = { a: number; b: number; w: number };
+  let segs: Seg[] = [];
+  let cur: number[] = [], a0 = 0, lastOn = -1, ref0: Uint16Array | undefined;
+  const flush = () => { if (cur.length) segs.push({ a: a0, b: lastOn, w: med(cur) }); cur = []; };
+  const start = (f: number) => { a0 = f; cur = [wid[f]]; lastOn = f; ref0 = prof[f]; };
+  for (let f = 0; f < n; f++) {
+    const w = wid[f], on = w > 0.008;
+    if (!cur.length) { if (on) start(f); continue; }
+    if (!on) { if (f + 1 >= n || wid[f + 1] <= 0.008) flush(); continue; }
+    const m = med(cur);
+    const next = f + 1 < n ? wid[f + 1] : 0;
+    // outra palavra com a mesma largura ("on" → "his"): o perfil da tinta muda
+    if (Math.abs(w - m) <= tol && !same(ref0, prof[f], 0.55) && f + 1 < n && Math.abs(next - w) <= tol && !same(ref0, prof[f + 1], 0.55) && !same(ref0, prof[Math.min(n - 1, f + 2)], 0.55)) { flush(); start(f); continue; }
+    if (Math.abs(w - m) <= tol) { cur.push(w); lastOn = f; continue; }
+    if (f + 1 < n && Math.abs(next - m) > tol && Math.abs(next - w) <= tol * 1.5) { flush(); start(f); }
+  }
+  flush();
+  // pedacinho (≤ 4 quadros) entre duas partes iguais é fundo passando: junta
+  const tidy = () => {
+    for (let i = 1; i + 1 < segs.length; i++) {
+      const p = segs[i - 1], q = segs[i], r = segs[i + 1];
+      if (q.b - q.a + 1 <= 5 && q.a - p.b <= 4 && r.a - q.b <= 4 && Math.abs(p.w - r.w) <= tol) { p.b = r.b; segs.splice(i, 2); i--; }
+    }
+    segs = segs.filter((q) => q.b - q.a + 1 >= 3);
+    // vizinhos com a mesma largura e a mesma letra (sobrou depois de tirar o pedacinho): uma etapa só
+    for (let i = 1; i < segs.length; i++) {
+      const p = segs[i - 1], q = segs[i];
+      if (q.a - p.b <= 5 && Math.abs(p.w - q.w) <= tol && same(prof[(p.a + p.b) >> 1], prof[(q.a + q.b) >> 1])) { p.b = q.b; segs.splice(i, 1); i--; }
+    }
+  };
+  tidy();
+  // frases: etapas seguidas que só crescem
+  const group = (ss: (Seg & { cut?: boolean })[]) => {
+    const out: Seg[][] = [];
+    for (const q of ss) {
+      const ph = out[out.length - 1], p = ph?.[ph.length - 1];
+      if (p && !q.cut && q.a - p.b <= 3 && q.w >= p.w - tol * 1.5) ph.push(q); else out.push([q]);
+    }
+    return out;
+  };
+  let phrases = group(segs);
+  if (phrases.length < 2) return items;
+  // leituras: o meio de cada etapa, 4 pontos da etapa mais completa de cada frase (o texto da frase) e 20%/80%
+  // das etapas longas (outra palavra com a mesma largura, "on" → "his"). Lidas na hora, sem guardar o quadro
+  const at = (f: number) => +(f / FPS).toFixed(4);
+  const midOf = (q: Seg) => at(Math.round((q.a + q.b) / 2));
+  const want = new Set<number>();
+  for (const ph of phrases) {
+    for (const q of ph) {
+      want.add(midOf(q));
+      if (q.b - q.a >= 12) { want.add(at(Math.round(q.a + (q.b - q.a) * 0.2))); want.add(at(Math.round(q.a + (q.b - q.a) * 0.8))); }
+    }
+    const L = ph[ph.length - 1], len = L.b - L.a;
+    for (const p of [0.1, 0.25, 0.75, 0.9]) want.add(at(Math.round(L.a + len * p)));
+  }
+  const cache = new Map<string, { text: string; conf: number } | null>();
+  const shot = document.createElement('canvas'); shot.width = W; shot.height = H;
+  const shx = shot.getContext('2d', { willReadFrequently: true })!;
+  const fill = async (ts: Iterable<number>) => {
+    const miss = [...new Set(ts)].filter((t) => !cache.has(t.toFixed(4))).sort((p, q) => p - q);
+    if (!miss.length) return;
+    await framesAt(blob, miss, W, async (t, cv) => {
+      shx.drawImage(cv as any, 0, 0, W, H);
+      cache.set(t.toFixed(4), await read(shot, st));
+    });
+  };
+  await fill(want);
+  const readAt = async (t: number) => cache.get(t.toFixed(4)) ?? null;
+  (globalThis as any).__edyxLyricReads = cache;
+  const valid0 = (s: string) => /^[\p{L}\p{N}'’ ,.!?-]+$/u.test(s) && realWords(s, 2) >= 1;
+  // etapa longa com duas leituras diferentes que não são uma o começo da outra: são duas palavras. O corte é o
+  // quadro em que o perfil da tinta passa a parecer mais com o da 2ª
+  const split: (Seg & { cut?: boolean })[] = [];
+  for (const q of segs) {
+    if (q.b - q.a < 12) { split.push(q); continue; }
+    const fa = Math.round(q.a + (q.b - q.a) * 0.2), fb = Math.round(q.a + (q.b - q.a) * 0.8);
+    const ra = await readAt(at(fa)), rb = await readAt(at(fb));
+    const xa = ra && ra.conf >= 60 && valid0(ra.text) ? norm(ra.text) : '', xb = rb && rb.conf >= 60 && valid0(rb.text) ? norm(rb.text) : '';
+    if (!xa || !xb || similar(xa, xb) >= 0.5) { split.push(q); continue; }
+    let fc = -1;
+    for (let f = fa + 1; f <= fb; f++) if (corr(prof[f], prof[fb]) > corr(prof[f], prof[fa]) && corr(prof[f + 1], prof[fb]) > corr(prof[f + 1], prof[fa])) { fc = f; break; }
+    if (fc < 0) { split.push(q); continue; }
+    split.push({ a: q.a, b: fc - 1, w: q.w }, { a: fc, b: q.b, w: q.w, cut: true });
+  }
+  segs = split;
+  phrases = group(split);
+  // as etapas novas (depois de separar) também são lidas
+  const more: number[] = [];
+  for (const ph of phrases) {
+    for (const q of ph) more.push(midOf(q));
+    const L = ph[ph.length - 1], len = L.b - L.a;
+    for (const p of [0.1, 0.25, 0.75, 0.9]) more.push(at(Math.round(L.a + len * p)));
+  }
+  await fill(more);
+  (globalThis as any).__edyxLyricSegs = phrases.map((ph) => ph.map((q) => [q.a, q.b, +q.w.toFixed(3)]));
+  // o edit corta a palavra com hífen ("all rea-")? basta uma etapa lida assim
+  const segReads = await Promise.all(phrases.flat().map((q) => readAt(midOf(q))));
+  const hyphen = segReads.some((g) => g && g.conf >= 60 && /\p{L}-$/u.test(g.text.trim()));
+  const mc = document.createElement('canvas').getContext('2d')!;
+  await document.fonts.load(`${st.weight} 100px "${st.font}"`).catch(() => undefined);
+  mc.font = `${st.weight} 100px "${st.font}", sans-serif`;
+  const width = (s: string) => { const m = mc.measureText(s); return m.actualBoundingBoxLeft + m.actualBoundingBoxRight; };
+  const valid = (s: string) => /^[\p{L}\p{N}'’ ,.!?-]+$/u.test(s) && realWords(s, 2) >= 1;
+  const span = (it: TextItem, a: number, b: number) => Math.max(0, Math.min(it.end, b) - Math.max(it.start, a));
+  const rebuilt: { a: number; b: number }[] = [];
+  const made: TextItem[] = [];
+  // texto de cada frase: a leitura de antes (várias leituras) se é boa; a nova se a antiga é ruim ou se ela
+  // completa a antiga com palavra de verdade (não com uma letra solta do fundo)
+  type Pick = { F: string; alts: { text: string; conf: number }[]; old?: TextItem; review?: string };
+  const picks: (Pick | null)[] = [];
+  for (const ph of phrases) {
+    const L = ph[ph.length - 1], la = L.a / FPS, tb = (L.b + 1) / FPS, lenL = L.b - L.a;
+    const old = ly.filter((it) => span(it, la, tb) > 0).sort((p, q) => span(q, la, tb) - span(p, la, tb))[0];
+    const all = (await Promise.all([0.1, 0.25, 0.5, 0.75, 0.9].map((p) => readAt(p === 0.5 ? midOf(L) : at(Math.round(L.a + lenL * p))))))
+      .filter((g): g is { text: string; conf: number } => !!g && valid(g.text.replace(/-$/, '').trim()))
+      .map((g) => ({ text: g.text.replace(/-$/, '').trim(), conf: g.conf }));
+    const reads = all.filter((g) => g.conf >= 75);
+    const best = reads.length ? reads.reduce((p, q) => (q.conf * Math.min(norm(q.text).length, 40) > p.conf * Math.min(norm(p.text).length, 40) ? q : p)) : null;
+    let F = old?.content.replace(/-$/, '').trim() ?? '';
+    const oldOk = !!F && valid(F) && (confOf.get(old!.id) ?? 0) >= 70;
+    const bt = best?.text ?? '';
+    const extra = norm(F) && norm(bt).startsWith(norm(F)) ? bt.slice(cutLen(bt, norm(F).length)) : '';
+    if (best && (!oldOk || realWords(extra, 3) >= 1)) F = bt;
+    else if (!best && !(F && valid(F))) { picks.push(null); continue; }
+    const alts = [...all];
+    if (old && valid(clean(old.content.replace(/[^\p{L}\p{N}'’ ,.!?-]+/gu, ' ')))) alts.push({ text: clean(old.content.replace(/[^\p{L}\p{N}'’ ,.!?-]+/gu, ' ')), conf: confOf.get(old.id) ?? 50 });
+    picks.push(F ? { F, alts, old } : null);
+  }
+  // largura conferida: a frase escrita na fonte tem que ter a largura medida da tinta (proporção típica do edit).
+  // Frase curta demais ("his" onde está "his arm") → outra leitura com a largura certa
+  const ratio = (s: string, q: Seg) => width(s) / q.w;
+  const typical = med(phrases.map((ph, k) => (picks[k] ? ratio(picks[k]!.F, ph[ph.length - 1]) : NaN)).filter((x) => x > 0));
+  phrases.forEach((ph, k) => {
+    const p = picks[k], L = ph[ph.length - 1];
+    if (!p || !typical) return;
+    const off = (s: string) => Math.abs(ratio(s, L) / typical - 1);
+    if (off(p.F) <= 0.22) return;
+    const fit = p.alts.filter((g) => g.conf >= 55 && off(g.text) <= 0.22).sort((x, y) => y.conf - x.conf)[0];
+    if (fit) p.F = fit.text; else p.review = 'leitura incerta';
+  });
+  for (let k = 0; k < phrases.length; k++) {
+    const ph = phrases[k], L = ph[ph.length - 1];
+    const ta = ph[0].a / FPS, tb = (L.b + 1) / FPS;
+    const pk = picks[k];
+    if (!pk) continue;
+    const F = pk.F, old = pk.old;
+    const wF = width(F);
+    const Fn = norm(F);
+    const cutAt = (nl: number) => { let c = 0, i = 0; for (; i < F.length && c < nl; i++) if (norm(F[i])) c++; return i; };
+    let lastI = 0;
+    const stages: { seg: Seg; text: string }[] = [];
+    for (let j = 0; j < ph.length; j++) {
+      const q = ph[j];
+      let text = F, iBest = F.length;
+      // a leitura da etapa, quando é o começo da frase (aceita 1 letra errada) e a largura confirma
+      let byRead = false;
+      // largura da frase inteira: é ela (fundo passando atrapalhou)
+      if (j < ph.length - 1 && q.w >= L.w - tol) { lastI = F.length; const prev = stages[stages.length - 1]; if (prev && prev.text === F) prev.seg = { ...prev.seg, b: q.b }; else stages.push({ seg: q, text: F }); continue; }
+      if (j < ph.length - 1) {
+        const g = await readAt(midOf(q));
+        const x = g && g.conf >= 50 ? g.text.trim() : '';
+        const nx = norm(x);
+        let nl = 0;
+        if (nx && Fn.startsWith(nx)) nl = nx.length;
+        else if (nx.length >= 3) for (const Ln of [nx.length, nx.length + 1, nx.length - 1]) if (Ln > 0 && Ln < Fn.length && similar(nx, Fn.slice(0, Ln)) >= 0.75) { nl = Ln; break; }
+        if (nl === Fn.length && g && g.conf >= 70 && q.w < L.w - tol) {
+          // a etapa já tem a frase lida inteira, mas é mais estreita que a última: a frase tem mais palavra que a
+          // leitura não pegou. A etapa fica como foi lida
+          text = x.replace(/-$/, ''); iBest = F.length; byRead = true;
+        } else if (nl > 0 && nl < Fn.length) {
+          const i = cutAt(nl);
+          // hífen: quando corta a palavra, a largura diz se ele está lá
+          const t0 = F.slice(0, i).trim(), r = q.w / L.w;
+          const tx = hyphen && norm(F[i] ?? '') && norm(F[i - 1] ?? '') ? t0 + '-' : t0;
+          if (i >= lastI && wF > 0 && Math.abs(width(tx) / wF - r) < 0.15) { text = tx; iBest = i; byRead = true; }
+        } else if (j === 0 && g && g.conf >= 60 && valid(x) && similar(x, F.slice(0, x.length)) < 0.5 && Math.abs(ratio(x, q) / typical - 1) <= 0.3) {
+          // outra palavra antes da frase ("on" antes de "his arm"), com a largura certa: fica como foi lida
+          text = x; iBest = lastI; byRead = true;
+        }
+      }
+      if (!byRead && j < ph.length - 1 && wF > 0) {
+        const r = q.w / L.w;
+        let best = Infinity;
+        for (let i = Math.max(1, lastI); i < F.length; i++) {
+          if (!norm(F[i - 1])) continue;
+          const midWord = !!norm(F[i]);
+          for (const tx of [midWord && hyphen ? F.slice(0, i) + '-' : F.slice(0, i)]) {
+            const e = Math.abs(width(tx) / wF - r);
+            if (e < best) { best = e; text = tx; iBest = i; }
+          }
+        }
+      }
+      lastI = iBest;
+      const prev = stages[stages.length - 1];
+      if (prev && prev.text === text) prev.seg = { ...prev.seg, b: q.b };
+      else stages.push({ seg: q, text });
+    }
+    const style = { ...(old?.style ?? st) };
+    stages.forEach((s, j) => {
+      const end = j + 1 < stages.length ? stages[j + 1].seg.a / FPS : tb;
+      const prev = made[made.length - 1];
+      // a mesma frase de novo logo em seguida (fundo atrapalhou a medida): continua a mesma
+      if (prev && prev.content === s.text && s.seg.a / FPS - prev.end < 0.15) { prev.end = +end.toFixed(3); return; }
+      made.push({ id: uid(), start: +(s.seg.a / FPS).toFixed(3), end: +end.toFixed(3), content: s.text, anim: 'none', fromReference: true, style, review: pk.review });
+    });
+    rebuilt.push({ a: ta, b: tb });
+  }
+  if (!made.length) return items;
+  const keep = items.filter((it) => !lyricIds.has(it.id) || !rebuilt.some((r) => span(it, r.a, r.b) > 0.3 * (it.end - it.start)));
+  return [...keep, ...made].sort((p, q) => p.start - q.start);
+}
+
+/** Posição na frase depois de 
+ letras/números. */
+function cutLen(s: string, n: number) { let c = 0, i = 0; for (; i < s.length && c < n; i++) if (norm(s[i])) c++; return i; }
 
 /** Limpa erros comuns de leitura: barra no lugar de "I", pontos soltos, espaços. */
 function clean(t: string) {

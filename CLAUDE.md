@@ -236,6 +236,16 @@ Web app (PWA no futuro) em português do Brasil, com público global. Fluxo:
   referência sem slowed nele, custa +4 (era o que deixava corte lento). `keepMainOnly` (depois do alinhamento)
   decodifica 2 quadros de cada trecho e confere o rosto; trecho sem ele ou com outra pessoa dos vídeos vai pra `bad`
   e as cenas são escolhidas de novo (até 3x).
+- Letra quadro a quadro (`lyricByFrame` em text.ts, depois do OCR): largura da tinta da cor da letra na faixa
+  dela em todo quadro (480 px, 30 qps). Largura parada = etapa; encolheu/sumiu = frase nova; pedacinho ≤ 5 quadros
+  entre larguras iguais = fundo. Etapa longa com 2 leituras diferentes ("on" → "his", mesma largura) é cortada
+  onde o perfil de tinta muda. Leituras feitas na hora (sem guardar quadro). Texto da frase: leitura antiga boa
+  fica; a nova entra se a antiga é ruim ou se completa com palavra; largura conferida com a proporção típica do
+  edit. Etapa = começo da frase lido (ou pela largura); hífen se o edit usa ("all rea-"). Tempo no quadro exato.
+- Cadência da referência: medir quadros repetidos com `framesAt` em t = k/30 dá repetição falsa (arredonda);
+  use `scanFile` (todos os quadros) ou t = (k+0,5)/fps. Slowed liso (interpolado) de outra série não dá pra medir
+  a velocidade; "slowed" na descrição (`readBrief`) vale antes do `distribute` (StartScreen e applyBrief).
+- `recipe.badWins`: trechos recusados pelo `keepMainOnly`; todo `distribute` sem `bad` usa eles.
 - Rosto: caixa ≥ 80% da altura do quadro é engano (imagem borrada). `castRule.solo` (edit de um ator só): cena
   sem ninguém custa +0,6 em corte sem rosto achado; 2ª pessoa da referência só se aparece junto com a 1ª ou rosto
   > 0,75 de distância.

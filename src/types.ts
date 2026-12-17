@@ -151,6 +151,8 @@ export type Recipe = {
   colorGrade: ColorGrade;
   /** a referência é de outra série (os planos não estão nos vídeos): elenco é trocado (casal → casal), nunca "mesma pessoa" */
   otherShow?: boolean;
+  /** trechos de cena recusados (`cena@trecho`: sem o personagem principal), nunca escolhidos de novo */
+  badWins?: string[];
   aspect: Aspect;
   slots: Slot[];
   overlays: OverlayItem[];
