@@ -118,15 +118,16 @@ export type FaceHit = { d: number[]; size: number; x: number; y: number; crop: s
  * Todos os rostos de um quadro, com descritor (pra saber quem é). Cena escura (carro à noite, contraluz):
  * se não achar nada, tenta de novo com o quadro clareado.
  */
-export async function facesIn(img: HTMLImageElement | HTMLCanvasElement): Promise<FaceHit[]> {
+export async function facesIn(img: HTMLImageElement | HTMLCanvasElement, minConfidence = 0.4): Promise<FaceHit[]> {
   await loadFaceModels();
   const w = (img as HTMLImageElement).naturalWidth || img.width;
   const h = (img as HTMLImageElement).naturalHeight || img.height;
-  const opts = new api.SsdMobilenetv1Options({ minConfidence: 0.4, maxResults: 5 });
+  const opts = new api.SsdMobilenetv1Options({ minConfidence, maxResults: 5 });
   const read = async (src: HTMLImageElement | HTMLCanvasElement) => {
     const found = await api.detectAllFaces(src, opts).withFaceLandmarks().withFaceDescriptors();
     return found
-      .filter((f: any) => f.detection.box.height / h > 0.05)
+      // caixa quase do tamanho do quadro é engano (imagem borrada), não rosto
+      .filter((f: any) => f.detection.box.height / h > 0.05 && f.detection.box.height / h < 0.8)
       .map((f: any) => {
         const b = f.detection.box;
         return { d: Array.from(f.descriptor as Float32Array, (v) => +v.toFixed(4)), size: b.height / h, x: (b.x + b.width / 2) / w, y: (b.y + b.height / 2) / h, crop: cropFace(src as any, b) } as FaceHit;

@@ -361,6 +361,8 @@ export function castRule(recipe: Pick<Recipe, 'people' | 'cast' | 'otherShow'> &
   const allowed = new Set(chosen ?? (inBoth.length ? inBoth.map((p) => p.id) : []));
   // personagem da referência que não está nos vídeos → o principal dos vídeos
   const stand = new Map<number, number>();
+  // edit de uma pessoa só (fã-edit de um ator): quase todo corte mostra ele, mesmo quando o rosto não é achado
+  let solo = false;
   if (!chosen && !inBoth.length) {
     // elenco de outra série: os principais da referência (quem aparece bastante; até 3) viram os principais dos
     // vídeos, na mesma ordem (casal → casal). Quem aparece pouco nos vídeos (figurante) fica de fora.
@@ -372,7 +374,8 @@ export function castRule(recipe: Pick<Recipe, 'people' | 'cast' | 'otherShow'> &
     // ruiva e o de bigode dos vídeos faziam o papel do mesmo rapaz)
     const together = (a: number, b: number) => (recipe.slots ?? []).some((s) => s.refFeat?.people?.includes(a) && s.refFeat.people.includes(b));
     const lead1 = refMain[0];
-    const other = (p: CastMember) => !lead1 || together(p.id, lead1.id) || faceDistance(p.d, lead1.d) > 0.62;
+    // (rosto borrado/de lado dá descritor longe até do mesmo rosto: só "bem diferente" com > 0,75)
+    const other = (p: CastMember) => !lead1 || together(p.id, lead1.id) || faceDistance(p.d, lead1.d) > 0.75;
     const refLeads = refMain.filter((p, i) => i === 0 || (p.inRef >= Math.max(3, topRef * 0.35) && other(p))).slice(0, 3);
     const vidMain = people.filter((p) => p.inScenes).sort((a, b) => b.inScenes - a.inScenes);
     const topVid = vidMain[0]?.inScenes ?? 0;
@@ -387,6 +390,7 @@ export function castRule(recipe: Pick<Recipe, 'people' | 'cast' | 'otherShow'> &
       taken.add(to.id); allowed.add(to.id); stand.set(p.id, to.id);
     }
     if (!allowed.size && vidLeads[0]) allowed.add(vidLeads[0].id);
+    solo = refLeads.length === 1;
     // o resto da referência (pedaços do rosto dos principais): o papel de quem tem o rosto mais parecido
     for (const p of refMain) {
       if (stand.has(p.id)) continue;
@@ -403,7 +407,7 @@ export function castRule(recipe: Pick<Recipe, 'people' | 'cast' | 'otherShow'> &
   // de costas) prefere ele, como no edit de verdade
   const top = people.filter((p) => p.inRef).sort((a, b) => b.inRef - a.inRef)[0];
   const main = top ? (stand.get(top.id) ?? (allowed.has(top.id) ? top.id : undefined)) : undefined;
-  return { allowed, stand, main };
+  return { allowed, stand, main, solo };
 }
 
 /** Custo extra de pessoas: cena com quem não pode aparecer, ou sem quem o corte da referência mostra. */
@@ -416,5 +420,8 @@ function castCost(rule: ReturnType<typeof castRule>, r: ShotFeatures, s: ShotFea
   for (const id of want) if (!has.includes(id)) c += 1.6;  // falta quem está no corte
   // corte sem ninguém reconhecido: cena com outra pessoa que não o principal custa um pouco
   if (!want.length && rule.main !== undefined && has.some((id) => id !== rule.main)) c += 0.8;
+  // edit de uma pessoa só: rosto do ator de lado/borrado não é achado, mas ele está lá. Cena sem ninguém (mãos,
+  // tapete, pés) custa um pouco, pra ficar com as cenas do principal
+  if (rule.solo && !want.length && rule.main !== undefined && !has.includes(rule.main)) c += 0.6;
   return c;
 }

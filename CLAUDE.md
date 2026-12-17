@@ -222,6 +222,15 @@ Web app (PWA no futuro) em português do Brasil, com público global. Fluxo:
   confiante. Brilho (glow) = pixels da mesma cor mais escuros em volta → `shadow`. Fonte padrão Arimo (= Arial).
   Leituras da mesma frase não são emendadas (fica a mais confiante); leitura parecida logo depois de uma frase
   (letra sumindo) é a mesma frase. Fonte, peso, cor, brilho e tamanho iguais pra todas as letras com o jeito do edit.
+  Com a cor da letra, `findTextBoxes` também usa a borda da cor (letra amarela em fundo claro). 4ª leitura `thin`:
+  traço fino mais claro que a volta (abertura morfológica), `clearEdges` tira o que encosta em cima/embaixo e
+  `keepLetters` deixa só a linha de letras. 2ª passada: lê a faixa inteira da letra (y mediano das leituras) em todo
+  quadro e troca a leitura se for tão boa ou mais completa. Etapas da letra crescendo: frase final = a mais
+  completa do fim; cada leitura vira o começo dela (aceita 1 letra errada) e leva a mesma escrita da final.
+  Leitura que é só o fim da frase de antes (`fuzzyIn`) é ela ainda. OCR ~52 s (antes 31 s).
+- Rosto: caixa ≥ 80% da altura do quadro é engano (imagem borrada). `castRule.solo` (edit de um ator só): cena
+  sem ninguém custa +0,6 em corte sem rosto achado; 2ª pessoa da referência só se aparece junto com a 1ª ou rosto
+  > 0,75 de distância.
 
 ## Projetos e celular
 - Projetos salvos sozinhos (src/projects.ts): edit no IndexedDB ('edyx' → projects), vídeos no OPFS

@@ -27,6 +27,15 @@ function similar(a: string, b: string) {
   return 1 - d[m][n] / Math.max(m, n);
 }
 
+/** Quanto `a` parece um pedaço de `b` (melhor semelhança com um trecho de `b` do mesmo tamanho; 0 se `a` é maior). */
+function fuzzyIn(a: string, b: string) {
+  const x = norm(a), y = norm(b);
+  if (x.length < 3 || x.length >= y.length) return 0;
+  let best = 0;
+  for (let L = x.length - 1; L <= x.length + 1; L++) for (let i = 0; i + L <= y.length; i++) best = Math.max(best, similar(x, y.slice(i, i + L)));
+  return best;
+}
+
 /** Cor da letra, se tem contorno escuro e se a letra é grossa: olhando os pixels dentro da caixa do texto. */
 function styleOf(ctx: CanvasRenderingContext2D, b: Box, key: RGB | null = null) {
   const w = Math.max(1, Math.round(b.x1 - b.x0)), h = Math.max(1, Math.round(b.y1 - b.y0));
@@ -82,7 +91,7 @@ function blocks(lines: Line[]) {
  * Acha onde pode ter texto no quadro: letra tem muitas bordas verticais fortes, umas do lado das outras,
  * formando faixas horizontais. Devolve caixas (no tamanho do quadro) pra ler uma por uma.
  */
-function findTextBoxes(src: HTMLCanvasElement): Box[] {
+export function findTextBoxes(src: HTMLCanvasElement, key: RGB | null = null): Box[] {
   const w = 360, h = Math.round((src.height / src.width) * 360);
   const c = document.createElement('canvas');
   c.width = w; c.height = h;
@@ -91,9 +100,13 @@ function findTextBoxes(src: HTMLCanvasElement): Box[] {
   const d = ctx.getImageData(0, 0, w, h).data;
   const L = new Float32Array(w * h);
   for (let i = 0, j = 0; i < d.length; i += 4, j++) L[j] = 0.3 * d[i] + 0.59 * d[i + 1] + 0.11 * d[i + 2];
+  // com a cor da letra conhecida: entrar/sair da cor da letra também é borda (letra amarela em fundo claro,
+  // como chão laranja ou camisa xadrez, quase não tem diferença de brilho)
+  const K = key ? new Uint8Array(w * h) : null;
+  if (K) for (let i = 0, j = 0; i < d.length; i += 4, j++) K[j] = cdist([d[i], d[i + 1], d[i + 2]], key!) < 60 ? 1 : 0;
   // bordas verticais fortes
   const edge = new Uint8Array(w * h);
-  for (let y = 0; y < h; y++) for (let x = 1; x < w - 1; x++) { const i = y * w + x; if (Math.abs(L[i + 1] - L[i - 1]) > 70) edge[i] = 1; }
+  for (let y = 0; y < h; y++) for (let x = 1; x < w - 1; x++) { const i = y * w + x; if (Math.abs(L[i + 1] - L[i - 1]) > 70 || (K && K[i + 1] !== K[i - 1])) edge[i] = 1; }
   // muitas bordas numa janela de 13 px na mesma linha = traço de letra
   const cand = new Uint8Array(w * h);
   for (let y = 0; y < h; y++) {
@@ -201,7 +214,7 @@ export function keyColor(frames: HTMLCanvasElement[]): RGB | null {
  * (tira o fundo e o contorno, que confundem a leitura em vídeo movimentado). Com a cor da letra conhecida
  * (`key`), separa por ela; senão, pelos pixels mais claros.
  */
-function crops(frame: CanvasRenderingContext2D, b: Box, key: RGB | null = null) {
+export function crops(frame: CanvasRenderingContext2D, b: Box, key: RGB | null = null) {
   const w = Math.max(1, Math.round(b.x1 - b.x0)), h = Math.max(1, Math.round(b.y1 - b.y0));
   const sc = Math.max(1, Math.min(4, 90 / h));
   const M = 12;
@@ -232,6 +245,8 @@ function crops(frame: CanvasRenderingContext2D, b: Box, key: RGB | null = null) 
       const kimg = new ImageData(new Uint8ClampedArray(d), img.width, img.height);
       const kd = kimg.data;
       for (let i = 0; i < kd.length; i += 4) { const v = cdist([kd[i], kd[i + 1], kd[i + 2]], key) < 80 ? 0 : 255; kd[i] = kd[i + 1] = kd[i + 2] = v; kd[i + 3] = 255; }
+      clearEdges(kd, img.width, img.height);
+      keepLetters(kd, img.width, img.height);
       km.x.putImageData(kimg, M, M);
       keyMask = km.c;
     }
@@ -241,8 +256,116 @@ function crops(frame: CanvasRenderingContext2D, b: Box, key: RGB | null = null) 
     const v = dist < 95 ? 0 : 255;
     d[i] = d[i + 1] = d[i + 2] = v; d[i + 3] = 255;
   }
+  clearEdges(d, img.width, img.height);
   mask.x.putImageData(img, M, M);
-  return { plain: plain.c, mask: mask.c, keyMask, toFrame: (bb: Box): Box => ({ x0: b.x0 + (bb.x0 - M) / sc, y0: b.y0 + (bb.y0 - M) / sc, x1: b.x0 + (bb.x1 - M) / sc, y1: b.y0 + (bb.y1 - M) / sc }) };
+  // 4ª versão: traço fino e mais claro que a volta (letra de qualquer cor, até com o miolo branco pelo brilho);
+  // área clara larga (camisa branca, céu) não é traço e fica de fora
+  const thin = make();
+  {
+    const src = thin.x; // reaproveita o canvas: desenha o pedaço e lê
+    src.drawImage(frame.canvas, b.x0, b.y0, w, h, M, M, w * sc, h * sc);
+    const ti = src.getImageData(M, M, img.width, img.height);
+    const td = ti.data, TW = img.width, TH = img.height, N = TW * TH;
+    const Lm = new Float32Array(N);
+    for (let i = 0, j = 0; j < N; i += 4, j++) Lm[j] = 0.3 * td[i] + 0.59 * td[i + 1] + 0.11 * td[i + 2];
+    const r = Math.max(3, Math.round(TH * 0.06) + 1);
+    const pass = (a: Float32Array, horiz: boolean, mx: boolean) => {
+      const o = new Float32Array(N);
+      for (let y = 0; y < TH; y++) for (let x = 0; x < TW; x++) {
+        let v = mx ? -1 : 999;
+        for (let k = -r; k <= r; k++) {
+          const xx = horiz ? x + k : x, yy = horiz ? y : y + k;
+          if (xx < 0 || yy < 0 || xx >= TW || yy >= TH) continue;
+          const q = a[yy * TW + xx];
+          v = mx ? Math.max(v, q) : Math.min(v, q);
+        }
+        o[y * TW + x] = v;
+      }
+      return o;
+    };
+    // abertura (tira o que é mais fino que o raio) → o que sobra da imagem menos ela = traço fino claro
+    const open = pass(pass(pass(pass(Lm, true, false), false, false), true, true), false, true);
+    for (let i = 0, j = 0; j < N; i += 4, j++) { const v = Lm[j] - open[j] > 35 && Lm[j] > 110 ? 0 : 255; td[i] = td[i + 1] = td[i + 2] = v; td[i + 3] = 255; }
+    clearEdges(td, TW, TH);
+    keepLetters(td, TW, TH);
+    src.fillStyle = '#fff'; src.fillRect(0, 0, W2, H2);
+    src.putImageData(ti, M, M);
+  }
+  return { plain: plain.c, mask: mask.c, keyMask, thin: thin.c, toFrame: (bb: Box): Box => ({ x0: b.x0 + (bb.x0 - M) / sc, y0: b.y0 + (bb.y0 - M) / sc, x1: b.x0 + (bb.x1 - M) / sc, y1: b.y0 + (bb.y1 - M) / sc }) };
+}
+
+/**
+ * Tira da máscara (preto = letra) o que encosta em cima ou embaixo da área: a área tem folga em volta da letra,
+ * então mancha que chega na borda é fundo da mesma cor (chão, parede, cabelo), não letra.
+ */
+function clearEdges(d: Uint8ClampedArray, w: number, h: number) {
+  const stack: number[] = [];
+  for (let x = 0; x < w; x++) for (const y of [0, h - 1]) if (d[(y * w + x) * 4] === 0) stack.push(y * w + x);
+  while (stack.length) {
+    const p = stack.pop()!;
+    if (d[p * 4] !== 0) continue;
+    d[p * 4] = d[p * 4 + 1] = d[p * 4 + 2] = 255;
+    const x = p % w;
+    if (x > 0) stack.push(p - 1);
+    if (x < w - 1) stack.push(p + 1);
+    if (p >= w) stack.push(p - w);
+    if (p + w < w * h) stack.push(p + w);
+  }
+}
+
+/**
+ * Na máscara (preto = letra) fica só a linha de letras: pedaços com a altura das letras (a mais comum), mais os
+ * pontinhos em cima deles (pingo do i), e só o grupo principal (pedaços separados por espaço grande são sujeira).
+ */
+function keepLetters(d: Uint8ClampedArray, w: number, h: number) {
+  const lab = new Int32Array(w * h).fill(-1);
+  type C = { x0: number; x1: number; y0: number; y1: number; n: number; px: number[] };
+  const comps: C[] = [];
+  const st: number[] = [];
+  for (let i = 0; i < w * h; i++) {
+    if (d[i * 4] !== 0 || lab[i] >= 0) continue;
+    const c: C = { x0: w, x1: 0, y0: h, y1: 0, n: 0, px: [] };
+    lab[i] = comps.length; st.push(i);
+    while (st.length) {
+      const p = st.pop()!, x = p % w, y = (p / w) | 0;
+      c.n++; c.px.push(p);
+      if (x < c.x0) c.x0 = x; if (x > c.x1) c.x1 = x; if (y < c.y0) c.y0 = y; if (y > c.y1) c.y1 = y;
+      for (const q of [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, p - w, p + w]) {
+        if (q < 0 || q >= w * h || lab[q] >= 0 || d[q * 4] !== 0) continue;
+        lab[q] = comps.length; st.push(q);
+      }
+    }
+    comps.push(c);
+  }
+  if (comps.length < 2) return;
+  // altura de letra: mediana das alturas pesada pela tinta (pontinhos de sujeira são muitos, mas têm pouca tinta)
+  const hs = comps.filter((c) => c.n > 15).map((c) => ({ h: c.y1 - c.y0 + 1, n: c.n })).sort((a, b) => a.h - b.h);
+  if (!hs.length) return;
+  const tot = hs.reduce((s, c) => s + c.n, 0);
+  let acc = 0, med = hs[0].h;
+  for (const c of hs) { acc += c.n; if (acc >= tot / 2) { med = c.h; break; } }
+  const isLetter = (c: C) => { const ch = c.y1 - c.y0 + 1; return ch >= med * 0.45 && ch <= med * 1.7 && c.n > 6; };
+  const letters = comps.filter(isLetter).sort((a, b) => a.x0 - b.x0);
+  if (!letters.length) return;
+  // grupos separados por espaço maior que 1,6 letra: fica o grupo com mais letras (sujeira é uma mancha grande
+  // ou poucos pedaços; frase são muitas letras do mesmo tamanho, na mesma linha)
+  const groups: C[][] = [];
+  for (const c of letters) {
+    const g = groups[groups.length - 1];
+    if (g && c.x0 - Math.max(...g.map((q) => q.x1)) < med * 1.6) g.push(c); else groups.push([c]);
+  }
+  const lineScore = (g: C[]) => {
+    const mids = g.map((c) => (c.y0 + c.y1) / 2).sort((a, b) => a - b);
+    const m = mids[Math.floor(mids.length / 2)];
+    return g.filter((c) => Math.abs((c.y0 + c.y1) / 2 - m) < med * 0.35).length; // letras alinhadas
+  };
+  const main = groups.reduce((a, b) => (lineScore(b) > lineScore(a) ? b : a));
+  const keep = new Set<C>(main);
+  const gx0 = Math.min(...main.map((c) => c.x0)), gx1 = Math.max(...main.map((c) => c.x1));
+  const gy0 = Math.min(...main.map((c) => c.y0));
+  // pingo do i / acento: pequeno, logo acima da linha, dentro do grupo
+  for (const c of comps) if (!keep.has(c) && c.x0 >= gx0 && c.x1 <= gx1 && c.y1 <= gy0 + med * 0.4 && c.y0 >= gy0 - med * 0.6) keep.add(c);
+  for (const c of comps) if (!keep.has(c)) for (const p of c.px) d[p * 4] = d[p * 4 + 1] = d[p * 4 + 2] = 255;
 }
 
 export type TextRead = { items: TextItem[]; drafts: TextItem[]; review: number };
@@ -298,6 +421,42 @@ export async function readReferenceTexts(url: string, cuts: number[], onProgress
     key = keyColor(probe);
   } catch { key = null; }
   (globalThis as any).__edyxTextKey = key;
+  // cada pedaço é lido de até 4 jeitos (claros / cinza / traço fino / só a cor da letra); fica a mais confiante
+  const readRegion = async (ctx: CanvasRenderingContext2D, bx: Box, light = false): Promise<Line[]> => {
+    const cr = crops(ctx, bx, key);
+    // `light` (faixa da letra): só traço fino e cor da letra, as duas que leem a faixa inteira sem sujeira
+    const reads = await Promise.all([...(light ? [] : [cr.mask, cr.plain]), cr.thin, ...(cr.keyMask ? [cr.keyMask] : [])].map((im) => scheduler.addJob('recognize', im))) as any[];
+    const score = (r: any) => { const ls: Line[] = r.data.lines ?? []; return ls.length ? ls.reduce((s2, l) => s2 + l.confidence * l.text.trim().length, 0) / Math.max(1, ls.reduce((s2, l) => s2 + l.text.trim().length, 0)) : 0; };
+    let best = reads.reduce((p, q) => (score(q) > score(p) ? q : p));
+    // outra leitura boa que tem a mesma frase e mais (a cor da letra perdeu o "h" de "his", que ficou branco
+    // pelo brilho): fica a mais completa
+    const txt = (r: any) => norm((r.data.lines ?? []).map((l: Line) => l.text).join(' '));
+    for (const r of reads) if (r !== best && score(r) >= 70 && txt(best).length >= 2 && txt(r).length > txt(best).length && txt(r).includes(txt(best))) best = r;
+    return (best.data.lines ?? []).map((l: Line) => ({ ...l, bbox: cr.toFrame(l.bbox) }));
+  };
+  // linhas lidas → blocos de texto do quadro (sem lixo e sem logo de canal no canto)
+  const toSeen = (t: number, ctx: CanvasRenderingContext2D, raw: Line[]): Seen[] => {
+    const lines: Line[] = raw.filter((ln: Line) => {
+      const txt = ln.text.trim();
+      const h = ln.bbox.y1 - ln.bbox.y0, w = ln.bbox.x1 - ln.bbox.x0;
+      const letters = (txt.match(/[\p{L}\p{N}]/gu) ?? []).length;
+      const good = ln.words.some((wd) => wd.confidence > 55 && /[\p{L}\p{N}]{2,}/u.test(wd.text));
+      const corner = w < W * 0.18 && (ln.bbox.y0 < H * 0.1 || ln.bbox.y1 > H * 0.92); // logo de canal
+      return ln.confidence > 55 && good && letters >= 2 && letters / Math.max(1, txt.length) > 0.55 && h > H * 0.018 && !corner;
+    });
+    return blocks(lines).map((grp) => {
+      const box = { x0: Math.min(...grp.map((l) => l.bbox.x0)), y0: Math.min(...grp.map((l) => l.bbox.y0)), x1: Math.max(...grp.map((l) => l.bbox.x1)), y1: Math.max(...grp.map((l) => l.bbox.y1)) };
+      const text = grp.map((l) => l.text.trim().replace(/\s+/g, ' ')).join('\n');
+      const letters = text.replace(/[^\p{L}]/gu, '');
+      const caps = letters ? letters.replace(/[^\p{Lu}]/gu, '').length / letters.length : 0;
+      const hs = grp.map((l) => l.bbox.y1 - l.bbox.y0).sort((a, b) => a - b);
+      const lineH = hs[Math.floor(hs.length / 2)];
+      const widest = grp.reduce((a, l) => (l.bbox.x1 - l.bbox.x0 > a.bbox.x1 - a.bbox.x0 ? l : a), grp[0]);
+      const perChar = (widest.bbox.x1 - widest.bbox.x0) / Math.max(1, widest.text.trim().length);
+      const st = styleOf(ctx, widest.bbox, key);
+      return { t, text, conf: grp.reduce((s, l) => s + l.confidence, 0) / grp.length, box, lineH, caps, condensed: caps > 0.8 && perChar / lineH < 0.5, ...st };
+    });
+  };
   try {
     for (const t of times) {
       await seek(v, t);
@@ -325,37 +484,9 @@ export async function readReferenceTexts(url: string, cuts: number[], onProgress
       const gctx = g.getContext('2d')!;
       gctx.filter = 'grayscale(1) contrast(1.5)';
       gctx.drawImage(c, 0, 0);
-      const regions = findTextBoxes(c);
-      // cada pedaço é lido de dois jeitos (só a cor da letra / cinza); fica a leitura mais confiante
-      const job: Promise<void> = Promise.all(regions.map(async (bx) => {
-        const cr = crops(ctx, bx, key);
-        const reads = await Promise.all([cr.mask, cr.plain, ...(cr.keyMask ? [cr.keyMask] : [])].map((im) => scheduler.addJob('recognize', im))) as any[];
-        const score = (r: any) => { const ls: Line[] = r.data.lines ?? []; return ls.length ? ls.reduce((s2, l) => s2 + l.confidence * l.text.trim().length, 0) / Math.max(1, ls.reduce((s2, l) => s2 + l.text.trim().length, 0)) : 0; };
-        const best = reads.reduce((p, q) => (score(q) > score(p) ? q : p));
-        return (best.data.lines ?? []).map((l: Line) => ({ ...l, bbox: cr.toFrame(l.bbox) }));
-      })).then((rs: Line[][]) => {
-        const raw: Line[] = rs.flat();
-        const lines: Line[] = raw.filter((ln: Line) => {
-          const txt = ln.text.trim();
-          const h = ln.bbox.y1 - ln.bbox.y0, w = ln.bbox.x1 - ln.bbox.x0;
-          const letters = (txt.match(/[\p{L}\p{N}]/gu) ?? []).length;
-          const good = ln.words.some((wd) => wd.confidence > 55 && /[\p{L}\p{N}]{2,}/u.test(wd.text));
-          const corner = w < W * 0.18 && (ln.bbox.y0 < H * 0.1 || ln.bbox.y1 > H * 0.92); // logo de canal
-          return ln.confidence > 55 && good && letters >= 2 && letters / Math.max(1, txt.length) > 0.55 && h > H * 0.018 && !corner;
-        });
-        const found: Seen[] = blocks(lines).map((grp) => {
-          const box = { x0: Math.min(...grp.map((l) => l.bbox.x0)), y0: Math.min(...grp.map((l) => l.bbox.y0)), x1: Math.max(...grp.map((l) => l.bbox.x1)), y1: Math.max(...grp.map((l) => l.bbox.y1)) };
-          const text = grp.map((l) => l.text.trim().replace(/\s+/g, ' ')).join('\n');
-          const letters = text.replace(/[^\p{L}]/gu, '');
-          const caps = letters ? letters.replace(/[^\p{Lu}]/gu, '').length / letters.length : 0;
-          const hs = grp.map((l) => l.bbox.y1 - l.bbox.y0).sort((a, b) => a - b);
-          const lineH = hs[Math.floor(hs.length / 2)];
-          const widest = grp.reduce((a, l) => (l.bbox.x1 - l.bbox.x0 > a.bbox.x1 - a.bbox.x0 ? l : a), grp[0]);
-          const perChar = (widest.bbox.x1 - widest.bbox.x0) / Math.max(1, widest.text.trim().length);
-          const st = styleOf(ctx, widest.bbox, key);
-          return { t, text, conf: grp.reduce((s, l) => s + l.confidence, 0) / grp.length, box, lineH, caps, condensed: caps > 0.8 && perChar / lineH < 0.5, ...st };
-        });
-        byTime.set(t, found);
+      const regions = findTextBoxes(c, key);
+      const job: Promise<void> = Promise.all(regions.map((bx) => readRegion(ctx, bx))).then((rs: Line[][]) => {
+        byTime.set(t, toSeen(t, ctx, rs.flat()));
         onProgress(++done, times.length);
       });
       jobs.add(job);
@@ -364,6 +495,42 @@ export async function readReferenceTexts(url: string, cuts: number[], onProgress
       while (jobs.size >= nWorkers * 2) await Promise.race(jobs);
     }
     await Promise.all(jobs);
+    // 2ª passada (letra colorida de música): a letra fica sempre na mesma faixa. Lê a faixa inteira, de ponta a
+    // ponta, em todo quadro: a área achada pela borda às vezes corta o começo/fim da frase (fundo claro) ou nem
+    // acha a letra (camisa xadrez). Fica a leitura mais confiante/completa
+    if (key) {
+      const lyr = [...byTime.values()].flat().filter((s) => s.conf > 70 && !s.text.includes('\n') && cdist(hexRgb(s.fill), key!) < 80);
+      if (lyr.length >= 4) {
+        const mid = (a: number[]) => a.sort((p, q) => p - q)[Math.floor(a.length / 2)];
+        const cy = mid(lyr.map((s) => (s.box.y0 + s.box.y1) / 2)), lh = mid(lyr.map((s) => s.lineH));
+        const band: Box = { x0: 0, x1: W, y0: Math.max(0, cy - lh * 1.2), y1: Math.min(H, cy + lh * 1.2) };
+        const inBand = (s: Seen) => Math.abs((s.box.y0 + s.box.y1) / 2 - cy) < lh * 0.8;
+        const letters = (s: string) => norm(s).length;
+        for (const t of byTime.keys()) {
+          await seek(v, t);
+          const c = document.createElement('canvas');
+          c.width = W; c.height = H;
+          const ctx = c.getContext('2d', { willReadFrequently: true })!;
+          ctx.drawImage(v, 0, 0, W, H);
+          const job: Promise<void> = readRegion(ctx, band, true).then((ls) => {
+            const got = toSeen(t, ctx, ls).filter((s) => inBand(s) && !s.text.includes('\n') && cdist(hexRgb(s.fill), key!) < 80);
+            if (!got.length) return;
+            const b = got.reduce((p, q) => (q.conf * letters(q.text) > p.conf * letters(p.text) ? q : p));
+            const old = byTime.get(t) ?? [];
+            const here = old.filter(inBand);
+            const best = here.reduce((m, s) => Math.max(m, s.conf), 0);
+            const text = here.map((s) => norm(s.text)).join('');
+            // a faixa vence se lê tão bem quanto, ou lê mais da frase (o que já estava contido nela)
+            if (!here.length || b.conf >= best - 4 || (letters(b.text) > text.length && b.conf > 70 && norm(b.text).includes(text.slice(-3))))
+              byTime.set(t, [...old.filter((s) => !inBand(s)), b]);
+          });
+          jobs.add(job);
+          job.finally(() => jobs.delete(job));
+          while (jobs.size >= nWorkers * 2) await Promise.race(jobs);
+        }
+        await Promise.all(jobs);
+      }
+    }
   } finally {
     await scheduler.terminate();
     v.removeAttribute('src');
@@ -372,6 +539,7 @@ export async function readReferenceTexts(url: string, cuts: number[], onProgress
   for (const [, f] of byTime) seen0.push(...f);
   for (const r of reuse) for (const s of byTime.get(r.from) ?? []) seen0.push({ ...s, t: r.t });
   seen.push(...seen0);
+  (globalThis as any).__edyxTextSeen = seen; // pra conferir a leitura no console
 
   // --- junta as leituras no tempo: o mesmo texto no mesmo lugar em leituras seguidas vira um bloco
   seen.sort((a, b) => a.t - b.t);
@@ -434,15 +602,43 @@ export async function readReferenceTexts(url: string, cuts: number[], onProgress
     const start = Math.max(0, snap(a[0].t - STEP / 2));
     const end = Math.min(duration, snap(a[a.length - 1].t + STEP / 2));
     // letra que vai crescendo palavra por palavra (karaokê): cada etapa vira um texto, no tempo em que aparece
-    let grow = 0;
-    for (let i = 1; i < a.length; i++) { const p0 = norm(a[i - 1].text), p1 = norm(a[i].text); if (p1 === p0 || p1.startsWith(p0)) grow++; }
-    const growing = a.length >= 3 && grow / (a.length - 1) >= 0.7 && norm(a[a.length - 1].text).length > norm(a[0].text).length + 2;
+    // frase final = a leitura mais completa e confiante do fim; cada leitura é uma etapa (começo da frase final)
+    // ou, se não bate com o começo dela, uma leitura errada que fica na etapa de antes
+    const tail = a.slice(Math.floor(a.length * 0.5));
+    const fin = tail.reduce((p, q) => (q.conf * Math.min(norm(q.text).length, 40) > p.conf * Math.min(norm(p.text).length, 40) ? q : p));
+    const F = norm(fin.text);
+    // etapa: começo da frase final (aceita uma letra lida errada: "al reason a" = "all reason a")
+    const stageOf = (s: Seen) => {
+      const x = norm(s.text);
+      if (!x) return null;
+      if (F.startsWith(x)) return x;
+      if (similar(x, F) >= 0.8) return F;
+      if (x.length >= 4 && x.length < F.length) {
+        for (const L of [x.length, x.length + 1, x.length - 1]) if (L < F.length && similar(x, F.slice(0, L)) >= 0.8) return F.slice(0, L);
+      }
+      return null;
+    };
+    const keys: (string | null)[] = [];
+    let longest = '';
+    for (const s of a) { let k = stageOf(s); if (k && k.length < longest.length) k = null; if (k) longest = k; keys.push(k); }
+    const distinct = new Set(keys.filter(Boolean));
+    const growing = a.length >= 3 && distinct.size >= 2 && a.filter((s, i) => keys[i] || fuzzyIn(s.text, F) >= 0.65).length >= a.length * 0.6 && F.length > norm(a[0].text).length + 2;
     if (growing) {
       const stages: Seen[][] = [];
-      for (const s of a) {
+      let cur = '';
+      // cada etapa escrita igual à frase final (mesmas maiúsculas e pontuação): "SO I guess" → "so I guess"
+      const cut = (full: string, n: number) => {
+        let c = 0, i = 0;
+        for (; i < full.length && c < n; i++) if (norm(full[i])) c++;
+        return full.slice(0, i).trim();
+      };
+      a.forEach((s0, i) => {
+        const k = keys[i];
+        const s = k ? { ...s0, text: cut(fin.text, k.length) } : s0;
         const last = stages[stages.length - 1];
-        if (last && norm(last[0].text) === norm(s.text)) last.push(s); else stages.push([s]);
-      }
+        if (!last || (k && k !== cur)) { stages.push([s]); cur = k ?? cur; }
+        else last.push(k ? s : { ...s, text: last[0].text }); // leitura errada no meio: conta como a etapa
+      });
       // a letra crescendo em várias leituras seguidas já é prova de que é texto do edit
       const trackConf = a.reduce((x, y) => x + y.conf, 0) / a.length;
       const trusted = trackConf >= 65 && realWords(a[a.length - 1].text) >= 1;
@@ -520,6 +716,8 @@ export async function readReferenceTexts(url: string, cuts: number[], onProgress
     const prev = [...final].reverse().find((o) => Math.abs(o.style.y - it.style.y) < 0.04 && it.start - o.end < 0.3 && it.start >= o.start);
     const grows = prev && norm(it.content).startsWith(norm(prev.content));
     if (prev && !grows && similar(prev.content, it.content) >= 0.5 && (confOf.get(it.id) ?? 0) <= (confOf.get(prev.id) ?? 100)) { prev.end = Math.max(prev.end, it.end); continue; }
+    // pedaço da frase de antes (só o fim lido, "son aside" de "all reason aside"): é ela ainda na tela
+    if (prev && !grows && fuzzyIn(it.content, prev.content) >= 0.65) { prev.end = Math.max(prev.end, it.end); continue; }
     final.push(it);
   }
   return { items: final, drafts, review: final.filter((x) => x.review).length };
