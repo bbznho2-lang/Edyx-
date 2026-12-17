@@ -60,7 +60,7 @@ export function ExportModal({ onClose }: { onClose: () => void }) {
         {state === 'idle' && (
           <>
             <div className="field">
-              <span className="lbl">Qualidade · formato {aspect}</span>
+              <span className="lbl">Qualidade · formato {aspect === 'ref' ? 'igual à referência' : aspect}</span>
               <div className="seg">
                 {(Object.keys(QUALITY_SHORT) as Quality[]).map((q) => {
                   const sz = frameSize(aspect, QUALITY_SHORT[q]);

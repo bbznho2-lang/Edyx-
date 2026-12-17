@@ -14,7 +14,7 @@ export type ColorGrade = 'none' | 'teal_orange' | 'bw' | 'vintage' | 'high_contr
 
 export type TextAnim = 'none' | 'pop' | 'fade' | 'type' | 'rise';
 
-export type Aspect = '9:16' | '4:5' | '1:1' | '16:9';
+export type Aspect = 'ref' | '9:16' | '4:5' | '1:1' | '16:9';
 
 export type SlotOverlay = { id: string; opacity: number };
 
@@ -117,6 +117,7 @@ export const DEFAULT_TEXT_STYLE: TextStyle = { font: 'Sora', weight: 800, size: 
 export const FONTS: { id: string; name: string }[] = [
   { id: 'Sora', name: 'Sora' },
   { id: 'Montserrat', name: 'Montserrat' },
+  { id: 'Arimo', name: 'Arial' },
   { id: 'Anton', name: 'Anton' },
   { id: 'Bebas Neue', name: 'Bebas Neue' },
   { id: 'Oswald', name: 'Oswald' },
@@ -160,6 +161,8 @@ export type Clip = {
   width: number;
   height: number;
   thumb: string;    // dataURL
+  /** área com imagem (sem as faixas pretas do próprio vídeo), em fração da largura/altura */
+  box?: { x: number; y: number; w: number; h: number };
 };
 
 /** Medidas de um plano pra comparar cortes da referência com cenas: rosto (tipo de plano), movimento e cor. */
@@ -200,16 +203,23 @@ export type AudioSource = { kind: 'none' } | { kind: 'reference' } | { kind: 'fi
 
 export type Reference = { name: string; url: string; duration: number };
 
+/** Proporção (largura/altura) do edit de referência: o formato "Igual à referência" usa essa. */
+let refRatio = 9 / 16;
+export function setRefRatio(r?: number) { if (r && isFinite(r) && r > 0.2 && r < 5) refRatio = r; }
+
 export const ASPECTS: { id: Aspect; name: string; ratio: number }[] = [
+  { id: 'ref', name: 'Igual à referência', get ratio() { return refRatio; } },
   { id: '9:16', name: 'TikTok / Reels', ratio: 9 / 16 },
   { id: '4:5', name: 'Feed', ratio: 4 / 5 },
   { id: '1:1', name: 'Quadrado', ratio: 1 },
   { id: '16:9', name: 'YouTube', ratio: 16 / 9 },
 ];
 
+export const aspectRatio = (aspect: Aspect) => (ASPECTS.find((a) => a.id === aspect) ?? ASPECTS[1]).ratio;
+
 /** Tamanho do quadro: `short` é o lado menor (540 no preview, 720 a 2160 no export). */
 export function frameSize(aspect: Aspect, short: number) {
-  const r = ASPECTS.find((a) => a.id === aspect)!.ratio;
+  const r = aspectRatio(aspect);
   const even = (n: number) => Math.round(n / 2) * 2;
   return r <= 1 ? { w: even(short), h: even(short / r) } : { w: even(short * r), h: even(short) };
 }

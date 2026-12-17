@@ -172,7 +172,7 @@ export function mismatchReason(r: ShotFeatures, s: ShotFeatures): string {
  */
 export type Keep = 'none' | 'manual' | 'assigned';
 export function matchScenesToReference(slots: Slot[], scenes: Scene[], keep: Keep = 'none', cast?: Pick<Recipe, 'people' | 'cast' | 'otherShow'>): Slot[] {
-  const rule = cast ? castRule(cast) : null;
+  const rule = cast ? castRule({ ...cast, slots: (cast as { slots?: Slot[] }).slots ?? slots }) : null;
   let pool = scenes.filter((s) => s.enabled && s.features);
   // cenas com quem não está no edit ficam de fora (se sobrar cena suficiente)
   if (rule && rule.allowed.size) {
@@ -277,41 +277,54 @@ export function lookFor(r: ShotFeatures, s: ShotFeatures): Look {
  * pessoa que não está no edit fica de fora.
  */
 export function buildCast(slots: Slot[], scenes: Scene[]): { slots: Slot[]; scenes: Scene[]; people: CastMember[] } {
-  type G = { id: number; sum: number[]; n: number; crop: string; cropSize: number; inRef: Set<number>; inScenes: Set<string> };
+  type G = { id: number; kind: 'ref' | 'sc' | 'both'; sum: number[]; n: number; all: number[][]; crop: string; cropSize: number; inRef: Set<number>; inScenes: Set<string> };
   const groups: G[] = [];
   const mean = (g: G) => g.sum.map((v) => v / g.n);
-  const place = (h: FaceHit): G => {
+  // distância média até os rostos do grupo (e não até o "rosto médio": a média de muitos rostos fica parecida
+  // com qualquer um e puxava pessoas diferentes pro mesmo grupo, ex.: o loiro e o de bigode viravam um só)
+  const avgTo = (g: G, d: number[]) => g.all.reduce((s, x) => s + faceDistance(x, d), 0) / g.all.length;
+  // limites: dentro da referência (um edit curto, quase sempre a mesma pessoa em luz e ângulo diferentes) aceita
+  // mais diferença; nas cenas, menos; entre referência e cenas só junta rosto bem parecido (mesmo ator), senão
+  // atores parecidos de séries diferentes viravam a mesma pessoa
+  const SAME_REF = 0.56, SAME = 0.5, CROSS = 0.45;
+  const limit = (a: G['kind'], b: G['kind']) => (a === 'ref' && b === 'ref' ? SAME_REF : a === 'both' || b === 'both' || a === b ? SAME : CROSS);
+  const place = (h: FaceHit, kind: 'ref' | 'sc'): G => {
     let best: G | null = null, bd = Infinity;
-    for (const g of groups) { const dd = faceDistance(mean(g), h.d); if (dd < bd) { bd = dd; best = g; } }
-    if (best && bd < 0.47) {
+    for (const g of groups) { if (g.kind !== kind) continue; const dd = avgTo(g, h.d); if (dd < bd) { bd = dd; best = g; } }
+    if (best && bd < limit(kind, kind)) {
       best.sum = best.sum.map((v, i) => v + h.d[i]); best.n++;
+      if (best.all.length < 40) best.all.push(h.d);
       if (h.size > best.cropSize) { best.crop = h.crop; best.cropSize = h.size; }
       return best;
     }
-    const g: G = { id: groups.length + 1, sum: h.d.slice(), n: 1, crop: h.crop, cropSize: h.size, inRef: new Set(), inScenes: new Set() };
+    const g: G = { id: groups.length + 1, kind, sum: h.d.slice(), n: 1, all: [h.d], crop: h.crop, cropSize: h.size, inRef: new Set(), inScenes: new Set() };
     groups.push(g);
     return g;
   };
-  const refPeople = slots.map((_s, k) => [...new Set((refHits[k] ?? []).map((h) => { const g = place(h); g.inRef.add(k); return g.id; }))]);
+  const linkage = (a: G, b: G) => { let s = 0, n = 0; for (const x of a.all) for (const y of b.all) { s += faceDistance(x, y); n++; } return s / n; };
+  const refPeople = slots.map((_s, k) => [...new Set((refHits[k] ?? []).map((h) => { const g = place(h, 'ref'); g.inRef.add(k); return g.id; }))]);
   const scPeople = new Map<string, number[]>();
   for (const sc of scenes) {
     const hits = sceneHits.get(sc.id);
     if (!hits) continue;
-    scPeople.set(sc.id, [...new Set(hits.map((h) => { const g = place(h); g.inScenes.add(sc.id); return g.id; }))]);
+    scPeople.set(sc.id, [...new Set(hits.map((h) => { const g = place(h, 'sc'); g.inScenes.add(sc.id); return g.id; }))]);
   }
-  // a mesma pessoa em luz ou ângulo diferente às vezes vira 2 grupos: junta grupos com rosto médio bem parecido
+  // a mesma pessoa em luz ou ângulo diferente às vezes vira 2 grupos: junta grupos com rostos bem parecidos
+  // (o par mais parecido primeiro, cada um dentro do seu limite)
   const merged = new Map<number, number>(); // id → id que ficou
   for (let changed = true; changed;) {
     changed = false;
     const live = groups.filter((g) => !merged.has(g.id));
-    let pair: [G, G] | null = null, bd = 0.48;
+    let pair: [G, G] | null = null, bd = Infinity;
     for (let i = 0; i < live.length; i++) for (let j = i + 1; j < live.length; j++) {
-      const dd = faceDistance(mean(live[i]), mean(live[j]));
-      if (dd < bd) { bd = dd; pair = [live[i], live[j]]; }
+      const dd = linkage(live[i], live[j]);
+      if (dd < limit(live[i].kind, live[j].kind) && dd - limit(live[i].kind, live[j].kind) < bd) { bd = dd - limit(live[i].kind, live[j].kind); pair = [live[i], live[j]]; }
     }
     if (pair) {
       const [a, b] = pair;
+      if (a.kind !== b.kind) a.kind = 'both';
       a.sum = a.sum.map((v, i) => v + b.sum[i]); a.n += b.n;
+      a.all = [...a.all, ...b.all].slice(0, 60);
       if (b.cropSize > a.cropSize) { a.crop = b.crop; a.cropSize = b.cropSize; }
       b.inRef.forEach((k) => a.inRef.add(k)); b.inScenes.forEach((k) => a.inScenes.add(k));
       merged.set(b.id, a.id);
@@ -339,7 +352,7 @@ export function buildCast(slots: Slot[], scenes: Scene[]): { slots: Slot[]; scen
  * nos vídeos. Se ninguém da referência está nos vídeos (outro personagem, mesmo estilo), a pessoa que mais aparece
  * nos vídeos faz o papel de quem mais aparece na referência.
  */
-export function castRule(recipe: Pick<Recipe, 'people' | 'cast' | 'otherShow'>) {
+export function castRule(recipe: Pick<Recipe, 'people' | 'cast' | 'otherShow'> & { slots?: Slot[] }) {
   const people = recipe.people ?? [];
   if (!people.length) return null;
   const chosen = recipe.cast?.length ? recipe.cast : null;
@@ -353,20 +366,44 @@ export function castRule(recipe: Pick<Recipe, 'people' | 'cast' | 'otherShow'>) 
     // vídeos, na mesma ordem (casal → casal). Quem aparece pouco nos vídeos (figurante) fica de fora.
     const refMain = people.filter((p) => p.inRef).sort((a, b) => b.inRef - a.inRef);
     const topRef = refMain[0]?.inRef ?? 0;
-    const refLeads = refMain.filter((p, i) => i === 0 || p.inRef >= Math.max(2, topRef * 0.25)).slice(0, 3);
+    // 2ª/3ª pessoa da referência precisa aparecer de verdade (3+ cortes e 35% da 1ª) e ser outra pessoa mesmo:
+    // aparece junto com a 1ª em algum corte (casal no mesmo quadro) ou tem o rosto bem diferente. O mesmo rapaz
+    // em luz/ângulo diferente vira vários grupos que nunca aparecem juntos: esses fazem o papel da 1ª (antes a
+    // ruiva e o de bigode dos vídeos faziam o papel do mesmo rapaz)
+    const together = (a: number, b: number) => (recipe.slots ?? []).some((s) => s.refFeat?.people?.includes(a) && s.refFeat.people.includes(b));
+    const lead1 = refMain[0];
+    const other = (p: CastMember) => !lead1 || together(p.id, lead1.id) || faceDistance(p.d, lead1.d) > 0.62;
+    const refLeads = refMain.filter((p, i) => i === 0 || (p.inRef >= Math.max(3, topRef * 0.35) && other(p))).slice(0, 3);
     const vidMain = people.filter((p) => p.inScenes).sort((a, b) => b.inScenes - a.inScenes);
     const topVid = vidMain[0]?.inScenes ?? 0;
-    // 2ª pessoa precisa aparecer em boa parte das cenas (40% da 1ª), 3ª em mais ainda (60%): figurante fica fora
-    const vidLeads = vidMain.filter((p, i) => i === 0 || p.inScenes >= Math.max(2, topVid * (i === 1 ? 0.4 : 0.6))).slice(0, Math.max(1, refLeads.length));
-    vidLeads.forEach((p) => allowed.add(p.id));
-    refLeads.forEach((p, i) => { const to = vidLeads[i] ?? vidLeads[0]; if (to) stand.set(p.id, to.id); });
+    // quem pode fazer o papel: os principais dos vídeos (60% das cenas do 1º); entre eles, o rosto mais parecido
+    // com o da referência (rapaz no lugar de rapaz, moça no lugar de moça); figurante fica fora
+    const vidLeads = vidMain.filter((p, i) => i === 0 || p.inScenes >= Math.max(2, topVid * 0.6));
+    const taken = new Set<number>();
+    for (const p of refLeads) {
+      const free = vidLeads.filter((v) => !taken.has(v.id));
+      if (!free.length) { if (vidLeads[0]) stand.set(p.id, vidLeads[0].id); continue; }
+      const to = p.d?.length ? free.reduce((a, b) => (faceDistance(p.d!, b.d ?? []) < faceDistance(p.d!, a.d ?? []) ? b : a)) : free[0];
+      taken.add(to.id); allowed.add(to.id); stand.set(p.id, to.id);
+    }
+    if (!allowed.size && vidLeads[0]) allowed.add(vidLeads[0].id);
+    // o resto da referência (pedaços do rosto dos principais): o papel de quem tem o rosto mais parecido
+    for (const p of refMain) {
+      if (stand.has(p.id)) continue;
+      const near = refLeads.filter((l) => !together(p.id, l.id)).sort((a, b) => faceDistance(p.d, a.d) - faceDistance(p.d, b.d))[0];
+      if (near && stand.has(near.id) && faceDistance(p.d, near.d) < 0.7) stand.set(p.id, stand.get(near.id)!);
+    }
   }
   if (chosen) {
     // escolhido à mão: quem da referência não foi escolhido é substituído pelo 1º escolhido
     const first = chosen[0];
     for (const p of people) if (p.inRef && !allowed.has(p.id)) stand.set(p.id, first);
   }
-  return { allowed, stand };
+  // o principal do edit (quem faz o papel de quem mais aparece na referência): corte sem rosto achado (borrado,
+  // de costas) prefere ele, como no edit de verdade
+  const top = people.filter((p) => p.inRef).sort((a, b) => b.inRef - a.inRef)[0];
+  const main = top ? (stand.get(top.id) ?? (allowed.has(top.id) ? top.id : undefined)) : undefined;
+  return { allowed, stand, main };
 }
 
 /** Custo extra de pessoas: cena com quem não pode aparecer, ou sem quem o corte da referência mostra. */
@@ -377,5 +414,7 @@ function castCost(rule: ReturnType<typeof castRule>, r: ShotFeatures, s: ShotFea
   let c = 0;
   for (const id of has) if (!rule.allowed.has(id)) c += 3; // outra pessoa: praticamente fora
   for (const id of want) if (!has.includes(id)) c += 1.6;  // falta quem está no corte
+  // corte sem ninguém reconhecido: cena com outra pessoa que não o principal custa um pouco
+  if (!want.length && rule.main !== undefined && has.some((id) => id !== rule.main)) c += 0.8;
   return c;
 }

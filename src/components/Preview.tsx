@@ -112,7 +112,7 @@ export function Preview() {
           <span className="hint">Proporção</span>
           <select value={recipe.aspect} aria-label="Proporção do quadro"
             onChange={(e) => useStore.getState().commit((r) => ({ ...r, aspect: e.target.value as Aspect }))}>
-            {ASPECTS.map((a) => <option key={a.id} value={a.id}>{mobile ? a.id : `${a.id} ${a.name}`}</option>)}
+            {ASPECTS.map((a) => <option key={a.id} value={a.id}>{a.id === 'ref' ? (mobile ? 'Igual' : a.name) : mobile ? a.id : `${a.id} ${a.name}`}</option>)}
           </select>
         </label>
         </div>

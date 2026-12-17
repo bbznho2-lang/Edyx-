@@ -647,7 +647,64 @@ export async function detectScenes(clip: Clip, onProgress: (p: number) => void):
     }
     v.removeAttribute('src');
   }
+  // faixas pretas do próprio vídeo (filme em 2,39:1 dentro de 16:9): a área com imagem vira `clip.box`; os
+  // quadros guardados são recortados (rosto, cor e IA sem as faixas) e o motor enquadra só a imagem
+  try {
+    const box = await contentBox(samples.filter((s) => s.frame).map((s) => s.frame!));
+    if (box) {
+      clip.box = box;
+      for (const s of scenes) {
+        s.frames = await Promise.all((s.frames ?? []).map((u) => cropTo(u, box)));
+        s.thumb = s.frames[0] ?? s.thumb; s.aiFrame = s.frames[0];
+      }
+    }
+  } catch { /* sem recorte: fica o quadro inteiro */ }
   return scenes;
+}
+
+const imgOf = (src: string) => new Promise<HTMLImageElement>((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
+
+/**
+ * Área com imagem de um vídeo: linhas/colunas da borda que ficam pretas em TODOS os quadros olhados são faixa
+ * (letterbox/pillarbox). Devolve a caixa em fração do quadro, ou nada se não tiver faixa (ou for pequena).
+ */
+export async function contentBox(frames: string[]): Promise<Clip['box'] | undefined> {
+  if (frames.length < 6) return undefined;
+  const pick = frames.filter((_, i) => i % Math.max(1, Math.floor(frames.length / 40)) === 0).slice(0, 40);
+  let rows: Float32Array | null = null, cols: Float32Array | null = null, W = 0, H = 0;
+  const c = document.createElement('canvas');
+  const ctx = c.getContext('2d', { willReadFrequently: true })!;
+  for (const u of pick) {
+    const im = await imgOf(u);
+    W = c.width = im.width; H = c.height = im.height;
+    ctx.drawImage(im, 0, 0);
+    const d = ctx.getImageData(0, 0, W, H).data;
+    rows ??= new Float32Array(H); cols ??= new Float32Array(W);
+    // o mais claro que cada linha/coluna já ficou (média da linha, em qualquer quadro)
+    for (let y = 0; y < H; y++) { let s = 0; for (let x = 0; x < W; x++) { const i = (y * W + x) * 4; s += d[i] + d[i + 1] + d[i + 2]; } rows[y] = Math.max(rows[y], s / W / 3); }
+    for (let x = 0; x < W; x++) { let s = 0; for (let y = 0; y < H; y++) { const i = (y * W + x) * 4; s += d[i] + d[i + 1] + d[i + 2]; } cols[x] = Math.max(cols[x], s / H / 3); }
+  }
+  if (!rows || !cols) return undefined;
+  const LIM = 14;
+  let y0 = 0, y1 = H - 1, x0 = 0, x1 = W - 1;
+  while (y0 < H / 3 && rows[y0] < LIM) y0++;
+  while (y1 > (H * 2) / 3 && rows[y1] < LIM) y1--;
+  while (x0 < W / 3 && cols[x0] < LIM) x0++;
+  while (x1 > (W * 2) / 3 && cols[x1] < LIM) x1--;
+  // 1 px a mais pra dentro (borda borrada da faixa)
+  const top = y0 > H * 0.02 ? (y0 + 1) / H : 0, bottom = y1 < H * 0.98 ? (y1 - 1) / H : 1;
+  const left = x0 > W * 0.02 ? (x0 + 1) / W : 0, right = x1 < W * 0.98 ? (x1 - 1) / W : 1;
+  if (!top && bottom === 1 && !left && right === 1) return undefined;
+  return { x: +left.toFixed(4), y: +top.toFixed(4), w: +(right - left).toFixed(4), h: +(bottom - top).toFixed(4) };
+}
+
+/** Recorta um quadro guardado (JPEG) pra caixa dada. */
+async function cropTo(u: string, b: NonNullable<Clip['box']>): Promise<string> {
+  const im = await imgOf(u);
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(im.width * b.w)); c.height = Math.max(1, Math.round(im.height * b.h));
+  c.getContext('2d')!.drawImage(im, im.width * b.x, im.height * b.y, c.width, c.height, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', 0.8);
 }
 
 /**

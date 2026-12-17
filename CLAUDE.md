@@ -206,6 +206,23 @@ Web app (PWA no futuro) em português do Brasil, com público global. Fluxo:
     levou ~11 min aqui (CPU lenta).
   - IA (readReference) também diz overlays e cor por corte (`AI_OVERLAYS`); textos com @perfil/TikTok/.aep saem.
 
+- Formato "Igual à referência" (`aspect: 'ref'`, padrão): a proporção vem de `recipe.refAr` (`setRefRatio`, chamado
+  na análise e em `normalizeRecipe`); `aspectRatio(aspect)` em types.ts é o único jeito de ler a proporção.
+- Faixas pretas do próprio vídeo (`clip.box`, `contentBox` em analyze.ts): linhas/colunas da borda pretas em todos
+  os quadros guardados; os quadros das cenas são recortados (rosto/cor/IA) e o engine enquadra só a área com imagem.
+- Outra série (`alignSlots`): sem achado, olha só 3 lugares por corte e desiste depois de 4 cortes abaixo de 0,8
+  (ou 6); o 1º achado precisa de 0,8. Teste real (ref 640x512 + HEVC 1440p 5 min): 8 min → ~3,6 min.
+- Elenco (`buildCast`): agrupa pela distância média até os rostos do grupo (não pelo rosto médio, que juntava
+  pessoas diferentes); referência e cenas agrupadas à parte (ref 0,56, cenas 0,5, entre as duas só < 0,45).
+  `castRule` (outra série): 2ª pessoa da referência só se aparece junto com a 1ª num corte ou tem rosto bem
+  diferente (> 0,62); o dublê é, entre os principais dos vídeos (60% das cenas do 1º), o de rosto mais parecido;
+  pedaços do mesmo rosto fazem o papel do mais parecido; `main` = dublê principal (corte sem rosto prefere ele).
+- Letras (text.ts): `keyColor` acha a cor da letra (cor viva entre os 15% mais claros das áreas de texto, a que
+  aparece em mais quadros); cada área é lida de 3 jeitos (claros, cinza, só a cor da letra) e fica a mais
+  confiante. Brilho (glow) = pixels da mesma cor mais escuros em volta → `shadow`. Fonte padrão Arimo (= Arial).
+  Leituras da mesma frase não são emendadas (fica a mais confiante); leitura parecida logo depois de uma frase
+  (letra sumindo) é a mesma frase. Fonte, peso, cor, brilho e tamanho iguais pra todas as letras com o jeito do edit.
+
 ## Projetos e celular
 - Projetos salvos sozinhos (src/projects.ts): edit no IndexedDB ('edyx' → projects), vídeos no OPFS
   (navigator.storage.getDirectory, pasta edyx/<projeto>) ou, sem createWritable (Safari), no IndexedDB ('files').

@@ -18,7 +18,8 @@ import { readReferenceTexts } from '../analysis/text';
 import type { TextItem } from '../types';
 import { keepFile, startProject } from '../projects';
 import { AiModal, BriefBox } from './Brief';
-import { ASPECTS, type Aspect, type Clip, type Scene } from '../types';
+import { ASPECTS, setRefRatio, type Aspect, type Clip, type Scene } from '../types';
+import { loadVideo } from '../analysis/analyze';
 import { Logo } from './Logo';
 import { IconCheck, IconMoon, IconSun, IconUpload } from './Icons';
 
@@ -91,7 +92,7 @@ export function StartScreen() {
   const s = useStore();
   const [ref, setRef] = useState<File>();
   const [sources, setSources] = useState<File[]>([]);
-  const [aspect, setAspect] = useState<Aspect>('9:16');
+  const [aspect, setAspect] = useState<Aspect>('ref');
   const [error, setError] = useState('');
   const [bpm, setBpm] = useState(120);
 
@@ -174,6 +175,12 @@ export function StartScreen() {
       // 3. a receita copia o edit; só a imagem vem das suas cenas
       s.setProgress('Montando o edit com as suas cenas…', 0.82);
       const recipe = buildRecipe(refSamples, duration, beats, foundBpm, aspect, exact);
+      // formato da referência (o padrão "Igual à referência" sai no mesmo quadro do edit copiado)
+      try {
+        const v = await loadVideo(refUrl);
+        if (v.videoWidth && v.videoHeight) { recipe.refAr = v.videoWidth / v.videoHeight; setRefRatio(recipe.refAr); }
+        v.removeAttribute('src');
+      } catch { /* fica a proporção padrão */ }
       // trechos que repetem cenas anteriores (mostra e repete na mesma ordem): mesma cena no corte repetido
       recipe.slots = findRepeats(recipe.slots, refSamples);
       // base de tempo = quadros da referência: cada corte cai exatamente num quadro dela
@@ -302,6 +309,8 @@ export function StartScreen() {
       const mark = /^\s*@|tik\s*tok|instagram|capcut|reels?\b|youtube|\.aep\b/i;
       const kept = items.filter((t) => !mark.test(t.content) && t.start < endT - 0.1).map((t) => ({ ...t, end: Math.min(t.end, endT) }));
       items.splice(0, items.length, ...kept);
+      // a fonte das letras carrega antes de desenhar (senão o 1º quadro sai na fonte padrão)
+      await Promise.all([...new Set(items.map((t) => `${t.style.weight} 40px "${t.style.font}"`))].map((f) => document.fonts?.load(f).catch(() => null)));
       const withOrig = items.map((t) => ({ ...t, orig: { content: t.content, anim: t.anim, start: t.start, end: t.end, style: t.style } }));
       if (items.length || drafts.length) useStore.getState().commit((rec) => ({ ...rec, texts: [...(rec.texts ?? []), ...withOrig], textDrafts: drafts }));
       show(items.length
@@ -391,7 +400,7 @@ export function StartScreen() {
                 {ASPECTS.map((a) => (
                   <button key={a.id} className="aspect" aria-pressed={aspect === a.id} onClick={() => setAspect(a.id)}>
                     <span className="shape" style={{ aspectRatio: String(a.ratio) }} />
-                    <b>{a.id}</b><span className="hint">{a.name}</span>
+                    <b>{a.id === 'ref' ? 'Igual' : a.id}</b><span className="hint">{a.id === 'ref' ? 'à referência' : a.name}</span>
                   </button>
                 ))}
               </div>

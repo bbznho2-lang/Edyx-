@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { DEFAULT_TEXT_STYLE, type AudioSource, type Clip, type Recipe, type Reference, type Scene, type Slot, type TextItem } from './types';
+import { DEFAULT_TEXT_STYLE, setRefRatio, type AudioSource, type Clip, type Recipe, type Reference, type Scene, type Slot, type TextItem } from './types';
 
 export const uid = () => Math.random().toString(36).slice(2, 10);
 
@@ -81,6 +81,7 @@ const initialTheme = (): Theme => {
  * Deixa a receita no formato atual: textos antigos (um por corte, em slot.text) viram blocos da faixa de texto.
  */
 export function normalizeRecipe(r: Recipe): Recipe {
+  setRefRatio(r.refAr);
   const texts = [...(r.texts ?? [])];
   let changed = !r.texts;
   const slots = r.slots.map((s) => {

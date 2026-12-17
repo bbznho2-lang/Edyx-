@@ -10,7 +10,7 @@
 //  - a cor do corte (brilho, contraste, saturação, temperatura, preto e branco) comparando com o original
 // Tudo no aparelho: Mediabunny decodifica só os trechos necessários, em tamanho pequeno.
 import { ALL_FORMATS, BlobSource, CanvasSink, Input } from 'mediabunny';
-import type { Aspect, Clip, Frame, Key, Look, Scene, Slot } from '../types';
+import { aspectRatio, type Aspect, type Clip, type Frame, type Key, type Look, type Scene, type Slot } from '../types';
 import { sourceTime } from '../render/engine';
 import type { CurveId } from '../render/speed';
 import { THUMB_H, THUMB_W, videoIndex } from './analyze';
@@ -21,7 +21,6 @@ import { cropLike, grainLevel, overlaysIn, type Found } from './overlayDetect';
 type Pyr = { w: number; h: number; ar: number; lv: { w: number; h: number; px: Float32Array }[] };
 type Crop = { hf: number; cx: number; cy: number; flip: boolean; /** giro em graus (imagem girada no sentido horário) */ rot?: number };
 
-const ASPECT_WH: Record<Aspect, [number, number]> = { '9:16': [9, 16], '4:5': [4, 5], '1:1': [1, 1], '16:9': [16, 9] };
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
 function grayOf(src: CanvasImageSource, w: number, h: number): Float32Array {
@@ -252,8 +251,7 @@ const cl = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 
 /** Crop medido na referência → enquadramento do Edyx no formato de saída (mesma área vertical da cena). */
 function frameFor(c: Crop, refAr: number, clip: Clip, aspect: Aspect): Frame {
-  const [aw, ah] = ASPECT_WH[aspect];
-  const W = 1000 * aw, H = 1000 * ah; // só a proporção importa
+  const W = 1000 * aspectRatio(aspect), H = 1000; // só a proporção importa
   const outAr = W / H, srcW = clip.width, srcH = clip.height;
   // altura da cena que a referência mostra; se a saída for mais larga que a referência, mantém a largura
   let winH = c.hf * srcH;
@@ -429,7 +427,9 @@ export async function alignSlots(
       cands.push({ clip, t, score: b.score, crop: b.crop, wide: Math.min(4, (sc.end - sc.start) / 2) });
     }
     const pre = cands.length;
-    const maxC = cands.length + (pass === 1 ? 3 : 6);
+    // nada achado ainda: olha menos lugares por corte (cada lugar decodifica alguns segundos do vídeo, e num
+    // edit de outra série nenhum vai bater); depois do 1º achado volta a olhar 6
+    const maxC = cands.length + (pass === 1 ? 3 : found === 0 ? 3 : 6);
     for (const d of deep) {
       if (cands.length >= maxC || d.score < 0.3 || (cands.length > pre && d.score < cands[pre].score - 0.25)) break;
       if (cands.some((c) => c.clip.id === d.e.clip.id && Math.abs(c.t - d.e.t) < 1.5)) continue;
@@ -501,9 +501,11 @@ export async function alignSlots(
     const inOrder = !!win && near.some((g) => g.clip.id === win!.clip.id && win!.times.some((t) => Math.abs(t - g.t) < 4));
     if (pass === 0 && out[k].end - out[k].start >= 0.3) {
       tried++; bestSeen = Math.max(bestSeen, win?.score ?? 0);
-      if (found === 0 && ((tried >= 6 && bestSeen < 0.62) || tried >= 8)) { gaveUp = true; (globalThis as any).__edyxOtherShow = true; }
+      // plano igual dá 0,85+; outra série fica em 0,5–0,75 (imagem parecida). 4 cortes sem chegar perto: desiste
+      if (found === 0 && ((tried >= 4 && bestSeen < 0.8) || tried >= 6)) { gaveUp = true; (globalThis as any).__edyxOtherShow = true; }
     }
-    if (!win || win.score < (inOrder ? 0.68 : 0.75)) continue;
+    // o 1º achado precisa ser convincente (0,8): edit de outra série chega a 0,75 com imagem só parecida
+    if (!win || win.score < (inOrder ? 0.68 : found === 0 ? 0.8 : 0.75)) continue;
 
     // 2b) ajuste fino: todos os quadros do vídeo (no ritmo original) em volta do trecho achado
     try {

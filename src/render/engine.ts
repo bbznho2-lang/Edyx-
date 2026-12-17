@@ -548,8 +548,11 @@ export class Engine {
       // girado: amplia o suficiente pra não aparecer canto preto
       const rr = Math.abs(((fr.rot ?? 0) * Math.PI) / 180) % Math.PI;
       const cover = rr ? Math.abs(Math.cos(rr)) + Math.abs(Math.sin(rr)) * Math.max(W / H, H / W) : 1;
-      const s = Math.max(W / clip.width, H / clip.height) * fr.zoom * cover;
-      const dw = clip.width * s, dh = clip.height * s;
+      // só a área com imagem do vídeo (sem as faixas pretas dele): `clip.box`
+      const bx = clip.box ?? { x: 0, y: 0, w: 1, h: 1 };
+      const cw = clip.width * bx.w, ch = clip.height * bx.h;
+      const s = Math.max(W / cw, H / ch) * fr.zoom * cover;
+      const dw = cw * s, dh = ch * s;
       const panX = (-fr.x * Math.max(0, dw - W)) / 2, panY = (-fr.y * Math.max(0, dh - H)) / 2;
       const frot = ((fr.rot ?? 0) * Math.PI) / 180;
       const paint = (img: CanvasImageSource, alpha: number) => {
@@ -576,7 +579,13 @@ export class Engine {
         ctx.translate(W / 2 + dx + panX, H / 2 + dy + panY);
         if (rot || frot) ctx.rotate(rot + frot);
         ctx.scale(scale * flip, scale);
-        ctx.drawImage(img, -dw / 2, -dh / 2, dw, dh);
+        // a imagem pode vir em outro tamanho que o vídeo (quadro guardado, mistura do slowed): recorte proporcional
+        const iw = (img as HTMLVideoElement).videoWidth || (img as HTMLCanvasElement).width || clip.width;
+        const ih = (img as HTMLVideoElement).videoHeight || (img as HTMLCanvasElement).height || clip.height;
+        const draw = () => (clip.box
+          ? ctx.drawImage(img, iw * bx.x, ih * bx.y, iw * bx.w, ih * bx.h, -dw / 2, -dh / 2, dw, dh)
+          : ctx.drawImage(img, -dw / 2, -dh / 2, dw, dh));
+        draw();
         // bordas espelhadas (como o "Motion Tile" do After Effects): nada de borda preta ao deslizar, girar ou afastar
         if (tile) {
           for (let gx = -1; gx <= 1; gx++) for (let gy = -1; gy <= 1; gy++) {
@@ -584,7 +593,7 @@ export class Engine {
             ctx.save();
             ctx.translate(gx * dw, gy * dh);
             ctx.scale(gx ? -1 : 1, gy ? -1 : 1);
-            ctx.drawImage(img, -dw / 2, -dh / 2, dw, dh);
+            draw();
             ctx.restore();
           }
         }
