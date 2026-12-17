@@ -52,6 +52,8 @@ export type Slot = {
   repeatOf?: string;
   /** força da transição de saída (1 = normal; flash mais forte e mais longo acima de 1) */
   trStrength?: number;
+  /** duração medida da transição na referência (segundos antes e depois do corte), ex.: flash de 1 quadro */
+  trDur?: { out: number; in: number };
   /** y = centro do texto (0 topo, 1 base); size = altura da letra em fração da altura do quadro */
   text?: { content: string; anim: TextAnim; y?: number; size?: number; color?: string; fromReference?: boolean };
   frame?: Frame;

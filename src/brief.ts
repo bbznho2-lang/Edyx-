@@ -20,7 +20,9 @@ export const PROMPT_SUGGESTIONS: { label: string; text: string; needsAI?: boolea
 /** O que dá pra entender do pedido sem IA. */
 export function readBrief(brief: string) {
   const b = brief.toLowerCase();
-  const speed = /slow|c[aâ]mera lenta|\blent[oa]s?\b|lentinh|devagar|c[aâ]mera lenta/.test(b) ? 0.5 : /acelerad|r[aá]pido|speed ?up/.test(b) ? 1.5 : undefined;
+  // "sem slowed" / "velocidade normal" desliga o slowed padrão das cenas de outro vídeo
+  const noSlow = /sem (o )?slow|sem c[aâ]mera lenta|velocidade normal|normal speed|no slow/.test(b);
+  const speed = noSlow ? 1 : /slow|c[aâ]mera lenta|\blent[oa]s?\b|lentinh|devagar|c[aâ]mera lenta/.test(b) ? 0.5 : /acelerad|r[aá]pido|speed ?up/.test(b) ? 1.5 : undefined;
   const grade: ColorGrade | undefined = /preto e branco|p&b|p\/b|black and white/.test(b) ? 'bw'
     : /vintage|antig|retr[oô]/.test(b) ? 'vintage' : /cinema|cinematogr/.test(b) ? 'teal_orange' : undefined;
   const plain = /igual [aà] refer|sem efeito/.test(b);
@@ -100,7 +102,7 @@ export async function applyBrief(opts: { refFrames?: Sample[]; onProgress?: (lab
   const cur = useStore.getState();
   // velocidade antes de escolher as cenas: corte lento precisa de menos cena (e a escolha sabe disso)
   let slots = cur.recipe.slots;
-  if (r.speed) { slots = slots.map((s) => (s.aligned || s.flat ? s : { ...s, speed: r.speed!, smooth: r.speed! < 1 ? true : s.smooth })); /* velocidade medida na referência fica */ report.push(r.speed < 1 ? 'Slowed suave (0,5x com quadros misturados) em todos os cortes.' : 'Cortes acelerados (1,5x).'); }
+  if (r.speed) { slots = slots.map((s) => (s.aligned || s.flat ? s : { ...s, speed: r.speed!, smooth: r.speed! < 1 ? true : s.smooth })); /* velocidade medida na referência fica */ report.push(r.speed < 1 ? 'Slowed suave (0,5x com quadros misturados) em todos os cortes.' : r.speed > 1 ? 'Cortes acelerados (1,5x).' : 'Velocidade normal (sem slowed).'); }
   slots = distribute(slots, cur.scenes, 'manual', cur.recipe);
   if (r.plain) { slots = slots.map((s) => ({ ...s, effect: 'none' })); report.push('Sem efeitos a mais: só os cortes e o ritmo da referência.'); }
   const grade = r.grade ?? cur.recipe.colorGrade;

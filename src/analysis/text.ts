@@ -917,6 +917,7 @@ async function lyricByFrame(
   await fill(want);
   const readAt = async (t: number) => cache.get(t.toFixed(4)) ?? null;
   (globalThis as any).__edyxLyricReads = cache;
+  (globalThis as any).__edyxLyricWid = wid;
   const valid0 = (s: string) => /^[\p{L}\p{N}'’ ,.!?-]+$/u.test(s) && realWords(s, 2) >= 1;
   // etapa longa com duas leituras diferentes que não são uma o começo da outra: são duas palavras. O corte é o
   // quadro em que o perfil da tinta passa a parecer mais com o da 2ª
@@ -962,8 +963,9 @@ async function lyricByFrame(
     const L = ph[ph.length - 1], la = L.a / FPS, tb = (L.b + 1) / FPS, lenL = L.b - L.a;
     const old = ly.filter((it) => span(it, la, tb) > 0).sort((p, q) => span(q, la, tb) - span(p, la, tb))[0];
     const all = (await Promise.all([0.1, 0.25, 0.5, 0.75, 0.9].map((p) => readAt(p === 0.5 ? midOf(L) : at(Math.round(L.a + lenL * p))))))
-      .filter((g): g is { text: string; conf: number } => !!g && valid(g.text.replace(/-$/, '').trim()))
-      .map((g) => ({ text: g.text.replace(/-$/, '').trim(), conf: g.conf }));
+      .filter((g): g is { text: string; conf: number } => !!g)
+      .map((g) => ({ text: dropJunkEnd(g.text.replace(/-$/, '').trim()), conf: g.conf }))
+      .filter((g) => valid(g.text));
     const reads = all.filter((g) => g.conf >= 75);
     const best = reads.length ? reads.reduce((p, q) => (q.conf * Math.min(norm(q.text).length, 40) > p.conf * Math.min(norm(p.text).length, 40) ? q : p)) : null;
     let F = old?.content.replace(/-$/, '').trim() ?? '';
@@ -1008,7 +1010,7 @@ async function lyricByFrame(
       if (j < ph.length - 1 && q.w >= L.w - tol) { lastI = F.length; const prev = stages[stages.length - 1]; if (prev && prev.text === F) prev.seg = { ...prev.seg, b: q.b }; else stages.push({ seg: q, text: F }); continue; }
       if (j < ph.length - 1) {
         const g = await readAt(midOf(q));
-        const x = g && g.conf >= 50 ? g.text.trim() : '';
+        const x = g && g.conf >= 50 ? dropJunkEnd(g.text.trim()) : '';
         const nx = norm(x);
         let nl = 0;
         if (nx && Fn.startsWith(nx)) nl = nx.length;
@@ -1056,11 +1058,63 @@ async function lyricByFrame(
     rebuilt.push({ a: ta, b: tb });
   }
   if (!made.length) return items;
+  // a frase continua depois de um flash/fundo claro que atrapalhou a medida ("his lucky charm" passa pelo flash):
+  // enquanto a mesma tinta segue no lugar (largura parecida, falhas de até 4 quadros) e a leitura confirma, estica
+  made.sort((p, q) => p.start - q.start);
+  const ext: { it: TextItem; last: number }[] = [];
+  for (let i = 0; i < made.length; i++) {
+    const it = made[i];
+    const nextA = i + 1 < made.length ? Math.round(made[i + 1].start * FPS) : n;
+    const e0 = Math.round(it.end * FPS);
+    const ws: number[] = [];
+    for (let f = Math.max(Math.round(it.start * FPS), e0 - 8); f < e0; f++) if (wid[f] > 0.008) ws.push(wid[f]);
+    if (ws.length < 3) continue;
+    const w0 = med(ws);
+    let last = -1, miss = 0;
+    for (let f = e0; f < nextA; f++) {
+      if (wid[f] > 0.008 && Math.abs(wid[f] - w0) <= Math.max(0.03, w0 * 0.12)) { last = f; miss = 0; }
+      else if (++miss > 4) break;
+    }
+    if (last >= e0 + 3) ext.push({ it, last });
+  }
+  await fill(ext.map((x) => at(Math.round((Math.round(x.it.end * FPS) + x.last) / 2))));
+  for (const { it, last } of ext) {
+    const g = await readAt(at(Math.round((Math.round(it.end * FPS) + last) / 2)));
+    if (g && g.conf >= 50 && similar(norm(g.text.replace(/-$/, '')), norm(it.content.replace(/-$/, ''))) >= 0.6) it.end = +((last + 1) / FPS).toFixed(3);
+  }
+  // a tinta some da medida (fundo claro da mesma cor, flash), mas a letra continua lá: a leitura decide. Lê a cada
+  // 3 quadros no vão até a próxima frase e estica enquanto lê a mesma frase (falha de leitura de até 2 seguidas)
+  const gaps: { it: TextItem; ts: number[] }[] = [];
+  for (let i = 0; i < made.length; i++) {
+    const it = made[i];
+    const e0 = Math.round(it.end * FPS), nextA = i + 1 < made.length ? Math.round(made[i + 1].start * FPS) : Math.min(n, e0 + 60);
+    if (nextA - e0 < 6 || i + 1 >= made.length || it.end - it.start < 0.3) continue;
+    const ts: number[] = [];
+    for (let f = e0 + 1; f < nextA - 1 && ts.length < 14; f += 3) ts.push(at(f));
+    gaps.push({ it, ts });
+  }
+  await fill(gaps.flatMap((x) => x.ts));
+  for (const { it, ts } of gaps) {
+    let lastT = -1, miss = 0;
+    for (const t of ts) {
+      const g = await readAt(t);
+      if (g && g.conf >= 55 && similar(norm(g.text.replace(/-$/, '')), norm(it.content.replace(/-$/, ''))) >= 0.6) { lastT = t; miss = 0; }
+      else if (++miss > 2) break;
+    }
+    if (lastT > it.end) it.end = +Math.min(lastT + 2 / FPS, ts[ts.length - 1] + 2 / FPS).toFixed(3);
+  }
+  // apóstrofo que a leitura boa pegou ("It's") vale pra mesma palavra lida sem ele ("Its")
+  const apos = new Map<string, string>();
+  for (const g of cache.values()) if (g && g.conf >= 85) for (const w of g.text.match(/\p{L}+['’]\p{L}+/gu) ?? []) apos.set(w.replace(/['’]/g, '').toLowerCase(), w);
+  for (const it of made) it.content = it.content.replace(/\p{L}+/gu, (w) => apos.get(w.toLowerCase()) ?? w);
   const keep = items.filter((it) => !lyricIds.has(it.id) || !rebuilt.some((r) => span(it, r.a, r.b) > 0.3 * (it.end - it.start)));
   return [...keep, ...made].sort((p, q) => p.start - q.start);
 }
 
-/** Posição na frase depois de 
+/** Tira do fim uma letra solta que não é palavra ("his am é" → "his am"); "a" e "I" ficam. */
+function dropJunkEnd(s: string) { return s.replace(/\s+(?![aAI]$)\S$/u, '').trim(); }
+
+/** Posição na frase depois de
  letras/números. */
 function cutLen(s: string, n: number) { let c = 0, i = 0; for (; i < s.length && c < n; i++) if (norm(s[i])) c++; return i; }
 

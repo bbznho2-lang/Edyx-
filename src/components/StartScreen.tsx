@@ -215,8 +215,10 @@ export function StartScreen() {
           recipe.people = cast.people;
         }
         // slowed pedido na descrição entra antes da escolha: corte lento precisa de menos cena
-        const asked = readBrief(useStore.getState().brief).speed;
-        if (asked) recipe.slots = recipe.slots.map((x) => (x.flat ? x : { ...x, speed: asked, smooth: asked < 1 ? true : x.smooth }));
+        // Sem pedido, o padrão é slowed liso (0,5x interpolado), como nos edits de TikTok: o corte achado quadro a
+        // quadro nos vídeos troca isso pela velocidade medida; "sem slowed" na descrição desliga
+        const asked = readBrief(useStore.getState().brief).speed ?? 0.5;
+        if (asked !== 1) recipe.slots = recipe.slots.map((x) => (x.flat ? x : { ...x, speed: asked, smooth: asked < 1 ? true : x.smooth }));
         recipe.slots = distribute(recipe.slots, scenes, 'none', recipe);
         // cada corte procurado quadro a quadro nos seus vídeos: momento exato, velocidade, zoom, espelho e cor
         try {

@@ -196,9 +196,11 @@ export function matchScenesToReference(slots: Slot[], scenes: Scene[], keep: Kee
   // trechos de cada cena já usados (cena longa dá vários cortes, um trecho depois do outro)
   const wins = new Map<string, number>();
   // trecho w da cena: começa perto do início (onde a cena foi medida: rosto, cor) e anda pra frente
+  // o 2º uso de uma cena pula bem pra frente (1/3 da cena), pra ser outro momento dela e não parecer repetido
   const windowOf = (sc: Scene, need: number) => {
+    const step = Math.max(need, (sc.end - sc.start - need) / 3);
     for (let w = wins.get(sc.id) ?? 0; w < 8; w++) {
-      const off = sc.start + Math.min(0.15, Math.max(0, (sc.end - sc.start - need) / 2)) + w * need;
+      const off = sc.start + Math.min(0.15, Math.max(0, (sc.end - sc.start - need) / 2)) + w * step;
       if (w > 0 && off + need > sc.end) return null;
       if (!bad?.has(`${sc.id}@${w}`)) return { w, off };
     }
@@ -211,7 +213,10 @@ export function matchScenesToReference(slots: Slot[], scenes: Scene[], keep: Kee
     if (!free.length) { used.clear(); free = pool; }
     let best = { i: -1, j: -1, cost: Infinity, w: 0, off: 0 };
     for (const i of todo) {
-      const sl = result[i], need = sl.end - sl.start;
+      const sl = result[i];
+      // trecho do vídeo que o corte usa (slowed usa menos vídeo)
+      const need = (sl.end - sl.start) * (typeof sl.speed === 'number' ? Math.min(1, sl.speed) : 1);
+      const near = new Set([result[i - 1]?.sceneId, result[i + 1]?.sceneId].filter(Boolean));
       // a referência não tem câmera lenta nesse corte: cena mais curta que o corte ficaria lenta → fora
       const refSlow = typeof sl.speed === 'number' && sl.speed < 0.95;
       for (let j = 0; j < free.length; j++) {
@@ -220,13 +225,14 @@ export function matchScenesToReference(slots: Slot[], scenes: Scene[], keep: Kee
         if (!win) continue;
         const short = len < need ? (refSlow ? Math.min(1.5, (need - len) / need * 1.5) : 4) : 0;
         const cost = shotDistance(sl.refFeat!, sc.features!) + castCost(rule, sl.refFeat!, sc.features!) + short
-          + (used.has(sc.id) ? 0.5 + win.w * 0.3 : 0); // cena repetida só depois das novas
+          // cena repetida só depois de usar todas as novas, e nunca no corte do lado
+          + (used.has(sc.id) ? 2.5 + win.w * 0.5 : 0) + (near.has(sc.id) ? 6 : 0);
         if (cost < best.cost) best = { i, j, cost, w: win.w, off: win.off };
       }
     }
     if (best.i < 0) break; // nenhum trecho sobrando
     const sl = result[best.i], sc = free[best.j];
-    const need = sl.end - sl.start, len = sc.end - sc.start;
+    const need = (sl.end - sl.start) * (typeof sl.speed === 'number' ? Math.min(1, sl.speed) : 1), len = sc.end - sc.start;
     const offset = len > need ? Math.min(best.off, sc.end - need) : sc.start;
     wins.set(sc.id, best.w + 1);
     result[best.i] = {

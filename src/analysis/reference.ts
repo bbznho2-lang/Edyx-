@@ -178,6 +178,7 @@ export async function readReferenceLocal(src: Blob | string, slots: Slot[], onPr
     }
     // --- a passagem pro próximo corte, lida quadro a quadro: flash (simples, duplo, preto) ou passar pro lado (whip)
     let transitionOut: TransitionId | undefined;
+    let trDur: { out: number; in: number } | undefined;
     if (k < slots.length - 1) {
       const nx = slots[k + 1];
       const fr: Gray[] = [], frBig: Gray[] = [];
@@ -205,6 +206,14 @@ export async function readReferenceLocal(src: Blob | string, slots: Slot[], onPr
         });
         // whip dura pelo menos 2 quadros borrados na mesma direção
         if (found && (found.ratio < 1 ? lowN : highN) < 2) found = undefined;
+        // e é passagem de verdade: borrado dos dois lados do corte, com os dois cortes nítidos no meio. Câmera que
+        // já anda borrada no próprio plano (corte inteiro borrado) não é transição: copiar isso vira efeito inventado
+        if (found) {
+          const sharp = (e: { gx: number; gy: number }) => e.gx + e.gy;
+          const blurAt = (j: number) => { const e = edges(frBig[j]); return sharp(e) < 0.6 * Math.min(sharp(b1), sharp(b2)); };
+          const before = [0, 1, 2, 3].some(blurAt), after = [4, 5, 6, 7, 8].some(blurAt);
+          if (!before || !after) found = undefined;
+        }
         if (found) {
           const ratio = found.ratio;
           // direção: deslocamento entre dois quadros borrados seguidos (os dois são do mesmo whip)
@@ -228,11 +237,17 @@ export async function readReferenceLocal(src: Blob | string, slots: Slot[], onPr
         }
       }
       if (!transitionOut) transitionOut = 'cut';
+      // flash: quantos quadros de luz antes e depois do corte (1 quadro na referência = 1 quadro no edit)
+      if (transitionOut === 'flash_white' || transitionOut === 'flash_black' || transitionOut === 'double_flash') {
+        const hit = (x: number) => (transitionOut === 'flash_black' ? x < 12 : x > 200);
+        const nb = lum.slice(0, 4).filter(hit).length, na = lum.slice(4).filter(hit).length;
+        trDur = { out: Math.max(0.5, nb) / 30, in: Math.max(0.5, na) / 30 };
+      }
     }
     if (effect === 'zoom_in' || effect === 'zoom_out') zoomN++;
     if (effect === 'shake') shakeN++;
     if (speed === 0.5) slowN++;
-    out.push(transitionOut ? { effect, speed, smooth, transitionOut } : { effect, speed, smooth });
+    out.push(transitionOut ? { effect, speed, smooth, transitionOut, ...(trDur ? { trDur } : {}) } : { effect, speed, smooth });
     onProgress((k + 1) / slots.length);
   }
   const bw = satN > 0 && satSum / satN < 0.06;

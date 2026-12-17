@@ -305,3 +305,14 @@ exatamente na dobra (top: 50%). Componente: src/components/Logo.tsx (`animate` =
 - Uma fase por vez; rodar `npm run build` antes de terminar e testar no Chrome.
 - Textos da interface em português do Brasil.
 - Antes de instalar uma lib nova, explicar por quê.
+
+- Slowed padrão: sem pedido na descrição, todo corte não achado quadro a quadro sai 0,5x liso (interpolado), como
+  nos edits de TikTok; corte achado usa a velocidade medida. "sem slowed"/"velocidade normal" no brief desliga.
+- Transição medida: whip só vale se há borrão dos dois lados do corte (câmera que já anda borrada no plano não é
+  transição); flash guarda quantos quadros de luz tem (`slot.trDur`), e o engine usa essa duração.
+- Escolha de cena: cena repetida custa +2,5 (só depois de usar as novas), nunca no corte do lado; 2º uso de uma
+  cena pula 1/3 dela pra frente; o trecho medido usa a duração × velocidade (slowed usa menos vídeo).
+- Letra que passa por flash/fundo claro: a leitura no vão (a cada 3 quadros) estica a frase. Apóstrofo lido
+  com confiança vale pra mesma palavra sem ele ("Its" → "It's"); letra solta no fim ("his am é") sai.
+- Timeline: alturas das faixas em variáveis (--h-video etc.), nomes não encolhem, faixas menores no celular.
+- Som: se o <audio> recusar tocar, o player toca pelo Web Audio.

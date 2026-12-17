@@ -317,11 +317,11 @@ export function Timeline() {
       <div className="tl-body">
       <div className="tl-heads" aria-hidden="true">
         <div style={{ height: 26 }} />
-        <div className="tl-head" style={{ height: 84 }}><IconMedia size={16} /> Vídeo</div>
-        <div className="tl-head" style={{ height: 30 }}><IconFx size={16} /> Efeitos</div>
-        <div className="tl-head" style={{ height: 40 }}><IconOverlay size={16} /> Overlay</div>
-        <div className="tl-head" style={{ height: 34 }}><IconText size={16} /> Texto</div>
-        {audioUrl && <div className="tl-head" style={{ height: 34 }}><IconAudio size={16} /> Áudio</div>}
+        <div className="tl-head" style={{ height: "var(--h-video)" }}><IconMedia size={16} /> Vídeo</div>
+        <div className="tl-head" style={{ height: "var(--h-fx)" }}><IconFx size={16} /> Efeitos</div>
+        <div className="tl-head" style={{ height: "var(--h-ov)" }}><IconOverlay size={16} /> Overlay</div>
+        <div className="tl-head" style={{ height: "var(--h-txt)" }}><IconText size={16} /> Texto</div>
+        {audioUrl && <div className="tl-head" style={{ height: "var(--h-au)" }}><IconAudio size={16} /> Áudio</div>}
       </div>
       <div className="tl-viewport">
       {mobile && <div className="center-head" aria-hidden="true" />}
@@ -334,7 +334,7 @@ export function Timeline() {
             {recipe.beats.map((b, k) => <span key={k} className="beat" style={{ left: b * pps }} />)}
           </div>
 
-          <div className="track" onPointerDown={(e) => { if (!mobile && e.target === e.currentTarget) scrub(e); }}>
+          <div className="track vid-track" onPointerDown={(e) => { if (!mobile && e.target === e.currentTarget) scrub(e); }}>
             {recipe.slots.map((s, idx) => {
               const clip = clips.find((c) => c.id === s.clipId);
               const slow = clip ? sourceTime(s, clip, 0).slowmo : false;
@@ -352,8 +352,9 @@ export function Timeline() {
                     onClick={() => { useStore.getState().select(s.id); seekTo(s.start + 0.01); }} />
                   {clip ? <div className="film" style={{ backgroundImage: `url(${scenes.find((x) => x.id === s.sceneId)?.thumb ?? clip.thumb})` }} /> : <div className="empty">vazio</div>}
                   <div className="meta">
-                    {s.effect !== 'none' && <span className="tag">{effectName(s.effect)}</span>}
-                    {slow && <span className="tag acc">lento</span>}
+                    {/* corte estreito: só o aviso (as etiquetas cobriam a imagem toda) */}
+                    {s.effect !== 'none' && (s.end - s.start) * pps >= 56 && <span className="tag">{effectName(s.effect)}</span>}
+                    {slow && (s.end - s.start) * pps >= 56 && <span className="tag acc">lento</span>}
                     {s.mismatch && <span className="tag warn" title={`Sem cena parecida: ${s.mismatch}`}>!</span>}
                   </div>
                   {(!mobile || selId === s.id) && <span className="handle" onPointerDown={(e) => resize(e, idx)} aria-hidden="true" />}

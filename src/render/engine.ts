@@ -146,7 +146,11 @@ export class Engine {
       this.waStartedAt = ctx.currentTime;
       return;
     }
-    if (this.audioEl) { this.audioEl.volume = clamp(this.get().recipe.volume ?? 1, 0, 1); this.audioEl.currentTime = at; this.audioEl.play().catch(() => {}); }
+    if (this.audioEl) { this.audioEl.volume = clamp(this.get().recipe.volume ?? 1, 0, 1); this.audioEl.currentTime = at;
+      // o <audio> não tocou (navegador recusou, formato): toca pelo Web Audio em vez de ficar sem som
+      const el = this.audioEl, key = this.audioKey;
+      el.play().catch((e: Error) => { if (e?.name !== 'AbortError' && el === this.audioEl) void this.audioFallback(el.src, key); });
+    }
   }
   private async audioFallback(url: string, key: string) {
     const buffer = await decodeAudio(url);
@@ -413,8 +417,9 @@ export class Engine {
     const outT: TransitionId = next ? slot.transitionOut : 'cut';
     const inT: TransitionId = prev ? prev.transitionOut : 'cut';
     // transição mais forte também dura um pouco mais (raiz da força: 2x = 41% mais longa)
-    const outD = Math.min((TRANS_DUR[outT]?.out ?? 0) * Math.sqrt(slot.trStrength ?? 1), dur * 0.45);
-    const inD = Math.min((TRANS_DUR[inT]?.in ?? 0) * Math.sqrt(prev?.trStrength ?? 1), dur * 0.45);
+    // duração medida na referência (flash de 1 quadro = 1 quadro) vale mais que a padrão
+    const outD = Math.min(slot.trDur ? slot.trDur.out : (TRANS_DUR[outT]?.out ?? 0) * Math.sqrt(slot.trStrength ?? 1), dur * 0.45);
+    const inD = Math.min(prev?.trDur ? prev.trDur.in : (TRANS_DUR[inT]?.in ?? 0) * Math.sqrt(prev?.trStrength ?? 1), dur * 0.45);
     const outP = outD > 0 && local > dur - outD ? (local - (dur - outD)) / outD : -1; // 0 → 1 até o corte
     const inP = inD > 0 && local < inD ? local / inD : -1; // 0 → 1 depois do corte
 

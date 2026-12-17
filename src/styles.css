@@ -698,3 +698,19 @@ details.more[open] > summary { margin-bottom: 6px; }
 .m-editor.wide .sheet { flex: 1; height: auto; }
 .m-main { overflow: hidden; }
 .m-editor.wide .sheet-back, .m-editor.wide .sheet { min-height: 0; max-height: 100%; }
+
+/* ---------- alturas das faixas (nomes e faixas sempre alinhados; tela baixa: tudo menor e rola) ---------- */
+.timeline { --h-video: 84px; --h-fx: 30px; --h-ov: 40px; --h-txt: 34px; --h-au: 34px; }
+.tl-head { flex-shrink: 0; }
+.tl-body { overflow-y: auto; overflow-x: hidden; }
+.vid-track { height: var(--h-video); }
+.fx-track { height: var(--h-fx); }
+.ov-track { height: var(--h-ov); }
+.txt-track { height: var(--h-txt); }
+.audio-track { height: var(--h-au); }
+.m-editor:not(.wide) .timeline { --h-video: 56px; --h-fx: 26px; --h-ov: 28px; --h-txt: 30px; --h-au: 26px; }
+@media (max-height: 820px) { .m-editor.wide .timeline { --h-video: 60px; --h-fx: 26px; --h-ov: 28px; --h-txt: 30px; --h-au: 28px; } }
+.tl-heads > * { flex-shrink: 0; }
+.tl-body { align-items: flex-start; }
+.tl-body .tl-scroll { overflow-y: hidden; }
+.m-editor:not(.wide) .timeline { --h-video: 50px; --h-fx: 22px; --h-ov: 24px; --h-txt: 28px; --h-au: 22px; }
