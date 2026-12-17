@@ -171,13 +171,20 @@ export function mismatchReason(r: ShotFeatures, s: ShotFeatures): string {
  * cena enquanto houver cena livre. `keepManual` mantém os cortes em que a pessoa escolheu a cena.
  */
 export type Keep = 'none' | 'manual' | 'assigned';
-export function matchScenesToReference(slots: Slot[], scenes: Scene[], keep: Keep = 'none', cast?: Pick<Recipe, 'people' | 'cast' | 'otherShow'>): Slot[] {
+export function matchScenesToReference(slots: Slot[], scenes: Scene[], keep: Keep = 'none', cast?: Pick<Recipe, 'people' | 'cast' | 'otherShow'>, bad?: Set<string>): Slot[] {
   const rule = cast ? castRule({ ...cast, slots: (cast as { slots?: Slot[] }).slots ?? slots }) : null;
   let pool = scenes.filter((s) => s.enabled && s.features);
   // cenas com quem não está no edit ficam de fora (se sobrar cena suficiente)
   if (rule && rule.allowed.size) {
     const clean = pool.filter((p) => !(p.features!.people ?? []).some((id) => !rule.allowed.has(id)));
     if (clean.length >= Math.min(4, slots.length)) pool = clean;
+  }
+  // edit de um ator só: só entram cenas com o personagem (nada de mão, sapato, tapete ou outra pessoa). Se tem
+  // menos cenas dele que cortes, a mesma cena dá mais de um corte, cada um num trecho diferente dela
+  const onlyMain = !!rule?.solo && rule.main !== undefined;
+  if (onlyMain) {
+    const mains = pool.filter((p) => (p.features!.people ?? []).includes(rule!.main!));
+    if (mains.length) pool = mains;
   }
   if (!pool.length || slots.some((s) => !s.refFeat)) return slots;
   const result = slots.map((s) => ({ ...s }));
@@ -186,22 +193,42 @@ export function matchScenesToReference(slots: Slot[], scenes: Scene[], keep: Kee
     || (!!s.sceneId && (keep === 'assigned' || (keep === 'manual' && !!s.manual)) && pool.some((p) => p.id === s.sceneId));
   const todo = result.map((_s, i) => i).filter((i) => !kept(result[i]));
   const used = new Set<string>(result.filter(kept).filter((s) => s.sceneId).map((s) => s.sceneId!));
+  // trechos de cada cena já usados (cena longa dá vários cortes, um trecho depois do outro)
+  const wins = new Map<string, number>();
+  // trecho w da cena: começa perto do início (onde a cena foi medida: rosto, cor) e anda pra frente
+  const windowOf = (sc: Scene, need: number) => {
+    for (let w = wins.get(sc.id) ?? 0; w < 8; w++) {
+      const off = sc.start + Math.min(0.15, Math.max(0, (sc.end - sc.start - need) / 2)) + w * need;
+      if (w > 0 && off + need > sc.end) return null;
+      if (!bad?.has(`${sc.id}@${w}`)) return { w, off };
+    }
+    return null;
+  };
   while (todo.length) {
     // pares possíveis com as cenas ainda livres (se acabaram, libera todas de novo)
     let free = pool.filter((p) => !used.has(p.id));
+    if (onlyMain) free = pool; // só cenas do personagem: a mesma cena volta, em outro trecho
     if (!free.length) { used.clear(); free = pool; }
-    let best = { i: -1, j: -1, cost: Infinity };
+    let best = { i: -1, j: -1, cost: Infinity, w: 0, off: 0 };
     for (const i of todo) {
       const sl = result[i], need = sl.end - sl.start;
+      // a referência não tem câmera lenta nesse corte: cena mais curta que o corte ficaria lenta → fora
+      const refSlow = typeof sl.speed === 'number' && sl.speed < 0.95;
       for (let j = 0; j < free.length; j++) {
         const sc = free[j], len = sc.end - sc.start;
-        const cost = shotDistance(sl.refFeat!, sc.features!) + castCost(rule, sl.refFeat!, sc.features!) + (len < need ? Math.min(1.5, (need - len) / need * 1.5) : 0);
-        if (cost < best.cost) best = { i, j, cost };
+        const win = windowOf(sc, need);
+        if (!win) continue;
+        const short = len < need ? (refSlow ? Math.min(1.5, (need - len) / need * 1.5) : 4) : 0;
+        const cost = shotDistance(sl.refFeat!, sc.features!) + castCost(rule, sl.refFeat!, sc.features!) + short
+          + (used.has(sc.id) ? 0.5 + win.w * 0.3 : 0); // cena repetida só depois das novas
+        if (cost < best.cost) best = { i, j, cost, w: win.w, off: win.off };
       }
     }
+    if (best.i < 0) break; // nenhum trecho sobrando
     const sl = result[best.i], sc = free[best.j];
     const need = sl.end - sl.start, len = sc.end - sc.start;
-    const offset = len > need ? sc.start + (len - need) / 2 : sc.start;
+    const offset = len > need ? Math.min(best.off, sc.end - need) : sc.start;
+    wins.set(sc.id, best.w + 1);
     result[best.i] = {
       ...sl, clipId: sc.clipId, sceneId: sc.id, clipOffset: +offset.toFixed(3), clipEnd: sc.end,
       mismatch: (() => {
@@ -213,6 +240,7 @@ export function matchScenesToReference(slots: Slot[], scenes: Scene[], keep: Kee
         return undefined;
       })(),
       look: lookFor(sl.refFeat!, sc.features!),
+      win: best.w,
     };
     used.add(sc.id);
     todo.splice(todo.indexOf(best.i), 1);
@@ -240,19 +268,71 @@ export function applyRepeats(slots: Slot[]): Slot[] {
   });
 }
 
-export function distribute(slots: Slot[], scenes: Scene[], keep: Keep = 'none', cast?: Pick<Recipe, 'people' | 'cast' | 'otherShow'>): Slot[] {
+export function distribute(slots: Slot[], scenes: Scene[], keep: Keep = 'none', cast?: Pick<Recipe, 'people' | 'cast' | 'otherShow'>, bad?: Set<string>): Slot[] {
   // só os cortes originais recebem cena nova; os que repetem copiam a do original (e não gastam cena)
   if (slots.some((s) => s.repeatOf)) {
     const own = slots.filter((s) => !s.repeatOf);
-    const done = new Map(distributeOwn(own, scenes, keep, cast).map((s) => [s.id, s]));
+    const done = new Map(distributeOwn(own, scenes, keep, cast, bad).map((s) => [s.id, s]));
     return applyRepeats(slots.map((s) => done.get(s.id) ?? s));
   }
-  return distributeOwn(slots, scenes, keep, cast);
+  return distributeOwn(slots, scenes, keep, cast, bad);
 }
 
-function distributeOwn(slots: Slot[], scenes: Scene[], keep: Keep = 'none', cast?: Pick<Recipe, 'people' | 'cast' | 'otherShow'>): Slot[] {
+/**
+ * Edit de um ator só: confere no próprio vídeo, no meio do trecho escolhido de cada corte, se o personagem está lá
+ * (a cena foi medida só no começo; no meio às vezes já é outra pessoa, ex.: o de bigode). Trecho sem ele, ou com
+ * outra pessoa dos vídeos que não pode aparecer, vai pra lista `bad` e as cenas são escolhidas de novo (até 3 vezes).
+ */
+export async function keepMainOnly(slots: Slot[], scenes: Scene[], recipe: Recipe, fileOf: (clipId: string) => Blob | undefined, onProgress?: (p: number) => void): Promise<Slot[]> {
+  const rule = castRule({ ...recipe, slots });
+  if (!rule?.solo || rule.main === undefined) return slots;
+  const people = recipe.people ?? [];
+  const main = people.find((p) => p.id === rule.main);
+  if (!main?.d) return slots;
+  const others = people.filter((p) => p.inScenes && !rule.allowed.has(p.id) && p.d);
+  const { framesAt } = await import('./analyze');
+  const { facesIn } = await import('./faces');
+  const bad = new Set<string>();
+  const ok = new Set<string>();
+  let cur = slots;
+  for (let round = 0; round < 3; round++) {
+    const check = cur.filter((s) => !s.repeatOf && !s.aligned && s.sceneId && s.clipId && !ok.has(`${s.sceneId}@${s.win ?? 0}`));
+    if (!check.length) break;
+    let found = 0;
+    const byClip = new Map<string, Slot[]>();
+    for (const s of check) byClip.set(s.clipId!, [...(byClip.get(s.clipId!) ?? []), s]);
+    let done = 0;
+    for (const [clipId, list] of byClip) {
+      const file = fileOf(clipId);
+      if (!file) continue;
+      // 2 quadros por trecho (a 30% e 75%): o personagem tem que estar nos dois
+      const times = list.flatMap((s) => [s.clipOffset + (s.end - s.start) * 0.3, s.clipOffset + (s.end - s.start) * 0.75]);
+      const seen = new Map<number, boolean>();
+      const frames: [number, HTMLCanvasElement][] = [];
+      await framesAt(file, times, 640, (t, c) => { const k = document.createElement('canvas'); k.width = c.width; k.height = c.height; k.getContext('2d')!.drawImage(c, 0, 0); frames.push([t, k]); });
+      for (const [t, c] of frames) {
+        const hits = await facesIn(c);
+        const isMain = hits.some((h) => faceDistance(h.d, main.d!) < 0.5 && others.every((o) => faceDistance(h.d, o.d!) > faceDistance(h.d, main.d!)));
+        const isOther = hits.some((h) => others.some((o) => faceDistance(h.d, o.d!) < 0.45 && faceDistance(h.d, o.d!) < faceDistance(h.d, main.d!)));
+        seen.set(+t.toFixed(2), isMain && !isOther);
+      }
+      for (const s of list) {
+        const a = seen.get(+(s.clipOffset + (s.end - s.start) * 0.3).toFixed(2));
+        const b = seen.get(+(s.clipOffset + (s.end - s.start) * 0.75).toFixed(2));
+        const key = `${s.sceneId}@${s.win ?? 0}`;
+        if (a === false && b === false) { bad.add(key); found++; } else ok.add(key);
+        onProgress?.(Math.min(1, (round + ++done / check.length) / 3));
+      }
+    }
+    if (!found) break;
+    cur = distribute(cur, scenes, 'manual', recipe, bad);
+  }
+  return cur;
+}
+
+function distributeOwn(slots: Slot[], scenes: Scene[], keep: Keep = 'none', cast?: Pick<Recipe, 'people' | 'cast' | 'otherShow'>, bad?: Set<string>): Slot[] {
   const canMatch = slots.length > 0 && slots.every((s) => s.refFeat) && scenes.some((s) => s.enabled && s.features);
-  if (canMatch) return matchScenesToReference(slots, scenes, keep, cast);
+  if (canMatch) return matchScenesToReference(slots, scenes, keep, cast, bad);
   const base = keep === 'none' ? slots.map((s) => ({ ...s, sceneId: undefined })) : keep === 'manual' ? slots.map((s) => (s.manual ? s : { ...s, sceneId: undefined })) : slots;
   return assignScenes(base, scenes, keep !== 'none').map((s) => ({ ...s, mismatch: undefined }));
 }

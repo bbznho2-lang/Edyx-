@@ -851,7 +851,7 @@ export function textBox(item: TextItem, W: number, H: number) {
   const ctx = measureCtx!;
   ctx.font = `${st.weight} ${Math.round(size)}px "${st.font}", Sora, sans-serif`;
   const lines = shown.split('\n');
-  const w = Math.max(size, ...lines.map((l) => ctx.measureText(l).width)) + size * 0.4;
+  const w = Math.max(size, ...lines.map((l) => ctx.measureText(l).width * (st.stretch ?? 1))) + size * 0.4;
   const h = size * 1.2 * lines.length + size * 0.2;
   const cx = st.align === 'left' ? st.x * W + w / 2 - size * 0.2 : st.align === 'right' ? st.x * W - w / 2 + size * 0.2 : st.x * W;
   return { cx: cx / W, cy: st.y, w: w / W, h: h / H, rot: st.rotation };
@@ -872,6 +872,8 @@ export function drawText(ctx: CanvasRenderingContext2D, item: TextItem, local: n
   ctx.translate(st.x * W, st.y * H + dy);
   if (st.rotation) ctx.rotate((st.rotation * Math.PI) / 180);
   ctx.scale(sc, sc);
+  // letra estreita (Arial Narrow = Arial apertada na largura): a mesma fonte, mais fina na horizontal
+  if (st.stretch && Math.abs(st.stretch - 1) > 0.01) ctx.scale(st.stretch, 1);
   ctx.font = `${st.weight} ${Math.round(size)}px "${st.font}", Sora, sans-serif`;
   ctx.textAlign = st.align;
   ctx.textBaseline = 'middle';
@@ -886,7 +888,8 @@ export function drawText(ctx: CanvasRenderingContext2D, item: TextItem, local: n
   }
   lines.forEach((ln, n) => {
     const y = y0 + n * lh;
-    if (st.shadow) { ctx.shadowColor = st.shadow.color; ctx.shadowBlur = st.shadow.blur * size; ctx.shadowOffsetY = size * 0.04; }
+    // brilho (sombra da mesma cor da letra) fica em volta, sem deslocar; sombra de outra cor cai um pouco
+    if (st.shadow) { ctx.shadowColor = st.shadow.color; ctx.shadowBlur = st.shadow.blur * size; ctx.shadowOffsetY = st.shadow.color.toLowerCase() === st.color.toLowerCase() ? 0 : size * 0.04; }
     if (st.stroke && st.stroke.width > 0) {
       ctx.lineWidth = st.stroke.width * size;
       ctx.strokeStyle = st.stroke.color;
@@ -895,6 +898,8 @@ export function drawText(ctx: CanvasRenderingContext2D, item: TextItem, local: n
     }
     ctx.fillStyle = st.color;
     ctx.fillText(ln, 0, y);
+    // brilho (glow, sombra da mesma cor): 2ª passada deixa a luz em volta forte como no edit de verdade
+    if (st.shadow && st.shadow.color.toLowerCase() === st.color.toLowerCase()) ctx.fillText(ln, 0, y);
     ctx.shadowColor = 'transparent';
   });
   ctx.restore();

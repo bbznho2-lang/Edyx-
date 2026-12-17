@@ -703,8 +703,41 @@ export async function readReferenceTexts(url: string, cuts: number[], onProgress
     const rgb = hexRgb(med(lyric.map((x) => hexRgb(x.style.color)[0])), med(lyric.map((x) => hexRgb(x.style.color)[1])), med(lyric.map((x) => hexRgb(x.style.color)[2])));
     const color = '#' + rgb.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('');
     // tamanho também é um só (palavra sem letra alta, como "ta-", media menor; frase longa, maior)
-    const size = med(lyric.map((x) => x.style.size));
-    for (const it of lyric) it.style = { ...it.style, font, weight, color, size, shadow: glow ? { color, blur: 0.35 } : undefined };
+    let size = med(lyric.map((x) => x.style.size));
+    // tamanho e largura pela tinta da letra: a caixa lida (largura ÷ altura) comparada com a mesma frase escrita na
+    // fonte escolhida. Letra mais estreita que a fonte = Arial Narrow (Arial apertada) → `stretch`
+    let stretch = 1, inkDy = 0;
+    try {
+      await document.fonts.load(`${weight} 100px "${font}"`);
+      const mc = document.createElement('canvas').getContext('2d')!;
+      mc.font = `${weight} 100px "${font}", sans-serif`;
+      mc.textBaseline = 'middle'; // igual ao desenho (drawText): o meio da tinta fica um pouco abaixo do "middle"
+      const fits = lyric.map((it) => {
+        const c = cands.find((x) => x.item.id === it.id);
+        const txt = c?.s.text.split('\n')[0] ?? '';
+        if (!c || norm(txt).length < 5) return null;
+        const m = mc.measureText(txt);
+        const hr = m.actualBoundingBoxAscent + m.actualBoundingBoxDescent, wr = m.actualBoundingBoxLeft + m.actualBoundingBoxRight;
+        const ha = c.s.box.y1 - c.s.box.y0, wa = c.s.box.x1 - c.s.box.x0;
+        if (hr <= 0 || wr <= 0 || ha <= 0) return null;
+        // dy: quanto o meio da tinta fica abaixo do ponto de desenho, em fração do quadro
+        const k = ha / hr;
+        return { st: (wa / ha) / (wr / hr), size: (k * 100) / H, dy: (((m.actualBoundingBoxDescent - m.actualBoundingBoxAscent) / 2) * k) / H };
+      }).filter(Boolean) as { st: number; size: number; dy: number }[];
+      if (fits.length >= 3) {
+        const st0 = med(fits.map((f) => f.st));
+        if (st0 < 0.93) stretch = +Math.max(0.6, st0).toFixed(3);
+        size = +med(fits.map((f) => f.size)).toFixed(4);
+        inkDy = med(fits.map((f) => f.dy));
+      }
+    } catch { /* sem medida: fica a largura normal */ }
+    // lugar: um só pra letra (a leitura de cada etapa varia uns pixels e a letra "pulava" de uma pra outra)
+    const lx = med(lyric.map((x) => x.style.x)), ly = med(lyric.map((x) => x.style.y));
+    for (const it of lyric) {
+      const near = Math.abs(it.style.x - lx) < 0.08 && Math.abs(it.style.y - ly) < 0.05;
+      // y lido é o meio da tinta; o desenho usa o meio da letra: desconta a diferença
+      it.style = { ...it.style, font, weight, color, size, stretch, shadow: glow ? { color, blur: 0.35 } : undefined, ...(near ? { x: lx, y: +(ly - inkDy).toFixed(4), align: 'center' as const } : {}) };
+    }
   }
   // o mesmo texto lido duas vezes ao mesmo tempo: fica um
   const dedup = merged.filter((it, k) => !merged.some((o, j) => j !== k && Math.min(o.end, it.end) - Math.max(o.start, it.start) > 0.5 * (it.end - it.start) && norm(o.content).includes(norm(it.content)) && (norm(o.content) !== norm(it.content) || j < k)));

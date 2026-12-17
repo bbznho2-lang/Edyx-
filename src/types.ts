@@ -41,6 +41,7 @@ export type Slot = {
   end: number;
   clipId?: string;          // vídeo de origem (episódio ou clipe)
   sceneId?: string;         // cena detectada que está nesse corte
+  win?: number;             // qual trecho da cena (cena longa dá vários cortes, um trecho depois do outro)
   clipOffset: number;       // segundo do vídeo de origem onde começa
   clipEnd?: number;         // fim da cena no vídeo de origem (não invade a próxima cena)
   effect: EffectId;
@@ -95,6 +96,8 @@ export type TextStyle = {
   rotation: number;   // graus
   opacity: number;
   upper?: boolean;
+  /** largura da letra (1 = normal; 0,82 = estreita como Arial Narrow), medida na referência */
+  stretch?: number;
 };
 
 /** Texto como bloco na faixa de texto da timeline: começa, termina e tem estilo próprio. */

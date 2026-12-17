@@ -228,6 +228,14 @@ Web app (PWA no futuro) em português do Brasil, com público global. Fluxo:
   quadro e troca a leitura se for tão boa ou mais completa. Etapas da letra crescendo: frase final = a mais
   completa do fim; cada leitura vira o começo dela (aceita 1 letra errada) e leva a mesma escrita da final.
   Leitura que é só o fim da frase de antes (`fuzzyIn`) é ela ainda. OCR ~52 s (antes 31 s).
+- Letra da música com um lugar só (x/y medianos; antes "pulava" entre etapas) e `style.stretch` (largura medida:
+  caixa lida largura÷altura contra a mesma frase na fonte; 0,8 ≈ Arial Narrow; engine escala na horizontal).
+  Tamanho pela altura da tinta. Brilho (sombra da cor da letra) sem deslocar e desenhado 2x.
+- Edit de um ator só (`castRule.solo`): só entram cenas com o personagem principal; cena longa dá vários cortes
+  (`slot.win` = trecho, começa perto do início da cena, onde ela foi medida). Cena mais curta que o corte, com a
+  referência sem slowed nele, custa +4 (era o que deixava corte lento). `keepMainOnly` (depois do alinhamento)
+  decodifica 2 quadros de cada trecho e confere o rosto; trecho sem ele ou com outra pessoa dos vídeos vai pra `bad`
+  e as cenas são escolhidas de novo (até 3x).
 - Rosto: caixa ≥ 80% da altura do quadro é engano (imagem borrada). `castRule.solo` (edit de um ator só): cena
   sem ninguém custa +0,6 em corte sem rosto achado; 2ª pessoa da referência só se aparece junto com a 1ª ou rosto
   > 0,75 de distância.

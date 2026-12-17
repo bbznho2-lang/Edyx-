@@ -3,7 +3,7 @@ import { useStore } from '../store';
 import { assignScenes, buildRecipe, cutsWithin, detectBeats, detectScenes, readClip, recipeFromBpm, refineCuts, scanFile, scanVideo, type Sample } from '../analysis/analyze';
 import { hasAI } from '../ai';
 import { readReferenceLocal } from '../analysis/reference';
-import { buildCast, castRule, distribute, referenceFeatures, sceneFeatures } from '../analysis/match';
+import { buildCast, castRule, distribute, keepMainOnly, referenceFeatures, sceneFeatures } from '../analysis/match';
 import { alignSlots, overlaysFromSlots } from '../analysis/align';
 import { overlayById } from '../render/overlays';
 import { referenceFps } from '../analysis/fps';
@@ -244,6 +244,14 @@ export function StartScreen() {
         } catch (e: any) {
           if (e?.message === 'cancelado') throw e;
           alignNote = 'Não deu pra comparar quadro a quadro neste navegador: as cenas foram escolhidas pela semelhança.';
+        }
+        // edit de um ator só: confere no vídeo se o personagem está mesmo em cada trecho escolhido
+        if (recipe.people?.length) {
+          try {
+            recipe.slots = await keepMainOnly(recipe.slots, scenes, recipe, (id) => files[clips.findIndex((c) => c.id === id)],
+              (p) => s.setProgress('Conferindo o personagem em cada corte…', 0.97 + p * 0.02));
+            alive();
+          } catch (e: any) { if (e?.message === 'cancelado') throw e; }
         }
         const weak = recipe.slots.filter((x) => x.mismatch).length;
         const rule = castRule(recipe);
