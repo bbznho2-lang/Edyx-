@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { useStore } from '../store';
 import { assignScenes, buildRecipe, cutsWithin, detectBeats, detectScenes, readClip, recipeFromBpm, refineCuts, scanFile, scanVideo, type Sample } from '../analysis/analyze';
 import { hasAI } from '../ai';
@@ -21,11 +21,13 @@ import { readReferenceTexts } from '../analysis/text';
 import type { TextItem } from '../types';
 import { keepFile, startProject } from '../projects';
 import { AiModal, BriefBox } from './Brief';
-import { ASPECTS, setRefRatio, type Aspect, type Clip, type Scene } from '../types';
+import { ASPECTS, setRefRatio, type Aspect, type Clip, type Scene, type Slot } from '../types';
 import { loadVideo } from '../analysis/analyze';
 import { Logo } from './Logo';
 import { holdSmooth } from '../render/smoothPreview';
 import { IconCheck, IconMoon, IconSun, IconUpload } from './Icons';
+import { feed } from '../analysis/feed';
+import { Analyzing } from './Analyzing';
 
 export function ThemeToggle() {
   const theme = useStore((s) => s.theme);
@@ -76,20 +78,10 @@ export function AiButton() {
 let runId = 0;
 
 /** Porcentagem, tempo e um aviso se a mesma etapa demorar (celular é bem mais lento que computador). */
-function Waiting({ value, label }: { value: number; label: string }) {
-  const [now, setNow] = useState(Date.now());
-  const [since, setSince] = useState(Date.now());
-  const [start] = useState(Date.now());
-  useEffect(() => { setSince(Date.now()); }, [Math.round(value * 100), label]);
-  useEffect(() => { const id = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(id); }, []);
-  const sec = Math.round((now - start) / 1000);
-  const stuck = now - since > 25000;
-  return (
-    <p className="hint" aria-live="polite">
-      {Math.round(value * 100)}% · {Math.floor(sec / 60)}:{String(sec % 60).padStart(2, '0')}
-      {stuck && <><br />Essa etapa está demorando. No celular, episódio inteiro leva alguns minutos: deixe a tela ligada e o Edyx aberto na frente.</>}
-    </p>
-  );
+/** Mostra na tela de espera a cena (miniatura) de cada corte. */
+function showPlaced(slots: Slot[], scenes: Scene[]) {
+  const by = new Map(scenes.map((x) => [x.id, x.thumb]));
+  feed.place(slots.map((x) => (x.sceneId ? by.get(x.sceneId) ?? null : null)));
 }
 
 export function StartScreen() {
@@ -106,6 +98,7 @@ export function StartScreen() {
     const files = [...sources];
     setError('');
     s.reset();
+    feed.reset();
     s.setScreen('analyzing');
     const my = ++runId;
     const alive = () => { if (my !== runId) throw new Error('cancelado'); };
@@ -148,6 +141,14 @@ export function StartScreen() {
         exact.splice(0, exact.length, ...exact.filter((t) => t < realEnd - 0.05));
         duration = realEnd;
       }
+      {
+        const bounds = [0, ...exact, duration];
+        const mids = bounds.slice(0, -1).map((a, i) => +((a + bounds[i + 1]) / 2).toFixed(3));
+        const urls = new Map<number, string>();
+        void framesAt(ref, mids, 120, (t, c) => { urls.set(t, c.toDataURL('image/jpeg', 0.7)); })
+          .then(() => feed.refCuts(mids.map((m, i) => ({ url: urls.get(m) ?? [...urls].find(([t]) => Math.abs(t - m) < 0.02)?.[1] ?? '', dur: bounds[i + 1] - bounds[i] }))))
+          .catch(() => {});
+      }
       s.setProgress('Ouvindo as batidas da música…', 0.3);
       alive();
       const { beats, bpm: foundBpm } = await detectBeats(ref);
@@ -163,14 +164,17 @@ export function StartScreen() {
         // o navegador não abre esse vídeo (ex.: HEVC/H.265): converte aqui mesmo pra H.264 e segue
         if (!(await opensHere(clip))) {
           const name = files[i].name;
-          const conv = await convertForBrowser(files[i], clip.width || 1920, clip.height || 1080, (p) =>
-            s.setProgress(`Preparando ${name} (esse formato não abre direto no navegador; só na 1ª vez)… ${Math.round(p * 100)}%`, base + span * 0.5 * p));
+          const cdur = clip.duration;
+          const conv = await convertForBrowser(files[i], clip.width || 1920, clip.height || 1080, (p) => (feed.reading(`${name} (convertendo)`, p * cdur, cdur),
+            s.setProgress(`Preparando ${name} (esse formato não abre direto no navegador; só na 1ª vez)… ${Math.round(p * 100)}%`, base + span * 0.5 * p)));
           alive();
           files[i] = conv;
           clip = await readClip(conv);
         }
         clips.push(clip);
-        const found = await detectScenes(clip, (p) => s.setProgress(`Cortando as cenas de ${files[i].name} (${i + 1}/${files.length})…`, base + span * p));
+        const cl = clip, nm = files[i].name;
+        const found = await detectScenes(clip, (p) => (feed.reading(nm, p * cl.duration, cl.duration), s.setProgress(`Cortando as cenas de ${files[i].name} (${i + 1}/${files.length})…`, base + span * p)));
+        feed.doneReading();
         scenes.push(...found);
         alive();
       }
@@ -243,16 +247,19 @@ export function StartScreen() {
         const asked = readBrief(useStore.getState().brief).speed ?? 0.5;
         if (asked !== 1) recipe.slots = recipe.slots.map((x) => (x.flat ? x : { ...x, speed: asked, smooth: asked < 1 ? true : x.smooth }));
         recipe.slots = distribute(recipe.slots, scenes, 'none', recipe);
+        showPlaced(recipe.slots, scenes);
         // cada corte procurado quadro a quadro nos seus vídeos: momento exato, velocidade, zoom, espelho e cor
         try {
           const al = await alignSlots(ref, recipe.slots, scenes, clips, async (c) => files[clips.indexOf(c)],
             recipe.aspect, (p) => s.setProgress('Achando cada corte nos seus vídeos…', 0.93 + p * 0.035), alive,
             recipe.fps ?? 30, (p) => s.setProgress('Medindo movimento, luz, desfoque e cor de cada quadro…', 0.965 + p * 0.03));
           recipe.slots = applyRepeats(al.slots);
+          showPlaced(recipe.slots, scenes);
           // outra série: refaz a escolha das cenas trocando o elenco (casal da referência → casal dos vídeos)
           if (al.otherShow && recipe.people?.length) {
             recipe.otherShow = true;
             recipe.slots = distribute(recipe.slots, scenes, 'manual', recipe);
+            showPlaced(recipe.slots, scenes);
           }
           if (al.refAr) recipe.refAr = al.refAr;
           const ovs = overlaysFromSlots(al.slots);
@@ -279,6 +286,7 @@ export function StartScreen() {
           try {
             recipe.slots = await keepMainOnly(recipe.slots, scenes, recipe, (id) => files[clips.findIndex((c) => c.id === id)],
               (p) => s.setProgress('Conferindo o personagem em cada corte…', 0.97 + p * 0.02));
+            showPlaced(recipe.slots, scenes);
             alive();
           } catch (e: any) { if (e?.message === 'cancelado') throw e; }
         }
@@ -302,6 +310,7 @@ export function StartScreen() {
       s.addScenes(scenes);
       // guarda como cada corte saiu da referência (o botão de IA usa pra "igual à referência")
       recipe.slots = recipe.slots.map((x) => ({ ...x, orig: { effect: x.effect, intensity: x.intensity, transitionOut: x.transitionOut, fx: x.fx, speed: x.speed, curve: x.curve, smooth: x.smooth, keysOn: x.keysOn, look: x.look } }));
+      showPlaced(recipe.slots, scenes);
       s.setRecipe(recipe);
       // 4. o pedido: slowed, cor e, com IA, personagens e efeitos da referência
       try {
@@ -372,20 +381,7 @@ export function StartScreen() {
   }
 
   if (s.screen === 'analyzing') {
-    return (
-      <div className="start">
-        <div className="start-main">
-          <Logo size={72} animate />
-          <p className="lead">{s.progress.label}</p>
-          <div className="progress" role="progressbar" aria-valuenow={Math.round(s.progress.value * 100)} aria-valuemin={0} aria-valuemax={100}>
-            <div style={{ width: `${s.progress.value * 100}%` }} />
-          </div>
-          <Waiting value={s.progress.value} label={s.progress.label} />
-          <button className="btn ghost" onClick={() => { runId++; s.setScreen('start'); }}>Cancelar</button>
-          <p className="hint">Os vídeos são lidos no seu aparelho. Com a IA ligada, só alguns quadros pequenos vão pra ela.</p>
-        </div>
-      </div>
-    );
+    return <Analyzing label={s.progress.label} value={s.progress.value} onCancel={() => { runId++; s.setScreen('start'); }} />;
   }
 
   return (

@@ -2,6 +2,7 @@ import { keepFile } from '../projects';
 import type { Aspect, Clip, Recipe, Scene, Slot, TransitionId } from '../types';
 import { uid } from '../store';
 import { decodeAudio } from './audio';
+import { feed } from './feed';
 
 /** Celular/tablet: decodifica vídeo mais devagar e tem regras próprias pra vídeo fora da tela. */
 export const isMobile = () => /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent));
@@ -534,7 +535,7 @@ async function codecOf(clip: Clip): Promise<string> {
  * Lê um vídeo por decodificação (Mediabunny/WebCodecs), a cada `step` segundos: miniatura cinza 64x36 com
  * histograma (cortes e índice) e, quando `keep` pede, um quadro maior em JPEG (rostos, cor, IA).
  */
-async function scanByDecode(clip: Clip, step: number, keep: (t: number, diff: number) => { w: number; h: number; cover?: boolean } | null, onProgress: (p: number) => void): Promise<Sample[]> {
+async function scanByDecode(clip: Clip, step: number, keep: (t: number, diff: number) => { w: number; h: number; cover?: boolean } | null, onProgress: (p: number) => void, onFrame?: (t: number, url: string) => void): Promise<Sample[]> {
   const { ALL_FORMATS, BlobSource, CanvasSink, Input } = await import('mediabunny');
   const input = new Input({ source: new BlobSource(await (await fetch(clip.url)).blob()), formats: ALL_FORMATS });
   try {
@@ -563,6 +564,7 @@ async function scanByDecode(clip: Clip, step: number, keep: (t: number, diff: nu
         const c = document.createElement('canvas'); c.width = want.w; c.height = want.h;
         c.getContext('2d')!.drawImage(w.canvas as any, 0, 0, want.w, want.h);
         sample.frame = c.toDataURL('image/jpeg', 0.8);
+        onFrame?.(t, sample.frame);
       }
       out.push(sample);
       if (n % 25 === 0) { onProgress(Math.min(1, t / dur)); await new Promise((r) => setTimeout(r, 0)); }
@@ -577,8 +579,10 @@ export async function detectScenes(clip: Clip, onProgress: (p: number) => void):
   // guarda 2 quadros de cada cena (0,4 s e 1,6 s depois do corte): miniatura, rostos e IA
   let lastCut = 0;
   let wants = [0.4, 1.6];
+  let firstOfScene = false;
   const keep = (t: number, diff: number) => {
     if (diff > 0.3 && t - lastCut >= 0.6) { lastCut = t; wants = [t + 0.4, t + 1.6]; }
+    firstOfScene = wants.length === 2 && t >= wants[0];
     // no formato do próprio vídeo (vídeo em pé fica em pé): sem faixas pretas atrapalhando rosto e cor
     if (wants.length && t >= wants[0]) { wants.shift(); const k = 640 / Math.max(clip.width, clip.height); return { w: Math.round(clip.width * k), h: Math.round(clip.height * k), cover: true }; }
     return null;
@@ -587,7 +591,9 @@ export async function detectScenes(clip: Clip, onProgress: (p: number) => void):
   // (1440p, 50 qps, HEVC com placa de vídeo), que tocando acelerado não dá conta. Se o navegador não decodificar,
   // tenta tocando; se nem assim, avisa (antes ficava 1 cena só e o edit inteiro com o mesmo trecho).
   let samples: Sample[] = [];
-  try { samples = await scanByDecode(clip, step, keep, onProgress); } catch (e) { console.warn('[edyx] leitura por decodificação falhou', e); samples = []; }
+  // a tela de espera mostra cada cena nova assim que ela aparece (1º quadro guardado de cada plano)
+  const shown = (t: number, url: string) => { if (firstOfScene) feed.scene(url, t); };
+  try { samples = await scanByDecode(clip, step, keep, onProgress, shown); } catch (e) { console.warn('[edyx] leitura por decodificação falhou', e); samples = []; }
   if (samples.length < 3 && (!clip.width || !clip.height)) samples = []; // o navegador nem abriu a imagem
   else if (samples.length < 3) {
     lastCut = 0; wants = [0.4, 1.6];

@@ -360,3 +360,8 @@ exatamente na dobra (top: 50%). Componente: src/components/Logo.tsx (`animate` =
 - Voltar (src/back.ts): entrada a mais no histórico; botão voltar do celular/navegador fecha a gaveta aberta,
   depois editor → projetos, resultado → editor, novo projeto → projetos. ← do editor = projetos; "Resultado" é
   uma ferramenta da barra; ← do resultado = editor.
+- Tela de espera da análise (src/components/Analyzing.tsx + src/analysis/feed.ts): mostra o trabalho acontecendo:
+  faixa com os cortes da referência (miniatura do meio, largura = duração) e, embaixo, a cena escolhida de cada
+  corte entrando (`showPlaced` depois de cada `distribute`/alinhamento); grade das cenas aparecendo conforme o
+  `detectScenes` corta (1º quadro guardado de cada plano, via `onFrame` do `scanByDecode`); régua do vídeo sendo
+  lido/convertido. Só tempo decorrido (previsão de quanto falta enganava: etapas com ritmos diferentes).
