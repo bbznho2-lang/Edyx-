@@ -752,3 +752,4 @@ details.more[open] > summary { margin-bottom: 6px; }
 .anz-foot { display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; }
 @media (prefers-reduced-motion: reduce) { .anz-slot.on, .anz-scene, .anz-scene.ghost { animation: none; } }
 .anz-strip { scrollbar-width: thin; scrollbar-color: var(--surface-3) transparent; }
+.anz-bar.thin { height: 4px; }

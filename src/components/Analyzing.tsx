@@ -50,6 +50,13 @@ export function Analyzing({ label, value, onCancel }: { label: string; value: nu
         </section>
       )}
 
+      {f.letters !== undefined && (
+        <section className="anz-sec">
+          <h3>Letras do edit <span>{f.letters >= 1 ? 'lidas' : `lendo… ${Math.round(f.letters * 100)}%`}</span></h3>
+          <div className="anz-bar thin"><div style={{ width: `${f.letters * 100}%` }} /></div>
+        </section>
+      )}
+
       <section className="anz-sec">
         <h3>Cenas dos seus vídeos <span>{f.sceneCount ? `${f.sceneCount} achadas` : 'procurando…'}</span></h3>
         {f.reading && (

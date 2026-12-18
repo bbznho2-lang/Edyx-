@@ -64,6 +64,9 @@ export type Slot = {
   cam?: CamKey[];
   /** true = movimento de câmera ligado (desligado por padrão: ficava um balanço que a referência não tem) */
   camOn?: boolean;
+  /** borrão de movimento medido na referência (comprimento, ângulo em graus); vale sem keyframes medidos e com `blurOn !== false` */
+  refBlur?: { len: number; ang: number };
+  blurOn?: boolean;
   /** onde está o rosto na cena (fração da imagem): o movimento de câmera aproxima em volta dele */
   anchor?: { x: number; y: number };
   curve?: import('./render/speed').CurveId; // curva de velocidade (slowed suave, montagem…)

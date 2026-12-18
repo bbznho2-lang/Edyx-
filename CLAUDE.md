@@ -365,3 +365,12 @@ exatamente na dobra (top: 50%). Componente: src/components/Logo.tsx (`animate` =
   corte entrando (`showPlaced` depois de cada `distribute`/alinhamento); grade das cenas aparecendo conforme o
   `detectScenes` corta (1º quadro guardado de cada plano, via `onFrame` do `scanByDecode`); régua do vídeo sendo
   lido/convertido. Só tempo decorrido (previsão de quanto falta enganava: etapas com ritmos diferentes).
+- Letras lidas DENTRO da análise (tela de espera, depois de escolher as cenas; em paralelo com o corte das cenas as
+  duas disputavam o processador e as letras quase não andavam): `readTexts` → `waitTexts` → `textsForEdit`; o editor
+  já abre com elas. OCR tira os quadros por Mediabunny (`openFrames`, quadro exato; <video> só se não decodificar).
+  Limite de 20 s por leitura conta do começo dela (fila própria, uma por leitor): antes contava da entrada na fila,
+  leitura esperando a vez virava "travou" e depois de 3 o resto do vídeo era descartado (letras paravam em 15 s).
+  Leitura do movimento de câmera pulada na análise (desligado e lento; `EDYX_CAM` no localStorage lê).
+- Borrão de movimento da referência (src/analysis/refBlur.ts, `slot.refBlur`, `blurOn`): força das bordas em 4
+  direções em 3 quadros do corte; uma direção < 45% da mais forte e < 60% do normal do edit em 2+ quadros = borrão
+  (ex.: abertura com a pessoa correndo). Engine usa o `smear` (agora média exata de até 32 cópias, sem imagem dupla).

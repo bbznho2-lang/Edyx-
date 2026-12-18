@@ -437,6 +437,8 @@ export class Engine {
     }
     let bright = 1, contrast = 1, sat = 1, zblur = 0;
     let mblur: [number, number] | null = null;
+    // borrão de movimento medido na referência (a pessoa passando rápido, toda arrastada)
+    if (slot.refBlur && slot.blurOn !== false && !(slot.keysOn !== false && slot.keys && slot.keys.length > 1)) { const a = (slot.refBlur.ang * Math.PI) / 180; mblur = [Math.cos(a) * slot.refBlur.len, Math.sin(a) * slot.refBlur.len]; }
     // pilha de efeitos: o efeito do corte (o corte todo) + os da lista do corte, cada um no seu trecho e com sua força
     const layers: { id: EffectId; I: number; p: number; local: number }[] = [];
     if (slot.effect !== 'none') layers.push({ id: slot.effect, I, p, local });
@@ -775,12 +777,16 @@ export class Engine {
     const W = this.canvas.width, H = this.canvas.height;
     this.tmp.width = W; this.tmp.height = H;
     this.tmp.getContext('2d')!.drawImage(this.canvas, 0, 0);
-    const len = Math.hypot(x, y), step = 0.011 * Math.max(W, H) * len;
+    // média de cópias espalhadas ao longo do arrasto (a i-ésima com opacidade 1/(i+1) dá a média exata): borrão
+    // contínuo, sem imagem dupla; arrasto longo usa mais cópias (uma a cada ~3 px)
+    const len = Math.hypot(x, y), spread = 0.088 * Math.max(W, H) * len;
     const ux = x / len, uy = y / len;
+    const N = Math.max(8, Math.min(32, Math.round(spread / 3)));
     this.ctx.save();
-    for (let n = 1; n <= 8; n++) {
-      this.ctx.globalAlpha = 0.24;
-      for (const sgn of [-1, 1]) this.ctx.drawImage(this.tmp, ux * step * n * sgn * 0.5, uy * step * n * sgn * 0.5);
+    for (let i = 0; i < N; i++) {
+      const o = (i / (N - 1) - 0.5) * spread;
+      this.ctx.globalAlpha = 1 / (i + 1);
+      this.ctx.drawImage(this.tmp, ux * o, uy * o);
     }
     this.ctx.restore();
   }

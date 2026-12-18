@@ -374,6 +374,28 @@ export type TextRead = { items: TextItem[]; drafts: TextItem[]; review: number }
  * Lê o vídeo de referência a cada 0,25 s e monta os blocos de texto. `cuts` (início de cada corte) serve pra
  * acertar a entrada e a saída do texto no corte mais perto, como num edit de verdade.
  */
+/**
+ * Quadros do vídeo no tamanho de leitura (1280 no lado maior). Primeiro decodificando o arquivo (Mediabunny,
+ * quadro exato); se o navegador não decodificar, pulando no <video> como antes.
+ */
+async function openFrames(url: string): Promise<{ W: number; H: number; duration: number; at: (t: number) => Promise<CanvasImageSource | null>; close: () => void }> {
+  try {
+    const { ALL_FORMATS, BlobSource, CanvasSink, Input } = await import('mediabunny');
+    const input = new Input({ source: new BlobSource(await (await fetch(url)).blob()), formats: ALL_FORMATS });
+    const track = await input.getPrimaryVideoTrack();
+    if (!track || !(await track.canDecode())) throw new Error('sem decodificador');
+    const k = 1280 / Math.max(track.displayWidth, track.displayHeight);
+    const W = Math.round(track.displayWidth * k), H = Math.round(track.displayHeight * k);
+    const duration = await track.computeDuration();
+    const sink = new CanvasSink(track, { width: W, height: H, fit: 'fill' });
+    return { W, H, duration, at: async (t) => ((await sink.getCanvas(t))?.canvas as any) ?? null, close: () => (input as any).dispose?.() };
+  } catch {
+    const v = await loadVideo(url);
+    const k = 1280 / Math.max(v.videoWidth, v.videoHeight);
+    return { W: Math.round(v.videoWidth * k), H: Math.round(v.videoHeight * k), duration: v.duration, at: async (t) => { await seek(v, t); return v; }, close: () => v.removeAttribute('src') };
+  }
+}
+
 export async function readReferenceTexts(url: string, cuts: number[], onProgress: (done: number, total: number) => void): Promise<TextRead> {
   const T = await import('tesseract.js');
   const scheduler = T.createScheduler();
@@ -389,11 +411,10 @@ export async function readReferenceTexts(url: string, cuts: number[], onProgress
     await w.setParameters({ tessedit_pageseg_mode: T.PSM.SINGLE_BLOCK });
     scheduler.addWorker(w);
   }
-  const v = await loadVideo(url);
-  const W0 = v.videoWidth, H0 = v.videoHeight, duration = v.duration;
-  // letra grande lê melhor: o quadro vai pra 1280 no lado maior
-  const k = 1280 / Math.max(W0, H0);
-  const W = Math.round(W0 * k), H = Math.round(H0 * k);
+  // quadros decodificados direto do arquivo (Mediabunny): o quadro certo em todo pedido. Pular no <video> às
+  // vezes devolvia o quadro velho ou nenhum, e a leitura saía diferente a cada vez (letras faltando no fim)
+  const src = await openFrames(url);
+  const { W, H, duration } = src;
   const times: number[] = [];
   for (let t = STEP / 2; t < duration; t += STEP) times.push(t);
   const seen: Seen[] = [];
@@ -413,9 +434,10 @@ export async function readReferenceTexts(url: string, cuts: number[], onProgress
     const probe: HTMLCanvasElement[] = [];
     const every = Math.max(1, Math.floor(times.length / 16));
     for (let i = 0; i < times.length; i += every) {
-      await seek(v, times[i]);
+      const fr = await src.at(times[i]);
+      if (!fr) continue;
       const c = document.createElement('canvas'); c.width = W; c.height = H;
-      c.getContext('2d', { willReadFrequently: true })!.drawImage(v, 0, 0, W, H);
+      c.getContext('2d', { willReadFrequently: true })!.drawImage(fr, 0, 0, W, H);
       probe.push(c);
     }
     key = keyColor(probe);
@@ -423,14 +445,23 @@ export async function readReferenceTexts(url: string, cuts: number[], onProgress
   (globalThis as any).__edyxTextKey = key;
   // leitura com limite de tempo: o leitor às vezes para de responder (pouca memória) e a leitura ficava presa pra
   // sempre. Passou do limite, conta como "não leu"; depois de 3 assim, o leitor é dado como parado e o resto
-  // termina na hora com o que já foi lido
+  // termina na hora com o que já foi lido. O limite conta do COMEÇO da leitura: a fila é nossa (uma leitura por
+  // leitor de cada vez); antes contava desde a entrada na fila e leitura só esperando a vez virava "travou", o
+  // leitor era dado como parado no meio do vídeo e as letras do fim sumiam
   let stalls = 0;
   const EMPTY = { data: { lines: [] } };
-  const job = (im: unknown): Promise<any> => {
-    if (stalls >= 3) return Promise.resolve(EMPTY);
+  let busy = 0;
+  const waiting: (() => void)[] = [];
+  const slot = () => (busy < nWorkers ? (busy++, Promise.resolve()) : new Promise<void>((r) => waiting.push(() => { busy++; r(); })));
+  const free = () => { busy--; waiting.shift()?.(); };
+  const job = async (im: unknown): Promise<any> => {
+    await slot();
+    if (stalls >= 3) { free(); return EMPTY; }
     return new Promise((res) => {
-      const t = setTimeout(() => { stalls++; res(EMPTY); }, 20000);
-      scheduler.addJob('recognize', im as any).then((r) => { clearTimeout(t); res(r); }, () => { clearTimeout(t); res(EMPTY); });
+      let over = false;
+      const t = setTimeout(() => { over = true; stalls++; console.warn('[edyx] leitor de letras travou', stalls); res(EMPTY); }, 20000);
+      // a vaga só volta quando o leitor termina de verdade (se travou, ele segue ocupado)
+      scheduler.addJob('recognize', im as any).then((r) => { clearTimeout(t); if (!over) res(r); }, () => { clearTimeout(t); if (!over) res(EMPTY); }).finally(free);
     });
   };
   // cada pedaço é lido de até 4 jeitos (claros / cinza / traço fino / só a cor da letra); fica a mais confiante
@@ -471,9 +502,10 @@ export async function readReferenceTexts(url: string, cuts: number[], onProgress
   };
   try {
     for (const t of times) {
-      await seek(v, t);
+      const fr = await src.at(t);
+      if (!fr) { onProgress(++done, times.length); continue; }
       // compara por blocos: um texto que aparece muda só um pedaço da imagem
-      tctx.drawImage(v, 0, 0, 96, 96);
+      tctx.drawImage(fr, 0, 0, 96, 96);
       const cur = tctx.getImageData(0, 0, 96, 96).data;
       let diff = Infinity;
       if (lastTiny) {
@@ -490,7 +522,7 @@ export async function readReferenceTexts(url: string, cuts: number[], onProgress
       const c = document.createElement('canvas');
       c.width = W; c.height = H;
       const ctx = c.getContext('2d', { willReadFrequently: true })!;
-      ctx.drawImage(v, 0, 0, W, H);
+      ctx.drawImage(fr, 0, 0, W, H);
       const g = document.createElement('canvas');
       g.width = W; g.height = H;
       const gctx = g.getContext('2d')!;
@@ -519,11 +551,12 @@ export async function readReferenceTexts(url: string, cuts: number[], onProgress
         const inBand = (s: Seen) => Math.abs((s.box.y0 + s.box.y1) / 2 - cy) < lh * 0.8;
         const letters = (s: string) => norm(s).length;
         for (const t of byTime.keys()) {
-          await seek(v, t);
+          const fr = await src.at(t);
+          if (!fr) continue;
           const c = document.createElement('canvas');
           c.width = W; c.height = H;
           const ctx = c.getContext('2d', { willReadFrequently: true })!;
-          ctx.drawImage(v, 0, 0, W, H);
+          ctx.drawImage(fr, 0, 0, W, H);
           const job: Promise<void> = readRegion(ctx, band, true).then((ls) => {
             const got = toSeen(t, ctx, ls).filter((s) => inBand(s) && !s.text.includes('\n') && cdist(hexRgb(s.fill), key!) < 80);
             if (!got.length) return;
@@ -547,7 +580,7 @@ export async function readReferenceTexts(url: string, cuts: number[], onProgress
     await scheduler.terminate();
     throw e;
   } finally {
-    v.removeAttribute('src');
+    src.close();
   }
   const seen0: Seen[] = [];
   for (const [, f] of byTime) seen0.push(...f);

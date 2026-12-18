@@ -11,6 +11,8 @@ export type FeedState = {
   sceneCount: number;
   /** cena escolhida pra cada corte da referência (null = ainda não) */
   placed: (string | null)[];
+  /** leitura das letras da referência (0–1; undefined = não está lendo) */
+  letters?: number;
   /** vídeo sendo lido agora: onde está (s) e duração */
   reading?: { name: string; at: number; dur: number };
 };
@@ -29,6 +31,7 @@ export const feed = {
   },
   reading(name: string, at: number, dur: number) { set({ reading: { name, at, dur } }); },
   doneReading() { set({ reading: undefined }); },
+  letters(p: number) { set({ letters: p }); },
   place(thumbs: (string | null)[]) { set({ placed: thumbs }); },
 };
 

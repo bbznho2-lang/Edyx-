@@ -6,6 +6,7 @@ import { readReferenceLocal } from '../analysis/reference';
 import { TRANSITIONS } from '../render/fx';
 import { readRefOverlays } from '../analysis/refOverlays';
 import { readRefCamera } from '../analysis/refCamera';
+import { readRefBlur } from '../analysis/refBlur';
 import { buildCast, castRule, distribute, keepMainOnly, referenceFeatures, sceneFeatures } from '../analysis/match';
 import { alignSlots, overlaysFromSlots } from '../analysis/align';
 import { overlayById } from '../render/overlays';
@@ -17,14 +18,13 @@ import { applyRepeats } from '../analysis/match';
 import { convertForBrowser } from '../analysis/convert';
 import { opensHere } from '../analysis/analyze';
 import { readTextsAI } from '../analysis/textAI';
-import { readReferenceTexts } from '../analysis/text';
+import { readReferenceTexts, type TextRead } from '../analysis/text';
 import type { TextItem } from '../types';
 import { keepFile, startProject } from '../projects';
 import { AiModal, BriefBox } from './Brief';
 import { ASPECTS, setRefRatio, type Aspect, type Clip, type Scene, type Slot } from '../types';
 import { loadVideo } from '../analysis/analyze';
 import { Logo } from './Logo';
-import { holdSmooth } from '../render/smoothPreview';
 import { IconCheck, IconMoon, IconSun, IconUpload } from './Icons';
 import { feed } from '../analysis/feed';
 import { Analyzing } from './Analyzing';
@@ -78,6 +78,53 @@ export function AiButton() {
 let runId = 0;
 
 /** Porcentagem, tempo e um aviso se a mesma etapa demorar (celular é bem mais lento que computador). */
+type TextsGot = TextRead | { error: string };
+let textsProgress = 0;
+
+/**
+ * Lê os textos escritos na referência (com a IA ligada, a Claude; sem ela ou se falhar, o leitor do aparelho).
+ * Começa junto com a análise; null se a descrição pede sem texto.
+ */
+function readTexts(refUrl: string, cuts: number[], dur: number): Promise<TextsGot> | null {
+  if (/sem (texto|legenda|escrita)/i.test(useStore.getState().brief)) return null;
+  textsProgress = 0;
+  feed.letters(0);
+  const step = (p: number) => { textsProgress = p; feed.letters(p); };
+  return (async (): Promise<TextsGot> => {
+    try {
+      if (hasAI()) {
+        const ai = await readTextsAI(refUrl, dur, cuts, step).catch(() => null);
+        if (ai) return { items: ai, drafts: [], review: 0 } as TextRead;
+      }
+      // a 1ª passada é ~3/4 do trabalho (depois relê a faixa da letra e confere quadro a quadro)
+      return await readReferenceTexts(refUrl, cuts, (d, n) => step((d / n) * 0.75));
+    } catch (e: any) {
+      return { error: e?.message ?? 'erro' };
+    } finally { step(1); }
+  })();
+}
+
+/** Espera a leitura das letras terminar, mostrando quanto falta. */
+async function waitTexts(p: Promise<TextsGot>, onProgress: (p: number) => void): Promise<TextsGot> {
+  let done = false;
+  const id = setInterval(() => { if (!done) onProgress(textsProgress); }, 500);
+  try { return await p; } finally { done = true; clearInterval(id); }
+}
+
+/** Letras lidas → textos do edit (sem marca d'água, até o fim do edit, fonte carregada, com o original guardado). */
+async function textsForEdit(got: TextRead, endT: number): Promise<{ items: TextItem[]; drafts: TextItem[]; note: string }> {
+  const mark = /^\s*@|tik\s*tok|instagram|capcut|reels?\b|youtube|\.aep\b/i;
+  const items = got.items.filter((t) => !mark.test(t.content) && t.start < endT - 0.1).map((t) => ({ ...t, end: Math.min(t.end, endT) }));
+  // a fonte das letras carrega antes de desenhar (senão o 1º quadro sai na fonte padrão)
+  await Promise.all([...new Set(items.map((t) => `${t.style.weight} 40px "${t.style.font}"`))].map((f) => document.fonts?.load(f).catch(() => null)));
+  const withOrig = items.map((t) => ({ ...t, orig: { content: t.content, anim: t.anim, start: t.start, end: t.end, style: t.style } }));
+  const { drafts, review } = got;
+  const note = items.length
+    ? `${items.length} texto(s) copiados da referência, com tempo, posição, tamanho e cor${review ? `. ${review} pra conferir (com !)` : ''}${drafts.length ? `. ${drafts.length} leitura(s) que não pareciam texto do edit ficaram de fora: estão na aba Texto` : ''}.`
+    : 'A referência não tem texto escrito (ou as letras são pequenas demais pra ler).';
+  return { items: withOrig, drafts, note };
+}
+
 /** Mostra na tela de espera a cena (miniatura) de cada corte. */
 function showPlaced(slots: Slot[], scenes: Scene[]) {
   const by = new Map(scenes.map((x) => [x.id, x.thumb]));
@@ -206,7 +253,8 @@ export function StartScreen() {
       if (local.bw) recipe.colorGrade = 'bw';
       // movimento de câmera da referência (pan, zoom, giro quadro a quadro): a cena mexe no mesmo ritmo do edit
       let camN = 0;
-      try {
+      // desligado por padrão e lento: só lê se a pessoa já pediu (`EDYX_CAM` no localStorage, pra teste)
+      if (localStorage.getItem('EDYX_CAM')) try {
         const cams = await readRefCamera(ref, recipe.slots, recipe.fps ?? 30, (p) => s.setProgress('Copiando o movimento de câmera de cada corte…', 0.86 + p * 0.02));
         recipe.slots = recipe.slots.map((sl, i) => {
           if (!cams[i]) return sl;
@@ -216,6 +264,12 @@ export function StartScreen() {
         });
       } catch (e) { console.warn('[edyx] movimento de câmera não lido', e); }
       alive();
+      // borrão de movimento de cada corte (abertura com a pessoa correndo toda borrada etc.)
+      let blurN = 0;
+      try {
+        const blurs = await readRefBlur(ref, recipe.slots);
+        recipe.slots = recipe.slots.map((sl, i) => (blurs[i] ? (blurN++, { ...sl, refBlur: blurs[i] }) : sl));
+      } catch (e) { console.warn('[edyx] borrão não lido', e); }
       // overlays que ficam por cima de cenas diferentes (vinheta, grão), lidos só na referência
       let refOvNames: string[] = [];
       try {
@@ -304,18 +358,30 @@ export function StartScreen() {
       }
       const trs = recipe.slots.filter((x) => x.transitionOut && x.transitionOut !== 'cut').map((x) => TRANSITIONS.find((t) => t.id === x.transitionOut)?.name ?? x.transitionOut);
       const trTxt = trs.length ? `, transições: ${[...new Set(trs)].map((n) => `${n} (${trs.filter((x) => x === n).length})`).join(', ')}` : ', só corte seco';
-      const localNote = `Referência lida no seu aparelho: ${recipe.slots.length} cortes${trTxt}${local.summary.zoom ? `, ${local.summary.zoom} com zoom` : ''}${local.summary.shake ? `, ${local.summary.shake} com tremor` : ''}${refOvNames.length ? `, overlays: ${refOvNames.join(', ')}` : ''}${local.bw ? ', preto e branco' : ''}.`;
+      const localNote = `Referência lida no seu aparelho: ${recipe.slots.length} cortes${trTxt}${local.summary.zoom ? `, ${local.summary.zoom} com zoom` : ''}${local.summary.shake ? `, ${local.summary.shake} com tremor` : ''}${refOvNames.length ? `, overlays: ${refOvNames.join(', ')}` : ''}${local.bw ? ', preto e branco' : ''}${blurN ? `, borrão de movimento em ${blurN}` : ''}.`;
       s.setReference({ name: ref.name, url: refUrl, duration });
       s.addClips(clips);
       s.addScenes(scenes);
       // guarda como cada corte saiu da referência (o botão de IA usa pra "igual à referência")
       recipe.slots = recipe.slots.map((x) => ({ ...x, orig: { effect: x.effect, intensity: x.intensity, transitionOut: x.transitionOut, fx: x.fx, speed: x.speed, curve: x.curve, smooth: x.smooth, keysOn: x.keysOn, look: x.look } }));
       showPlaced(recipe.slots, scenes);
+      // as letras, ainda na tela de espera (o editor já abre com elas no lugar). Em sequência: lidas junto com o
+      // corte das cenas, as duas disputavam o processador e as letras quase não andavam
+      let textNote = '';
+      const textsP = readTexts(refUrl, recipe.slots.map((x) => x.start), duration);
+      if (textsP) {
+        const got = await waitTexts(textsP, (p) => s.setProgress(`Lendo as letras da referência… ${Math.round(p * 100)}%`, 0.99));
+        alive();
+        const endT = recipe.slots[recipe.slots.length - 1]?.end ?? Infinity;
+        const r = got && 'items' in got ? await textsForEdit(got, endT) : null;
+        if (r) { recipe.texts = r.items; recipe.textDrafts = r.drafts; }
+        textNote = got && 'error' in got ? `Não consegui ler os textos da referência (${got.error}).` : r?.note ?? '';
+      }
       s.setRecipe(recipe);
       // 4. o pedido: slowed, cor e, com IA, personagens e efeitos da referência
       try {
         const report = await applyBrief({ refFrames: ai ? aiFrames : undefined, onProgress: (label, p) => s.setProgress(label, 0.95 + p * 0.04) });
-        s.setNotice([localNote, ...(tailNote ? [tailNote] : []), ...(alignNote ? [alignNote] : []), ...(matchNote ? [matchNote] : []), ...report]);
+        s.setNotice([localNote, ...(tailNote ? [tailNote] : []), ...(alignNote ? [alignNote] : []), ...(matchNote ? [matchNote] : []), ...report, ...(textNote ? [textNote] : [])]);
       } catch (e: any) {
         s.setNotice([localNote, `A IA não funcionou agora (${e?.message ?? 'erro'}). O edit foi montado sem ela.`]);
       }
@@ -324,51 +390,10 @@ export function StartScreen() {
       s.setLeftTab('scenes');
       s.setScreen('editor'); // como o CapCut: abre direto no editor (o resumo da cópia fica no ← "Resultado")
       void startProject(projectName(ref.name));
-      copyTexts(refUrl);
     } catch (e: any) {
       if (my !== runId) return; // cancelado: a tela já voltou
       setError(e?.message ?? 'Não consegui analisar os vídeos.');
       s.setScreen('start');
-    }
-  }
-
-  /** Depois que o editor abre: lê os textos escritos na referência e copia pro mesmo corte, mesmo lugar e tamanho. */
-  async function copyTexts(refUrl: string) {
-    if (/sem (texto|legenda|escrita)/i.test(useStore.getState().brief)) return;
-    const base = useStore.getState().notice;
-    const show = (line: string) => useStore.getState().setNotice([...base, line]);
-    holdSmooth(true);
-    try {
-      show('Lendo os textos escritos na referência…');
-      const project = useStore.getState().projectId;
-      const cuts = useStore.getState().recipe.slots.map((x) => x.start);
-      // com a IA ligada, a Claude lê as letras (lê bem letra estilizada); sem ela, ou se falhar, o leitor do aparelho
-      let ai: TextItem[] | null = null;
-      if (hasAI()) {
-        const dur = (() => { const sl = useStore.getState().recipe.slots; return sl[sl.length - 1]?.end ?? 0; })();
-        ai = await readTextsAI(refUrl, dur, cuts, (p) => show(`A IA está lendo as letras da referência (${Math.round(p * 100)}%)…`));
-      }
-      const { items, drafts, review } = ai
-        ? { items: ai, drafts: [] as TextItem[], review: 0 }
-        : await readReferenceTexts(refUrl, cuts, (d, n) => show(`Lendo os textos escritos na referência (${Math.round((d / n) * 100)}%)…`));
-      // a pessoa saiu ou abriu outro projeto enquanto lia: não mexe
-      if (useStore.getState().projectId !== project) return;
-      // marca d'água (@perfil, logo do TikTok/Instagram/CapCut) não é letra do edit; nada depois do fim do edit
-      const endT = (() => { const sl = useStore.getState().recipe.slots; return sl[sl.length - 1]?.end ?? Infinity; })();
-      const mark = /^\s*@|tik\s*tok|instagram|capcut|reels?\b|youtube|\.aep\b/i;
-      const kept = items.filter((t) => !mark.test(t.content) && t.start < endT - 0.1).map((t) => ({ ...t, end: Math.min(t.end, endT) }));
-      items.splice(0, items.length, ...kept);
-      // a fonte das letras carrega antes de desenhar (senão o 1º quadro sai na fonte padrão)
-      await Promise.all([...new Set(items.map((t) => `${t.style.weight} 40px "${t.style.font}"`))].map((f) => document.fonts?.load(f).catch(() => null)));
-      const withOrig = items.map((t) => ({ ...t, orig: { content: t.content, anim: t.anim, start: t.start, end: t.end, style: t.style } }));
-      if (items.length || drafts.length) useStore.getState().commit((rec) => ({ ...rec, texts: [...(rec.texts ?? []), ...withOrig], textDrafts: drafts }));
-      show(items.length
-        ? `${items.length} texto(s) copiados da referência, com tempo, posição, tamanho e cor${review ? `. ${review} pra conferir (com !)` : ''}${drafts.length ? `. ${drafts.length} leitura(s) que não pareciam texto do edit ficaram de fora: estão na aba Texto` : ''}.`
-        : 'A referência não tem texto escrito (ou as letras são pequenas demais pra ler).');
-    } catch (e: any) {
-      show(`Não consegui ler os textos da referência (${e?.message ?? 'erro'}).`);
-    } finally {
-      holdSmooth(false);
     }
   }
 
