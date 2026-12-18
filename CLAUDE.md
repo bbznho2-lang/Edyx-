@@ -335,3 +335,18 @@ exatamente na dobra (top: 50%). Componente: src/components/Logo.tsx (`animate` =
   Light leak NÃO é lido assim (não se separa da luz da cena sem o original); fica pelo corte achado.
   Teste de resposta conhecida: exportar o próprio edit com zoom_thru/spin/dissolve/zoom_back + vinheta/grão/leak e
   ler de volta (4/4 transições, vinheta e grão); ref.mp4 real continua só com os 2 flashes, sem overlay.
+- Movimento de câmera da referência (src/analysis/refCamera.ts, `readRefCamera`; `slot.cam: CamKey[]`, `camOn`):
+  em cada corte, todo quadro da referência (96 px) contra o seguinte: deslocamento/escala/giro da imagem inteira
+  que melhor leva um no outro (busca grossa + fina; só vale se explica ≥ 5% melhor que parado). Soma no corte,
+  média de 3 quadros, centraliza, limita (±18%, zoom 0,8–1,4, giro ±12°) e já embute o zoom que esconde a borda.
+  Engine aplica em corte sem keyframes medidos, aproximando em volta do rosto da cena (`slot.anchor`, do
+  `features.fx/fy`) sem passar da borda. Corte com câmera perde o zoom/tremor aproximado (`effect`).
+  Timeline mostra "câmera"; painel do corte liga/desliga. Teste real: movimento médio por quadro 1,1 → 4,2
+  (referência 8,8 com ruído do TikTok); corte e repetição dão o mesmo caminho.
+- Trecho da cena (`windowOf` em match.ts): o momento que mais mexe (`motionTrack`, pelo `videoIndex`), longe
+  (≥ 1,2 s) dos trechos já usados da mesma cena; trecho parado em corte que mexe na referência custa até 0,8.
+  `slot.win` = início do trecho (0,1 s), chave de `badWins`.
+- Elenco nas cenas: depois do agrupamento rosto a rosto, junta grupos pelo rosto médio (< 0,42, sem ficar no meio
+  de dois) e cada rosto vai pro grupo de 3+ cenas de rosto médio mais perto (< 0,5 e 0,08 de folga). No escuro o
+  loiro virava o de bigode/a moça: personagem de 14 → 20 cenas, 20 cortes sem repetir cena. Edit de um ator só:
+  cena dele com outra pessoa junto entra (custa 1, não 3).

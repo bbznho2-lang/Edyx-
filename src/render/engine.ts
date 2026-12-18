@@ -1,5 +1,5 @@
 import { decodeAudio } from '../analysis/audio';
-import { frameSize, type AudioSource, type Clip, type ColorGrade, type EffectId, type Key, type Recipe, type Slot, type TextItem, type TransitionId } from '../types';
+import { frameSize, type AudioSource, type CamKey, type Clip, type ColorGrade, type EffectId, type Key, type Recipe, type Slot, type TextItem, type TransitionId } from '../types';
 import { overlayById } from './overlays';
 import { curveAt } from './speed';
 import { holder } from '../analysis/analyze';
@@ -429,6 +429,12 @@ export class Engine {
     const sinceBeat = lastBeat < 0 ? 9 : t - lastBeat;
 
     let scale = 1, dx = 0, dy = 0, rot = 0, flip = 1, blur = 0, tile = false;
+    // movimento de câmera copiado da referência (corte não achado: a cena anda, aproxima e gira no ritmo dela)
+    let camZ = 1;
+    if (slot.cam && slot.cam.length > 1 && slot.camOn !== false && !(slot.keys && slot.keys.length > 1 && slot.keysOn !== false)) {
+      const c = camAt(slot.cam, local);
+      dx += c.x * W; dy += c.y * H; scale *= c.z; rot += c.r; tile = true; camZ = c.z;
+    }
     let bright = 1, contrast = 1, sat = 1, zblur = 0;
     let mblur: [number, number] | null = null;
     // pilha de efeitos: o efeito do corte (o corte todo) + os da lista do corte, cada um no seu trecho e com sua força
@@ -560,6 +566,18 @@ export class Engine {
       const dw = cw * s, dh = ch * s;
       const panX = (-fr.x * Math.max(0, dw - W)) / 2, panY = (-fr.y * Math.max(0, dh - H)) / 2;
       const frot = ((fr.rot ?? 0) * Math.PI) / 180;
+      // movimento de câmera: aproxima em volta do rosto da cena (e não do meio, que tirava o rosto do quadro),
+      // sem passar da borda da imagem
+      if (camZ !== 1 && slot.anchor) {
+        const s0 = scale / camZ;
+        const fit = (want: number, base: number, size: number, out: number) => {
+          const lim = Math.max(0, (scale * size) / 2 - out / 2);
+          const lo = -lim - base, hi = lim - base;
+          return lo > hi ? 0 : Math.max(lo, Math.min(hi, want));
+        };
+        dx += fit(-s0 * (slot.anchor.x - 0.5) * dw * (camZ - 1), dx + panX, dw, W);
+        dy += fit(-s0 * (slot.anchor.y - 0.5) * dh * (camZ - 1), dy + panY, dh, H);
+      }
       const paint = (img: CanvasImageSource, alpha: number) => {
         if (kf) {
           // recorte medido na referência: o centro do recorte no meio do quadro, na altura medida, girado e espelhado
@@ -990,4 +1008,15 @@ export async function exportVideo(
   const codec = /avc1|h264/i.test(actual) ? 'MP4 · H.264' : ext === 'mp4' ? 'MP4' : /vp9/i.test(actual) ? 'WebM · VP9' : 'WebM';
   const warn = check.d && Math.abs(check.d - eng.duration) > 0.6 ? `O vídeo saiu com ${check.d.toFixed(1)} s e o edit tem ${eng.duration.toFixed(1)} s.` : '';
   return { blob, ext, info: { codec, width: check.w, height: check.h, duration: check.d, warn } };
+}
+
+/** Caminho de câmera no tempo local do corte (interpolado entre os dois quadros vizinhos). */
+export function camAt(keys: CamKey[], local: number): CamKey {
+  if (local <= keys[0].t) return keys[0];
+  const last = keys[keys.length - 1];
+  if (local >= last.t) return last;
+  let lo = 0, hi = keys.length - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (keys[m].t <= local) lo = m; else hi = m; }
+  const a = keys[lo], b = keys[hi], f = (local - a.t) / Math.max(1e-6, b.t - a.t);
+  return { t: local, x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, z: a.z + (b.z - a.z) * f, r: a.r + (b.r - a.r) * f };
 }

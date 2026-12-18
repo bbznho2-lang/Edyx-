@@ -30,6 +30,9 @@ export type Frame = { x: number; y: number; zoom: number; rot?: number; /** imag
  * blur: desfoque (fração da altura); mb/ma: motion blur (comprimento em fração da altura, ângulo em graus);
  * rgb: RGB split (fração da largura).
  */
+/** Caminho de câmera copiado da referência (tempo local do corte): imagem deslocada x/y (fração do quadro), escala z (já com o zoom que esconde a borda), giro r (rad). */
+export type CamKey = { t: number; x: number; y: number; z: number; r: number };
+
 export type Key = { t: number; /** instante do original mostrado nesse quadro (velocidade medida quadro a quadro) */ s?: number; cx: number; cy: number; hf: number; rot: number; gain: number; off: number; blur?: number; mb?: number; ma?: number; rgb?: number };
 
 /** Efeito empilhado num corte: começa e termina em segundos dentro do corte, com força própria. */
@@ -57,6 +60,12 @@ export type Slot = {
   /** y = centro do texto (0 topo, 1 base); size = altura da letra em fração da altura do quadro */
   text?: { content: string; anim: TextAnim; y?: number; size?: number; color?: string; fromReference?: boolean };
   frame?: Frame;
+  /** movimento de câmera da referência (corte não achado nos vídeos): a cena anda, aproxima e gira igual */
+  cam?: CamKey[];
+  /** false = movimento de câmera desligado */
+  camOn?: boolean;
+  /** onde está o rosto na cena (fração da imagem): o movimento de câmera aproxima em volta dele */
+  anchor?: { x: number; y: number };
   curve?: import('./render/speed').CurveId; // curva de velocidade (slowed suave, montagem…)
   smooth?: boolean;                          // câmera lenta suave: mistura quadros pra não travar
   /** medidas do corte da referência (pra escolher a cena parecida) */

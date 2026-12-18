@@ -1,7 +1,7 @@
 // Escolhe pra cada corte da referência a cena mais parecida: mesmo tipo de plano (tamanho do rosto: close,
 // médio, aberto), mesma quantidade de movimento, brilho e cor parecidos e duração que cabe no corte.
 // Tudo medido no navegador, sem IA. Quando nenhuma cena parece, usa a mais próxima e marca o corte.
-import { assignScenes, framesAt } from './analyze';
+import { assignScenes, framesAt, videoIndex } from './analyze';
 import { embed, similarity } from './clip';
 import { faceDistance, facesIn, type FaceHit } from './faces';
 import type { CastMember, Look, Recipe, Scene, ShotFeatures, Slot } from '../types';
@@ -175,7 +175,7 @@ export function matchScenesToReference(slots: Slot[], scenes: Scene[], keep: Kee
   const rule = cast ? castRule({ ...cast, slots: (cast as { slots?: Slot[] }).slots ?? slots }) : null;
   let pool = scenes.filter((s) => s.enabled && s.features);
   // cenas com quem não está no edit ficam de fora (se sobrar cena suficiente)
-  if (rule && rule.allowed.size) {
+  if (rule && rule.allowed.size && !(rule.solo && rule.main !== undefined)) { // (um ator só: ver abaixo)
     const clean = pool.filter((p) => !(p.features!.people ?? []).some((id) => !rule.allowed.has(id)));
     if (clean.length >= Math.min(4, slots.length)) pool = clean;
   }
@@ -193,18 +193,28 @@ export function matchScenesToReference(slots: Slot[], scenes: Scene[], keep: Kee
     || (!!s.sceneId && (keep === 'assigned' || (keep === 'manual' && !!s.manual)) && pool.some((p) => p.id === s.sceneId));
   const todo = result.map((_s, i) => i).filter((i) => !kept(result[i]));
   const used = new Set<string>(result.filter(kept).filter((s) => s.sceneId).map((s) => s.sceneId!));
-  // trechos de cada cena já usados (cena longa dá vários cortes, um trecho depois do outro)
-  const wins = new Map<string, number>();
-  // trecho w da cena: começa perto do início (onde a cena foi medida: rosto, cor) e anda pra frente
-  // o 2º uso de uma cena pula bem pra frente (1/3 da cena), pra ser outro momento dela e não parecer repetido
+  // trechos de cada cena já usados (cena longa dá vários cortes, cada um num momento bem longe do outro)
+  const usedWins = new Map<string, [number, number][]>();
+  const motion = motionTrack(pool);
+  // trecho da cena: o momento que mais mexe (a referência é um edit: câmera e gente andando no ritmo), longe dos
+  // trechos já usados (2º uso de uma cena tem que parecer outro plano, não o mesmo 1 s depois). w = início (0,1 s)
   const windowOf = (sc: Scene, need: number) => {
-    const step = Math.max(need, (sc.end - sc.start - need) / 3);
-    for (let w = wins.get(sc.id) ?? 0; w < 8; w++) {
-      const off = sc.start + Math.min(0.15, Math.max(0, (sc.end - sc.start - need) / 2)) + w * step;
-      if (w > 0 && off + need > sc.end) return null;
-      if (!bad?.has(`${sc.id}@${w}`)) return { w, off };
+    const len = sc.end - sc.start, taken = usedWins.get(sc.id) ?? [];
+    const gap = Math.max(1.2, need);
+    const cands: number[] = [];
+    if (len <= need + 0.1) cands.push(sc.start);
+    else for (let o = sc.start + Math.min(0.1, (len - need) / 2); o + need <= sc.end + 1e-6; o += 0.15) cands.push(o);
+    let best: { w: number; off: number; m: number; c: number } | null = null;
+    for (const off of cands) {
+      if (taken.some(([a, b]) => off < b + gap && off + need > a - gap)) continue;
+      const w = +off.toFixed(1);
+      if (bad?.has(`${sc.id}@${w}`)) continue;
+      const m = motion.at(sc, off, Math.max(need, 0.6));
+      // sem índice de quadros (projeto reaberto): o começo da cena, como antes
+      const c = m < 0 ? (off - sc.start) * 0.01 : -m + (off - sc.start) / Math.max(1, len) * 0.05;
+      if (!best || c < best.c) best = { w, off, m, c };
     }
-    return null;
+    return best ? { w: best.w, off: best.off, m: best.m } : null;
   };
   while (todo.length) {
     // pares possíveis com as cenas ainda livres (se acabaram, libera todas de novo)
@@ -224,9 +234,12 @@ export function matchScenesToReference(slots: Slot[], scenes: Scene[], keep: Kee
         const win = windowOf(sc, need);
         if (!win) continue;
         const short = len < need ? (refSlow ? Math.min(1.5, (need - len) / need * 1.5) : 4) : 0;
+        const uses = usedWins.get(sc.id)?.length ?? 0;
         const cost = shotDistance(sl.refFeat!, sc.features!) + castCost(rule, sl.refFeat!, sc.features!) + short
+          // trecho parado num corte da referência que mexe custa (até 0,8)
+          + (win.m >= 0 ? 0.8 * Math.max(0, sl.refFeat!.motion) * (1 - Math.min(1, win.m / motion.high)) : 0)
           // cena repetida só depois de usar todas as novas, e nunca no corte do lado
-          + (used.has(sc.id) ? 2.5 + win.w * 0.5 : 0) + (near.has(sc.id) ? 6 : 0);
+          + (uses ? 2.5 + uses * 0.5 : 0) + (near.has(sc.id) ? 6 : 0);
         if (cost < best.cost) best = { i, j, cost, w: win.w, off: win.off };
       }
     }
@@ -234,7 +247,7 @@ export function matchScenesToReference(slots: Slot[], scenes: Scene[], keep: Kee
     const sl = result[best.i], sc = free[best.j];
     const need = (sl.end - sl.start) * (typeof sl.speed === 'number' ? Math.min(1, sl.speed) : 1), len = sc.end - sc.start;
     const offset = len > need ? Math.min(best.off, sc.end - need) : sc.start;
-    wins.set(sc.id, best.w + 1);
+    usedWins.set(sc.id, [...(usedWins.get(sc.id) ?? []), [offset, offset + need]]);
     result[best.i] = {
       ...sl, clipId: sc.clipId, sceneId: sc.id, clipOffset: +offset.toFixed(3), clipEnd: sc.end,
       mismatch: (() => {
@@ -247,6 +260,7 @@ export function matchScenesToReference(slots: Slot[], scenes: Scene[], keep: Kee
       })(),
       look: lookFor(sl.refFeat!, sc.features!),
       win: best.w,
+      anchor: sc.features!.fx !== undefined && sc.features!.fx >= 0 && sc.features!.fy !== undefined && sc.features!.fy >= 0 ? { x: sc.features!.fx, y: sc.features!.fy } : undefined,
     };
     used.add(sc.id);
     todo.splice(todo.indexOf(best.i), 1);
@@ -267,7 +281,7 @@ export function applyRepeats(slots: Slot[]): Slot[] {
     const o = byId.get(s.repeatOf);
     if (!o || (!o.clipId && !o.flat)) return s;
     return {
-      ...s, sceneId: o.sceneId, clipId: o.clipId, clipOffset: o.clipOffset, clipEnd: o.clipEnd, frame: o.frame, look: o.look,
+      ...s, sceneId: o.sceneId, clipId: o.clipId, clipOffset: o.clipOffset, clipEnd: o.clipEnd, frame: o.frame, look: o.look, anchor: o.anchor,
       flat: o.flat, mismatch: o.mismatch, aligned: o.aligned, keys: o.keys, keysOn: o.keysOn,
       ...(o.aligned ? { speed: o.speed, curve: o.curve } : {}),
     };
@@ -401,7 +415,7 @@ export function buildCast(slots: Slot[], scenes: Scene[]): { slots: Slot[]; scen
   // limites: dentro da referência (um edit curto, quase sempre a mesma pessoa em luz e ângulo diferentes) aceita
   // mais diferença; nas cenas, menos; entre referência e cenas só junta rosto bem parecido (mesmo ator), senão
   // atores parecidos de séries diferentes viravam a mesma pessoa
-  const SAME_REF = 0.56, SAME = 0.5, CROSS = 0.45;
+  const SAME_REF = 0.56, SAME = 0.5, CROSS = 0.45, MEAN_SAME = 0.42;
   const limit = (a: G['kind'], b: G['kind']) => (a === 'ref' && b === 'ref' ? SAME_REF : a === 'both' || b === 'both' || a === b ? SAME : CROSS);
   const place = (h: FaceHit, kind: 'ref' | 'sc'): G => {
     let best: G | null = null, bd = Infinity;
@@ -446,10 +460,54 @@ export function buildCast(slots: Slot[], scenes: Scene[]): { slots: Slot[]; scen
       changed = true;
     }
   }
+  // 2ª junção, pelo rosto médio de cada grupo (nas cenas): o mesmo ator no escuro ou de lado vira vários grupos
+  // pequenos (1–2 cenas) que não passam no limite rosto a rosto, mas o rosto médio deles fica bem perto do dele
+  // (0,34–0,40), enquanto atores diferentes ficam a 0,5+. Só junta se o grupo pequeno não fica no meio de dois.
+  for (let changed = true; changed;) {
+    changed = false;
+    const live = groups.filter((g) => !merged.has(g.id) && g.kind === 'sc');
+    let pick: [G, G] | null = null, bd = Infinity;
+    for (const b of live) {
+      const ds = live.filter((x) => x !== b).map((x) => ({ x, d: faceDistance(mean(x), mean(b)) })).sort((p, q) => p.d - q.d);
+      if (!ds.length) continue;
+      const [first, second] = ds;
+      if (first.d >= MEAN_SAME || (second && second.d - first.d < 0.06)) continue;
+      const big = first.x.inScenes.size >= b.inScenes.size ? first.x : b, small = big === b ? first.x : b;
+      if (first.d < bd) { bd = first.d; pick = [big, small]; }
+    }
+    if (pick) {
+      const [a, b] = pick;
+      a.sum = a.sum.map((v, i) => v + b.sum[i]); a.n += b.n;
+      a.all = [...a.all, ...b.all].slice(0, 60);
+      if (b.cropSize > a.cropSize) { a.crop = b.crop; a.cropSize = b.cropSize; }
+      b.inRef.forEach((k) => a.inRef.add(k)); b.inScenes.forEach((k) => a.inScenes.add(k));
+      merged.set(b.id, a.id);
+      changed = true;
+    }
+  }
   const root = (id: number): number => (merged.has(id) ? root(merged.get(id)!) : id);
   const fix = (ids: number[]) => [...new Set(ids.map(root))];
   refPeople.forEach((ids, k) => { refPeople[k] = fix(ids); });
   scPeople.forEach((ids, k) => scPeople.set(k, fix(ids)));
+  // cada rosto das cenas vai pra pessoa de rosto médio mais perto (entre quem aparece em 3+ cenas), quando a
+  // diferença é clara: o agrupamento rosto a rosto errava no escuro (o loiro virava o de bigode ou a moça)
+  const leads = groups.filter((g) => !merged.has(g.id) && g.kind !== 'ref' && g.inScenes.size >= 3).map((g) => ({ g, m: mean(g) }));
+  if (leads.length >= 2) {
+    for (const sc of scenes) {
+      const hits = sceneHits.get(sc.id);
+      if (!hits?.length) continue;
+      const ids = hits.map((h, i) => {
+        const ds = leads.map((l) => ({ l, d: faceDistance(l.m, h.d) })).sort((a, b) => a.d - b.d);
+        const was = scPeople.get(sc.id)?.[i];
+        return ds[0].d < 0.5 && ds[1].d - ds[0].d >= 0.08 ? ds[0].l.g.id : (was ?? -1);
+      }).filter((id) => id >= 0);
+      const old = scPeople.get(sc.id) ?? [];
+      const now = [...new Set(ids)];
+      for (const id of old) if (!now.includes(id)) groups.find((g) => g.id === id)?.inScenes.delete(sc.id);
+      for (const id of now) groups.find((g) => g.id === id)?.inScenes.add(sc.id);
+      scPeople.set(sc.id, now);
+    }
+  }
   const people: CastMember[] = groups
     .filter((g) => !merged.has(g.id))
     .filter((g) => g.inRef.size + g.inScenes.size >= (g.inRef.size ? 1 : 2)) // rosto que aparece uma vez só nos vídeos: figurante
@@ -531,7 +589,9 @@ function castCost(rule: ReturnType<typeof castRule>, r: ShotFeatures, s: ShotFea
   const want = (r.people ?? []).map((id) => rule.stand.get(id) ?? id).filter((id) => rule.allowed.has(id));
   const has = s.people ?? [];
   let c = 0;
-  for (const id of has) if (!rule.allowed.has(id)) c += 3; // outra pessoa: praticamente fora
+  // outra pessoa: praticamente fora (no edit de um ator só, com ele no quadro, outra pessoa junto custa menos)
+  const withMain = rule.solo && rule.main !== undefined && has.includes(rule.main);
+  for (const id of has) if (!rule.allowed.has(id)) c += withMain ? 1 : 3;
   for (const id of want) if (!has.includes(id)) c += 1.6;  // falta quem está no corte
   // corte sem ninguém reconhecido: cena com outra pessoa que não o principal custa um pouco
   if (!want.length && rule.main !== undefined && has.some((id) => id !== rule.main)) c += 0.8;
@@ -539,4 +599,40 @@ function castCost(rule: ReturnType<typeof castRule>, r: ShotFeatures, s: ShotFea
   // tapete, pés) custa um pouco, pra ficar com as cenas do principal
   if (rule.solo && !want.length && rule.main !== undefined && !has.includes(rule.main)) c += 0.6;
   return c;
+}
+
+
+/**
+ * Movimento de cada momento dos vídeos, pelo índice de miniaturas cinza (64x36, a cada ~0,15 s) guardado ao
+ * cortar as cenas: diferença média entre miniaturas seguidas. `at` = média no trecho (-1 sem índice);
+ * `high` = 85% dos momentos das cenas mexem menos que isso (régua do que é mexer bastante).
+ */
+export function motionTrack(pool: Scene[]) {
+  const per = new Map<string, { t: number; m: number }[]>();
+  const all: number[] = [];
+  for (const id of new Set(pool.map((s) => s.clipId))) {
+    const idx = videoIndex.get(id);
+    if (!idx || idx.length < 3) continue;
+    const out: { t: number; m: number }[] = [];
+    for (let i = 1; i < idx.length; i++) {
+      const a = idx[i - 1].g, b = idx[i].g, dt = idx[i].t - idx[i - 1].t;
+      if (dt <= 0 || dt > 0.5) continue;
+      let d = 0;
+      for (let k = 0; k < a.length; k++) d += Math.abs(a[k] - b[k]);
+      out.push({ t: (idx[i].t + idx[i - 1].t) / 2, m: d / a.length / (dt / 0.15) });
+    }
+    per.set(id, out);
+  }
+  for (const sc of pool) for (const p of per.get(sc.clipId) ?? []) if (p.t > sc.start + 0.05 && p.t < sc.end - 0.05) all.push(p.m);
+  all.sort((a, b) => a - b);
+  const high = all.length ? Math.max(0.5, all[Math.floor(all.length * 0.85)]) : 1;
+  const at = (sc: Scene, off: number, span: number) => {
+    const list = per.get(sc.clipId);
+    if (!list) return -1;
+    const end = Math.min(sc.end - 0.05, off + span);
+    let s = 0, n = 0;
+    for (const p of list) if (p.t >= Math.max(sc.start + 0.05, off) && p.t <= end) { s += p.m; n++; }
+    return n ? s / n : -1;
+  };
+  return { at, high };
 }

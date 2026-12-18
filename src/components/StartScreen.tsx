@@ -5,6 +5,7 @@ import { hasAI } from '../ai';
 import { readReferenceLocal } from '../analysis/reference';
 import { TRANSITIONS } from '../render/fx';
 import { readRefOverlays } from '../analysis/refOverlays';
+import { readRefCamera } from '../analysis/refCamera';
 import { buildCast, castRule, distribute, keepMainOnly, referenceFeatures, sceneFeatures } from '../analysis/match';
 import { alignSlots, overlaysFromSlots } from '../analysis/align';
 import { overlayById } from '../render/overlays';
@@ -199,6 +200,18 @@ export function StartScreen() {
       alive();
       recipe.slots = recipe.slots.map((sl, i) => ({ ...sl, ...local.perSlot[i] }));
       if (local.bw) recipe.colorGrade = 'bw';
+      // movimento de câmera da referência (pan, zoom, giro quadro a quadro): a cena mexe no mesmo ritmo do edit
+      let camN = 0;
+      try {
+        const cams = await readRefCamera(ref, recipe.slots, recipe.fps ?? 30, (p) => s.setProgress('Copiando o movimento de câmera de cada corte…', 0.86 + p * 0.02));
+        recipe.slots = recipe.slots.map((sl, i) => {
+          if (!cams[i]) return sl;
+          camN++;
+          // o caminho medido já tem o zoom/tremor do corte: o efeito aproximado sai pra não dobrar
+          return { ...sl, cam: cams[i], effect: sl.effect === 'zoom_in' || sl.effect === 'zoom_out' || sl.effect === 'shake' ? 'none' : sl.effect };
+        });
+      } catch (e) { console.warn('[edyx] movimento de câmera não lido', e); }
+      alive();
       // overlays que ficam por cima de cenas diferentes (vinheta, grão), lidos só na referência
       let refOvNames: string[] = [];
       try {
@@ -283,7 +296,7 @@ export function StartScreen() {
       }
       const trs = recipe.slots.filter((x) => x.transitionOut && x.transitionOut !== 'cut').map((x) => TRANSITIONS.find((t) => t.id === x.transitionOut)?.name ?? x.transitionOut);
       const trTxt = trs.length ? `, transições: ${[...new Set(trs)].map((n) => `${n} (${trs.filter((x) => x === n).length})`).join(', ')}` : ', só corte seco';
-      const localNote = `Referência lida no seu aparelho: ${recipe.slots.length} cortes${trTxt}${local.summary.zoom ? `, ${local.summary.zoom} com zoom` : ''}${local.summary.shake ? `, ${local.summary.shake} com tremor` : ''}${refOvNames.length ? `, overlays: ${refOvNames.join(', ')}` : ''}${local.bw ? ', preto e branco' : ''}.`;
+      const localNote = `Referência lida no seu aparelho: ${recipe.slots.length} cortes${trTxt}${local.summary.zoom ? `, ${local.summary.zoom} com zoom` : ''}${local.summary.shake ? `, ${local.summary.shake} com tremor` : ''}${camN ? `, movimento de câmera copiado em ${camN}` : ''}${refOvNames.length ? `, overlays: ${refOvNames.join(', ')}` : ''}${local.bw ? ', preto e branco' : ''}.`;
       s.setReference({ name: ref.name, url: refUrl, duration });
       s.addClips(clips);
       s.addScenes(scenes);

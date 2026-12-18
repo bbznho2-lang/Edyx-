@@ -241,6 +241,14 @@ export function Inspector({ initial = 'video' }: { initial?: Tab } = {}) {
               )}
             </div>
             {slot.keys && slot.keys.length > 1 && <MeasuredKeys slot={slot} set={set} />}
+            {slot.cam && slot.cam.length > 1 && !(slot.keys && slot.keys.length > 1 && slot.keysOn !== false) && (
+              <div className="field">
+                <label className="switch">
+                  <input type="checkbox" checked={slot.camOn !== false} onChange={(e) => set({ camOn: e.target.checked })} />
+                  <span>Movimento de câmera da referência (a cena anda, aproxima e gira no ritmo do edit)</span>
+                </label>
+              </div>
+            )}
             {clip && (
               <div className="field">
                 <span className="lbl row" style={{ justifyContent: 'space-between' }}>
