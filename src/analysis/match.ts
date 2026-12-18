@@ -281,9 +281,34 @@ export function distribute(slots: Slot[], scenes: Scene[], keep: Keep = 'none', 
   if (slots.some((s) => s.repeatOf)) {
     const own = slots.filter((s) => !s.repeatOf);
     const done = new Map(distributeOwn(own, scenes, keep, cast, bad).map((s) => [s.id, s]));
-    return applyRepeats(slots.map((s) => done.get(s.id) ?? s));
+    return withGlobalLook(applyRepeats(slots.map((s) => done.get(s.id) ?? s)), scenes);
   }
-  return distributeOwn(slots, scenes, keep, cast, bad);
+  return withGlobalLook(distributeOwn(slots, scenes, keep, cast, bad), scenes);
+}
+
+/**
+ * Cor e luz do edit todo: a mediana dos cortes da referência contra a das cenas escolhidas. Edit de outra série
+ * quase sempre tem um tratamento de cor próprio (quente, claro, saturado); corte a corte a diferença é ruidosa
+ * (e escurecia), mas no edit todo ela é firme. Vale em todo corte sem cor medida no quadro exato.
+ */
+export function withGlobalLook(slots: Slot[], scenes: Scene[]): Slot[] {
+  const byId = new Map(scenes.map((s) => [s.id, s]));
+  const pairs = slots.filter((s) => !s.flat && !s.look?.exact && s.refFeat && s.sceneId && byId.get(s.sceneId)?.features)
+    .map((s) => [s.refFeat!, byId.get(s.sceneId!)!.features!] as const);
+  if (pairs.length < 3) return slots;
+  const med = (a: number[]) => [...a].sort((p, q) => p - q)[a.length >> 1];
+  const cl = (v: number, a: number, b: number) => +Math.max(a, Math.min(b, v)).toFixed(3);
+  const r = (k: 'bright' | 'sat' | 'warm') => med(pairs.map((p) => p[0][k]));
+  const s = (k: 'bright' | 'sat' | 'warm') => med(pairs.map((p) => p[1][k]));
+  const rc = med(pairs.map((p) => p[0].con ?? 0)), sc = med(pairs.map((p) => p[1].con ?? 0));
+  const look: Look = {
+    bright: cl((r('bright') + 0.03) / (s('bright') + 0.03), 0.85, 1.45),
+    contrast: cl(rc && sc ? (rc + 0.02) / (sc + 0.02) : 1, 0.9, 1.15),
+    saturate: cl((r('sat') + 0.03) / (s('sat') + 0.03), 0.75, 1.4),
+    warm: cl(r('warm') - s('warm'), -0.15, 0.15),
+    global: true,
+  };
+  return slots.map((x) => (x.flat || x.look?.exact ? x : { ...x, look }));
 }
 
 /**

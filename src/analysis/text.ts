@@ -421,11 +421,23 @@ export async function readReferenceTexts(url: string, cuts: number[], onProgress
     key = keyColor(probe);
   } catch { key = null; }
   (globalThis as any).__edyxTextKey = key;
+  // leitura com limite de tempo: o leitor às vezes para de responder (pouca memória) e a leitura ficava presa pra
+  // sempre. Passou do limite, conta como "não leu"; depois de 3 assim, o leitor é dado como parado e o resto
+  // termina na hora com o que já foi lido
+  let stalls = 0;
+  const EMPTY = { data: { lines: [] } };
+  const job = (im: unknown): Promise<any> => {
+    if (stalls >= 3) return Promise.resolve(EMPTY);
+    return new Promise((res) => {
+      const t = setTimeout(() => { stalls++; res(EMPTY); }, 20000);
+      scheduler.addJob('recognize', im as any).then((r) => { clearTimeout(t); res(r); }, () => { clearTimeout(t); res(EMPTY); });
+    });
+  };
   // cada pedaço é lido de até 4 jeitos (claros / cinza / traço fino / só a cor da letra); fica a mais confiante
   const readRegion = async (ctx: CanvasRenderingContext2D, bx: Box, light = false): Promise<Line[]> => {
     const cr = crops(ctx, bx, key);
     // `light` (faixa da letra): só traço fino e cor da letra, as duas que leem a faixa inteira sem sujeira
-    const reads = await Promise.all([...(light ? [] : [cr.mask, cr.plain]), cr.thin, ...(cr.keyMask ? [cr.keyMask] : [])].map((im) => scheduler.addJob('recognize', im))) as any[];
+    const reads = await Promise.all([...(light ? [] : [cr.mask, cr.plain]), cr.thin, ...(cr.keyMask ? [cr.keyMask] : [])].map((im) => job(im))) as any[];
     const score = (r: any) => { const ls: Line[] = r.data.lines ?? []; return ls.length ? ls.reduce((s2, l) => s2 + l.confidence * l.text.trim().length, 0) / Math.max(1, ls.reduce((s2, l) => s2 + l.text.trim().length, 0)) : 0; };
     let best = reads.reduce((p, q) => (score(q) > score(p) ? q : p));
     // outra leitura boa que tem a mesma frase e mais (a cor da letra perdeu o "h" de "his", que ficou branco

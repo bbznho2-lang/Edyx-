@@ -191,6 +191,8 @@ export type CastMember = { id: number; crop: string; inRef: number; inScenes: nu
 
 export type Look = { bright: number; contrast: number; saturate: number; warm: number   /** medido comparando com o mesmo quadro do vídeo original (vale sem ligar a opção de cor) */
   exact?: boolean;
+  /** cor do edit todo (mediana da referência contra a das cenas): vale sem ligar a opção de cor */
+  global?: boolean;
 };
 
 /** Um trecho contínuo de um vídeo de origem, entre dois cortes. */

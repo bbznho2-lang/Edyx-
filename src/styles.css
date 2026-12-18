@@ -476,7 +476,7 @@ textarea { width: 100%; border-radius: 10px; border: 1px solid var(--border); ba
 input[type='color'] { width: 40px; height: 34px; padding: 2px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); flex: none; }
 .callout.warn { border-color: var(--danger); display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 
-.slot.mismatch { border-style: dashed; border-color: var(--danger); }
+.slot.mismatch { border-color: color-mix(in srgb, var(--danger) 55%, var(--border)); }
 .slot .tag.warn { background: var(--danger); color: #fff; }
 
 .text-li { display: flex; gap: 6px; align-items: center; }
@@ -714,3 +714,8 @@ details.more[open] > summary { margin-bottom: 6px; }
 .tl-body { align-items: flex-start; }
 .tl-body .tl-scroll { overflow-y: hidden; }
 .m-editor:not(.wide) .timeline { --h-video: 50px; --h-fx: 22px; --h-ov: 24px; --h-txt: 28px; --h-au: 22px; }
+.smooth-chip { font-size: 11px; font-weight: 700; color: var(--muted); padding: 2px 8px; border-radius: 99px; border: 1px solid var(--border); white-space: nowrap; }
+.smooth-chip.ok { color: var(--accent); border-color: var(--accent); }
+.smooth-video { position: fixed; display: none; object-fit: fill; border-radius: 14px; pointer-events: none; z-index: 5; background: #000; }
+/* quadro deitado no editor: cabe inteiro no espaço do player (antes passava por baixo do topo e cortava em cima) */
+.m-editor .stage canvas.wide { width: 100%; height: 0; flex: 1; min-height: 0; max-height: none; object-fit: contain; background: transparent; box-shadow: none; }

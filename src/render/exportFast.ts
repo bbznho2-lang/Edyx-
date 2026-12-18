@@ -77,9 +77,11 @@ export async function exportFast(
   quality: Quality,
   onProgress: (p: number) => void,
   signal: { cancelled: boolean },
+  /** lado menor do quadro (prévia lisa usa o tamanho do player); padrão = o da qualidade */
+  short?: number,
 ): Promise<{ blob: Blob; ext: string; info: ExportInfo }> {
   if (typeof VideoEncoder === 'undefined' || typeof VideoDecoder === 'undefined') throw new NoWebCodecs('sem WebCodecs');
-  const size = frameSize(snap.recipe.aspect, QUALITY_SHORT[quality]);
+  const size = frameSize(snap.recipe.aspect, short ?? QUALITY_SHORT[quality]);
   const vcodec = await getFirstEncodableVideoCodec(['avc', 'hevc', 'vp9', 'av1'], { width: size.w, height: size.h });
   if (!vcodec) throw new NoWebCodecs('sem codificador de vídeo');
   // mesma taxa de quadros da referência (24, 25, 30, 60…): os cortes caem em quadros inteiros

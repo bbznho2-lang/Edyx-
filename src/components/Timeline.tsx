@@ -21,7 +21,9 @@ export function Timeline() {
   const clips = useStore((s) => s.clips);
   const scenes = useStore((s) => s.scenes);
   const selId = useStore((s) => s.selectedSlotId);
-  const time = useStore((s) => s.time);
+  // tocando, o tempo muda a cada quadro: só a rolagem e a agulha andam (as faixas não redesenham). Parado, segue o tempo
+  const time = useStore((s) => (s.playing ? -1 : s.time));
+  const playhead = useRef<HTMLDivElement>(null);
   const canUndo = useStore((s) => s.past.length > 0);
   const canRedo = useStore((s) => s.future.length > 0);
   const [pps, setPps] = useState(120); // pixels por segundo
@@ -56,16 +58,22 @@ export function Timeline() {
 
   // a timeline acompanha a agulha: no celular sempre (agulha no meio); no computador quando a agulha sai da tela
   useEffect(() => {
-    const el = scroller.current;
-    if (!el) return;
-    if (mobile) {
-      const target = time * pps;
-      if (Math.abs(el.scrollLeft - target) > 1) { programmatic.current = true; el.scrollLeft = target; }
-    } else if (playing) {
-      const x = time * pps;
-      if (x < el.scrollLeft || x > el.scrollLeft + el.clientWidth - 40) el.scrollLeft = Math.max(0, x - 40);
-    }
-  }, [time, pps, mobile, playing, half]);
+    const follow = (t: number, isPlaying: boolean) => {
+      const el = scroller.current;
+      if (!el) return;
+      if (playhead.current) playhead.current.style.left = `${t * pps}px`;
+      if (mobile) {
+        const target = t * pps;
+        if (Math.abs(el.scrollLeft - target) > 1) { programmatic.current = true; el.scrollLeft = target; }
+      } else if (isPlaying) {
+        const x = t * pps;
+        if (x < el.scrollLeft || x > el.scrollLeft + el.clientWidth - 40) el.scrollLeft = Math.max(0, x - 40);
+      }
+    };
+    const st = useStore.getState();
+    follow(st.time, st.playing);
+    return useStore.subscribe((s, p) => { if (s.time !== p.time || s.playing !== p.playing) follow(s.time, s.playing); });
+  }, [pps, mobile, half]);
 
   /** Celular: arrastar a timeline com o dedo move a agulha (o tempo é o que está embaixo do meio). */
   function onScroll() {
@@ -143,11 +151,12 @@ export function Timeline() {
     }
   }
 
-  // começa com o edit inteiro cabendo na tela
+  // começa como o CapCut: uns 6 s na tela no celular (clipes e letras legíveis; a agulha fica no meio e a timeline
+  // anda), o edit inteiro no computador
   useEffect(() => {
     if (zoomed.current || !dur || !scroller.current) return;
     const w = scroller.current.clientWidth - (mobile ? 24 : 64);
-    setPps(Math.max(40, Math.min(400, w / dur)));
+    setPps(Math.max(40, Math.min(400, mobile ? Math.max(w / dur, w / 6) : w / dur)));
   }, [dur]);
 
   const xToT = (clientX: number) => {
@@ -297,12 +306,12 @@ export function Timeline() {
   const ticks: number[] = [];
   const step = pps < 60 ? 5 : pps < 140 ? 1 : pps < 400 ? 0.5 : 0.25;
   for (let t = 0; t <= dur + 0.001; t += step) ticks.push(t);
-  const cur = slotAt(recipe, time);
+  const cur = slotAt(recipe, Math.max(0, time));
 
   return (
     <section className="timeline" aria-label="Timeline">
       <div className="tl-tools">
-        <button className="icon-btn" onClick={() => recipe.slots[cur] && splitAt(recipe.slots[cur].id, time)} aria-label="Dividir na agulha" title="Dividir (S)"><IconSplit size={18} /></button>
+        <button className="icon-btn" onClick={() => { const t = useStore.getState().time; const c = recipe.slots[slotAt(recipe, t)]; if (c) splitAt(c.id, t); }} aria-label="Dividir na agulha" title="Dividir (S)"><IconSplit size={18} /></button>
         <button className="icon-btn" onClick={deleteSelected} aria-label="Apagar selecionado" title="Apagar (Delete)"><IconTrash size={18} /></button>
         <span className="sep" />
         <button className="btn small ghost" onClick={snapAll} disabled={!recipe.beats.length}>Encaixar na batida</button>
@@ -355,7 +364,7 @@ export function Timeline() {
                     {/* corte estreito: só o aviso (as etiquetas cobriam a imagem toda) */}
                     {s.effect !== 'none' && (s.end - s.start) * pps >= 56 && <span className="tag">{effectName(s.effect)}</span>}
                     {slow && (s.end - s.start) * pps >= 56 && <span className="tag acc">lento</span>}
-                    {s.mismatch && <span className="tag warn" title={`Sem cena parecida: ${s.mismatch}`}>!</span>}
+                    {s.mismatch && (s.end - s.start) * pps >= 56 && <span className="tag warn" title={`Sem cena parecida: ${s.mismatch}`}>!</span>}
                   </div>
                   {(!mobile || selId === s.id) && <span className="handle" onPointerDown={(e) => resize(e, idx)} aria-hidden="true" />}
                 </div>
@@ -433,7 +442,7 @@ export function Timeline() {
             </div>
           )}
 
-          {!mobile && <div className="playhead" style={{ left: time * pps }} />}
+          {!mobile && <div className="playhead" ref={playhead} style={{ left: useStore.getState().time * pps }} />}
         </div>
       </div>
       </div>

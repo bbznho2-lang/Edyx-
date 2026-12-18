@@ -221,7 +221,7 @@ export async function openProject(id: string): Promise<string[]> {
   });
   st.setRecipe(rec.data.recipe);
   st.setTime(0);
-  st.setScreen('review');
+  st.setScreen('editor'); // como o CapCut: o projeto abre no editor
   return missing;
 }
 

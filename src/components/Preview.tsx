@@ -6,6 +6,7 @@ import { deleteText } from './Panels';
 import { engineRef, fmt, seekTo } from '../render/engineRef';
 import { frameSize, ASPECTS, type Aspect } from '../types';
 import { IconPause, IconPlay } from './Icons';
+import { contentRect, scheduleSmooth, smoothReady, SmoothPlayer, useSmoothState } from '../render/smoothPreview';
 
 export function Preview() {
   const mobile = useMobile();
@@ -13,13 +14,16 @@ export function Preview() {
   const recipe = useStore((s) => s.recipe);
   const clips = useStore((s) => s.clips);
   const audio = useStore((s) => s.audio);
-  const time = useStore((s) => s.time);
   const playing = useStore((s) => s.playing);
   const previewOverlay = useStore((s) => s.previewOverlay);
   const dur = totalDuration(recipe);
   const compare = useStore((s) => s.compare);
   const refUrl = useStore((s) => s.reference?.url);
   const size = frameSize(recipe.aspect, 540);
+  const smooth = useRef<SmoothPlayer | null>(null);
+  const smoothState = useSmoothState();
+  // prévia lisa refeita sempre que o edit muda (com o vídeo parado)
+  useEffect(() => { scheduleSmooth(); }, [recipe, clips, audio]);
 
   useEffect(() => {
     const e = new Engine(canvas.current!, () => {
@@ -29,8 +33,9 @@ export function Preview() {
     e.onTime = (t) => useStore.getState().setTime(t);
     e.onEnd = () => useStore.getState().setPlaying(false);
     engineRef.current = e;
+    smooth.current = new SmoothPlayer(canvas.current!);
     e.drawStill(useStore.getState().time);
-    return () => { e.destroy(); engineRef.current = null; };
+    return () => { e.destroy(); smooth.current?.destroy(); engineRef.current = null; };
   }, []);
 
   // redesenha quando algo muda com o vídeo parado
@@ -39,8 +44,17 @@ export function Preview() {
   useEffect(() => {
     const e = engineRef.current;
     if (!e) return;
-    if (playing) e.play(useStore.getState().time);
-    else e.stop();
+    const st = useStore.getState();
+    if (playing) {
+      // prévia pronta: toca o vídeo renderizado (liso, igual ao export); senão, o player ao vivo
+      const from = st.time >= dur - 0.05 ? 0 : st.time;
+      const go = smoothReady() && smooth.current?.play(from, (t) => useStore.getState().setTime(t), () => useStore.getState().setPlaying(false));
+      if (!go) e.play(st.time);
+    } else {
+      smooth.current?.stop();
+      e.stop();
+      e.drawStill(st.time);
+    }
   }, [playing]);
 
   /** Arrastar no preview move a cena dentro do quadro (enquadramento). */
@@ -94,7 +108,9 @@ export function Preview() {
         </figure>
       </div>
       <div className="player-bar">
-        <span className="time"><b>{fmt(time)}</b> / {fmt(dur)}</span>
+        <TimeLabel dur={dur} />
+        {typeof smoothState === 'number' && <span className="smooth-chip" title="Renderizando o edit quadro a quadro pra tocar liso">prévia lisa {Math.round(smoothState * 100)}%</span>}
+        {smoothState === 'ok' && <span className="smooth-chip ok" title="O player toca o edit renderizado, igual ao vídeo exportado">liso</span>}
         <div className="row" style={{ gap: 6 }}>
           <button className="icon-btn" onClick={() => seekTo(0)} aria-label="Voltar ao início" title="Voltar ao início">⏮</button>
           <button className="play" onClick={() => useStore.getState().setPlaying(!playing)} aria-label={playing ? 'Pausar' : 'Reproduzir'}>
@@ -119,6 +135,12 @@ export function Preview() {
       </div>
     </section>
   );
+}
+
+/** Tempo do player: só ele redesenha a cada quadro (o player inteiro redesenhando travava o play). */
+function TimeLabel({ dur }: { dur: number }) {
+  const time = useStore((s) => Math.floor(s.time * 10) / 10);
+  return <span className="time"><b>{fmt(time)}</b> / {fmt(dur)}</span>;
 }
 
 /** Vídeo da referência preso ao relógio do edit (mesmo tempo, tocando ou parado). */
@@ -171,7 +193,8 @@ function Wipe({ url }: { url: string }) {
  */
 function TextLayer({ canvas }: { canvas: React.RefObject<HTMLCanvasElement> }) {
   const texts = useStore((s) => s.recipe.texts ?? []);
-  const time = useStore((s) => s.time);
+  // tocando, as caixas nem aparecem: não redesenha a cada quadro
+  const time = useStore((s) => (s.playing ? -1 : s.time));
   const playing = useStore((s) => s.playing);
   const sel = useStore((s) => s.selectedTextId);
   const [rect, setRect] = useState<{ l: number; t: number; w: number; h: number } | null>(null);
@@ -190,7 +213,7 @@ function TextLayer({ canvas }: { canvas: React.RefObject<HTMLCanvasElement> }) {
     const host = c?.closest('.stage') as HTMLElement | null;
     if (!c || !host) return;
     const upd = () => {
-      const a = c.getBoundingClientRect(), b = host.getBoundingClientRect();
+      const a = contentRect(c), b = host.getBoundingClientRect();
       setRect({ l: a.left - b.left, t: a.top - b.top, w: a.width, h: a.height });
     };
     upd();

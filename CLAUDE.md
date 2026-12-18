@@ -97,7 +97,7 @@ Web app (PWA no futuro) em português do Brasil, com público global. Fluxo:
 - Servidor (próximas fases) = só Supabase (Auth, Postgres com RLS, Edge Functions) + Stripe (assinatura mensal,
   trimestral e anual). Chave da Claude API só em secret do Supabase.
 
-- Tela de resultado (src/components/Result.tsx, screen 'review'): abre logo depois da análise e ao abrir um projeto.
+- Tela de resultado (src/components/Result.tsx, screen 'review'): pelo ← do editor (a análise e os projetos abrem direto no editor).
   Player com comparação sincronizada (`compare`: lado a lado ou cortina; a referência segue o relógio do edit),
   resumo do que foi copiado, "Pra conferir" (cortes com `mismatch`, textos com `review`) e a linha do tempo lida
   da referência (mm:ss.mmm). O editor é só pra ajuste (botão Ajustar; no editor, "Ver resultado" volta).
@@ -316,3 +316,13 @@ exatamente na dobra (top: 50%). Componente: src/components/Logo.tsx (`animate` =
   com confiança vale pra mesma palavra sem ele ("Its" → "It's"); letra solta no fim ("his am é") sai.
 - Timeline: alturas das faixas em variáveis (--h-video etc.), nomes não encolhem, faixas menores no celular.
 - Som: se o <audio> recusar tocar, o player toca pelo Web Audio.
+- Prévia lisa (src/render/smoothPreview.ts): com o edit parado de mudar ~1 s, ele é renderizado quadro a quadro
+  (`exportFast` com lado menor 540, igual ao export) e o play toca esse vídeo pronto, mostrado por cima do canvas
+  (`.smooth-video`, fixo no `contentRect` do canvas; copiar pro canvas caía pra ~8 qps). Chip "prévia lisa N%"/"liso"
+  no player. Edit mudou = player ao vivo até a prévia nova. `holdSmooth` segura a prévia durante a leitura das letras.
+- Play sem travar: Timeline e Preview não assinam `time` tocando (rolagem/agulha por `useStore.subscribe`, `TimeLabel`).
+- Canvas deitado no editor: `object-fit: contain` no espaço do player (antes passava por baixo do topo).
+- Cor do edit todo (`withGlobalLook` no fim de todo `distribute`): mediana da referência × das cenas escolhidas
+  (brilho até 1,45, saturação, contraste, quente/frio) em todo corte sem cor medida; `look.global` vale sem a opção.
+- OCR: cada leitura tem limite de 20 s; 3 estouros = leitor parado, o resto termina com o que já foi lido.
+- Timeline no celular começa com ~6 s na tela (clipes e letras legíveis).

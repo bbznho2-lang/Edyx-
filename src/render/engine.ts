@@ -510,7 +510,7 @@ export class Engine {
     const kf = slot.keysOn !== false && slot.keys && slot.keys.length > 1 && clip ? keyAt(slot.keys, local) : null;
     // cor do plano da referência nesse corte
     // cor medida no mesmo quadro do original vale sempre (desliga com matchColor false); a aproximada, só se ligar
-      const lk = recipe.matchColor === false ? undefined : slot.look?.exact || recipe.matchColor === true ? slot.look : undefined;
+      const lk = recipe.matchColor === false ? undefined : slot.look?.exact || slot.look?.global || recipe.matchColor === true ? slot.look : undefined;
     if (kf) {
       // exposição medida no quadro (o deslocamento claro entra depois, somando branco)
       filters.push(`brightness(${Math.max(0, kf.gain).toFixed(3)})`);

@@ -21,6 +21,7 @@ import { AiModal, BriefBox } from './Brief';
 import { ASPECTS, setRefRatio, type Aspect, type Clip, type Scene } from '../types';
 import { loadVideo } from '../analysis/analyze';
 import { Logo } from './Logo';
+import { holdSmooth } from '../render/smoothPreview';
 import { IconCheck, IconMoon, IconSun, IconUpload } from './Icons';
 
 export function ThemeToggle() {
@@ -287,7 +288,7 @@ export function StartScreen() {
       // o som da referência vale sempre que o arquivo tiver som (mesmo sem batida achada)
       s.setAudio(beats.length || (await hasAudioTrack(ref)) ? { kind: 'reference' } : { kind: 'none' });
       s.setLeftTab('scenes');
-      s.setScreen('review'); // o edit pronto primeiro, comparando com a referência; o editor é só pra ajuste
+      s.setScreen('editor'); // como o CapCut: abre direto no editor (o resumo da cópia fica no ← "Resultado")
       void startProject(projectName(ref.name));
       copyTexts(refUrl);
     } catch (e: any) {
@@ -302,6 +303,7 @@ export function StartScreen() {
     if (/sem (texto|legenda|escrita)/i.test(useStore.getState().brief)) return;
     const base = useStore.getState().notice;
     const show = (line: string) => useStore.getState().setNotice([...base, line]);
+    holdSmooth(true);
     try {
       show('Lendo os textos escritos na referência…');
       const project = useStore.getState().projectId;
@@ -310,11 +312,11 @@ export function StartScreen() {
       let ai: TextItem[] | null = null;
       if (hasAI()) {
         const dur = (() => { const sl = useStore.getState().recipe.slots; return sl[sl.length - 1]?.end ?? 0; })();
-        ai = await readTextsAI(refUrl, dur, cuts, (p) => show(`A IA está lendo as letras da referência… ${Math.round(p * 100)}%`));
+        ai = await readTextsAI(refUrl, dur, cuts, (p) => show(`A IA está lendo as letras da referência (${Math.round(p * 100)}%)…`));
       }
       const { items, drafts, review } = ai
         ? { items: ai, drafts: [] as TextItem[], review: 0 }
-        : await readReferenceTexts(refUrl, cuts, (d, n) => show(`Lendo os textos escritos na referência… ${Math.round((d / n) * 100)}%`));
+        : await readReferenceTexts(refUrl, cuts, (d, n) => show(`Lendo os textos escritos na referência (${Math.round((d / n) * 100)}%)…`));
       // a pessoa saiu ou abriu outro projeto enquanto lia: não mexe
       if (useStore.getState().projectId !== project) return;
       // marca d'água (@perfil, logo do TikTok/Instagram/CapCut) não é letra do edit; nada depois do fim do edit
@@ -331,6 +333,8 @@ export function StartScreen() {
         : 'A referência não tem texto escrito (ou as letras são pequenas demais pra ler).');
     } catch (e: any) {
       show(`Não consegui ler os textos da referência (${e?.message ?? 'erro'}).`);
+    } finally {
+      holdSmooth(false);
     }
   }
 
