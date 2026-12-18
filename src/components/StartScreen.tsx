@@ -3,6 +3,8 @@ import { useStore } from '../store';
 import { assignScenes, buildRecipe, cutsWithin, detectBeats, detectScenes, readClip, recipeFromBpm, refineCuts, scanFile, scanVideo, type Sample } from '../analysis/analyze';
 import { hasAI } from '../ai';
 import { readReferenceLocal } from '../analysis/reference';
+import { TRANSITIONS } from '../render/fx';
+import { readRefOverlays } from '../analysis/refOverlays';
 import { buildCast, castRule, distribute, keepMainOnly, referenceFeatures, sceneFeatures } from '../analysis/match';
 import { alignSlots, overlaysFromSlots } from '../analysis/align';
 import { overlayById } from '../render/overlays';
@@ -197,6 +199,13 @@ export function StartScreen() {
       alive();
       recipe.slots = recipe.slots.map((sl, i) => ({ ...sl, ...local.perSlot[i] }));
       if (local.bw) recipe.colorGrade = 'bw';
+      // overlays que ficam por cima de cenas diferentes (vinheta, grão), lidos só na referência
+      let refOvNames: string[] = [];
+      try {
+        const ro = await readRefOverlays(ref, recipe.slots, recipe.fps ?? 30);
+        if (ro.items.length) { recipe.overlays = [...recipe.overlays, ...ro.items]; refOvNames = ro.names; }
+      } catch { /* sem overlays lidos: segue */ }
+      alive();
       // 3b. pra cada corte, a cena mais parecida: tipo de plano (tamanho do rosto), movimento, cor e duração
       let matchNote = '';
       let alignNote = '';
@@ -234,7 +243,8 @@ export function StartScreen() {
           }
           if (al.refAr) recipe.refAr = al.refAr;
           const ovs = overlaysFromSlots(al.slots);
-          if (ovs.length) recipe.overlays = [...recipe.overlays, ...ovs];
+          // overlay achado no corte exato vale mais; o lido só na referência fica onde não há um igual
+          if (ovs.length) recipe.overlays = [...recipe.overlays.filter((x) => !ovs.some((o) => o.overlayId === x.overlayId && x.start < o.end && o.start < x.end)), ...ovs];
           const ovNames = [...new Set(ovs.map((o) => overlayById(o.overlayId)?.name ?? o.overlayId))];
           if (al.found) {
             alignNote = `${al.found} de ${recipe.slots.length} cortes achados quadro a quadro nos seus vídeos: momento exato, velocidade`
@@ -271,7 +281,9 @@ export function StartScreen() {
         if (e?.message === 'cancelado') throw e;
         recipe.slots = assignScenes(recipe.slots, scenes);
       }
-      const localNote = `Referência lida no seu aparelho: ${recipe.slots.length} cortes, ${local.summary.zoom} com zoom, ${local.summary.shake} com tremor, ${local.summary.slow} em slowed${local.bw ? ', preto e branco' : ''}.`;
+      const trs = recipe.slots.filter((x) => x.transitionOut && x.transitionOut !== 'cut').map((x) => TRANSITIONS.find((t) => t.id === x.transitionOut)?.name ?? x.transitionOut);
+      const trTxt = trs.length ? `, transições: ${[...new Set(trs)].map((n) => `${n} (${trs.filter((x) => x === n).length})`).join(', ')}` : ', só corte seco';
+      const localNote = `Referência lida no seu aparelho: ${recipe.slots.length} cortes${trTxt}${local.summary.zoom ? `, ${local.summary.zoom} com zoom` : ''}${local.summary.shake ? `, ${local.summary.shake} com tremor` : ''}${refOvNames.length ? `, overlays: ${refOvNames.join(', ')}` : ''}${local.bw ? ', preto e branco' : ''}.`;
       s.setReference({ name: ref.name, url: refUrl, duration });
       s.addClips(clips);
       s.addScenes(scenes);

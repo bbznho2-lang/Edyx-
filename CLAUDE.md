@@ -326,3 +326,12 @@ exatamente na dobra (top: 50%). Componente: src/components/Logo.tsx (`animate` =
   (brilho até 1,45, saturação, contraste, quente/frio) em todo corte sem cor medida; `look.global` vale sem a opção.
 - OCR: cada leitura tem limite de 20 s; 3 estouros = leitor parado, o resto termina com o que já foi lido.
 - Timeline no celular começa com ~6 s na tela (clipes e letras legíveis).
+- Transições estilo After Effects lidas na referência (`boundaryWarp` em reference.ts, 9 quadros em volta do corte
+  + 8 depois): zoom in/out pelo corte (escala ≥ 5% por quadro) e giro (≥ 3,5°/quadro) só valem se aparecem dos
+  DOIS lados do corte (câmera andando num plano só não é transição); dissolver = quadros depois do corte explicados
+  pela mistura α·antes + (1−α)·depois com α caindo, 1º quadro ainda parecido com o de antes (correlação > 0,35).
+- Overlays só pela referência (src/analysis/refOverlays.ts, `readRefOverlays`, sem precisar achar o corte):
+  vinheta (cantos/meio < 0,5 na mediana e < 0,62 em 80% dos cortes) e grão (`grainLevel` mediano > 1,4 a 320 px).
+  Light leak NÃO é lido assim (não se separa da luz da cena sem o original); fica pelo corte achado.
+  Teste de resposta conhecida: exportar o próprio edit com zoom_thru/spin/dissolve/zoom_back + vinheta/grão/leak e
+  ler de volta (4/4 transições, vinheta e grão); ref.mp4 real continua só com os 2 flashes, sem overlay.

@@ -52,10 +52,14 @@ function timesFor(slots: Slot[], k: number) {
   if (k < slots.length - 1) {
     const nx = slots[k + 1];
     for (let j = -4; j <= 4; j++) big.push(s.end + (j + 0.5) / 30);
+    small.push(afterOf(slots, k)); // depois de um dissolver (a imagem que entra já pura)
+    for (let j = 5; j <= 12; j++) small.push(s.end + (j + 0.5) / 30); // o resto de um dissolver
     if (d >= 0.2 && nx.end - nx.start >= 0.2) big.push(s.start + d * 0.5, nx.start + (nx.end - nx.start) * 0.5);
   }
   return { small, big, sat };
 }
+/** Um quadro do corte seguinte depois da transição (até 0,5 s; antes do fim dele). */
+const afterOf = (slots: Slot[], k: number) => (Math.floor(Math.min(slots[k].end + 0.5, slots[k + 1].end - 0.02) * 30) + 0.5) / 30;
 const key = (t: number) => (+Math.max(0, t).toFixed(4)).toString();
 
 export async function readReferenceLocal(src: Blob | string, slots: Slot[], onProgress: (p: number) => void):
@@ -120,6 +124,74 @@ export async function readReferenceLocal(src: Blob | string, slots: Slot[], onPr
         bigG.set(key(t), g);
       }
     });
+  };
+  /** O quadro pequeno em t, ampliado `sc` e girado `rot` (radianos) a partir do centro. */
+  const warp = (t: number, sc: number, rot: number): Gray | null => {
+    const img = smallC.get(key(t));
+    if (!img) return null;
+    ctx.putImageData(img, 0, 0);
+    sctx.setTransform(1, 0, 0, 1, 0, 0);
+    sctx.clearRect(0, 0, W, H);
+    sctx.translate(W / 2, H / 2); sctx.rotate(rot); sctx.scale(sc, sc);
+    sctx.drawImage(c, -W / 2, -H / 2);
+    sctx.setTransform(1, 0, 0, 1, 0, 0);
+    return toGray(sctx.getImageData(0, 0, W, H).data);
+  };
+  /**
+   * Transição de zoom, giro ou dissolver, como no After Effects, lida nos 9 quadros em volta do corte (4 antes, 5
+   * depois). Zoom in pelo corte: a imagem que sai cresce rápido (≥ 4% por quadro) e a que entra chega grande e
+   * assenta (diminui). Zoom out: o contrário. Giro: ≥ 3,5° por quadro. Câmera normal não chega nisso em 1 quadro.
+   * Dissolver: quadros do meio são a mistura das duas imagens (a cada quadro, mais da que entra).
+   */
+  const boundaryWarp = (tt: number[], fr: Gray[], after: Gray | null, more: Gray[]): TransitionId | null => {
+    const SC = [0.86, 0.91, 0.95, 1, 1.05, 1.1, 1.16], RO = [-0.16, -0.1, -0.06, 0, 0.06, 0.1, 0.16];
+    type P = { sc: number; rot: number; ok: boolean; side: 'b' | 'a' };
+    const pairs: P[] = [];
+    for (const [i, side] of [[0, 'b'], [1, 'b'], [2, 'b'], [4, 'a'], [5, 'a'], [6, 'a']] as const) {
+      const e0 = sad(fr[i], fr[i + 1]);
+      if (e0 < 1.5) { pairs.push({ sc: 1, rot: 0, ok: false, side }); continue; } // parado (quadro repetido)
+      let best = { sc: 1, rot: 0, e: e0 };
+      for (const sc of SC) for (const rot of RO) {
+        if (sc === 1 && rot === 0) continue;
+        const g = warp(tt[i], sc, rot);
+        if (!g) continue;
+        const e = sad(g, fr[i + 1]);
+        if (e < best.e) best = { sc, rot, e };
+      }
+      pairs.push({ sc: best.sc, rot: best.rot, ok: (e0 - best.e) / e0 > 0.22, side });
+    }
+    const spinN = pairs.filter((p) => p.ok && Math.abs(p.rot) >= 0.06).length;
+    const zin = pairs.filter((p) => p.ok && ((p.side === 'b' && p.sc >= 1.05) || (p.side === 'a' && p.sc <= 0.95))).length;
+    const zout = pairs.filter((p) => p.ok && ((p.side === 'b' && p.sc <= 0.95) || (p.side === 'a' && p.sc >= 1.05))).length;
+    // transição mexe nos dois lados do corte; câmera andando num plano só não é transição
+    const both = (f: (p: P) => boolean) => pairs.some((p) => p.side === 'b' && f(p)) && pairs.some((p) => p.side === 'a' && f(p));
+    if (spinN >= 2 && both((p) => p.ok && Math.abs(p.rot) >= 0.06)) return 'spin';
+    const zi = (p: P) => p.ok && ((p.side === 'b' && p.sc >= 1.05) || (p.side === 'a' && p.sc <= 0.95));
+    const zo = (p: P) => p.ok && ((p.side === 'b' && p.sc <= 0.95) || (p.side === 'a' && p.sc >= 1.05));
+    if (zin >= 2 && zin > zout && both(zi)) return 'zoom_thru';
+    if (zout >= 2 && zout > zin && both(zo)) return 'zoom_back';
+    // dissolver: A = antes, B = depois; quadros do meio = α·A + (1−α)·B com α caindo
+    if (!after) return null;
+    const A = fr[3], B = after;
+    if (sad(A, B) < 12) return null;
+    let mixed = 0, lastA = 1.01, firstA = -1, firstMix = -1;
+    const seq = [...fr.slice(4), ...more].slice(0, 13);
+    for (const [m, fm] of seq.entries()) {
+      let bestA = 0, bestE = Infinity;
+      for (let a = 0; a <= 1.0001; a += 0.1) {
+        let e = 0, n = 0;
+        for (let y = 6; y < H - 6; y++) for (let x = 6; x < W - 6; x++) { const i = y * W + x; e += Math.abs(fm[i] - (a * A[i] + (1 - a) * B[i])); n++; }
+        e /= n;
+        if (e < bestE) { bestE = e; bestA = a; }
+      }
+      const pure = Math.min(sad(fm, A), sad(fm, B));
+      // a mistura explica o quadro bem melhor que qualquer das duas imagens (com folga pro grão/ruído)
+      if (bestA > 0.15 && bestA < 0.85 && pure - bestE >= Math.max(2, pure * 0.25) && bestA <= lastA + 0.05) { mixed++; lastA = bestA; if (firstMix < 0) firstMix = m; }
+      if (m === 0) firstA = bestA;
+    }
+    // dissolver começa na imagem de antes: o 1º quadro depois do corte ainda é ela (ou metade), e a mistura vem logo
+    // (forma, não só brilho: o 1º quadro depois do corte tem que parecer com o de antes)
+    return mixed >= 3 && firstA >= 0.4 && firstMix <= 3 && ncc(seq[0], A) > 0.35 ? 'dissolve' : null;
   };
   const out: RefRead = [];
   let zoomN = 0, shakeN = 0, slowN = 0;
@@ -236,6 +308,11 @@ export async function readReferenceLocal(src: Blob | string, slots: Slot[], onPr
           else if (ratio > 1 && Math.abs(by) >= 2) transitionOut = by > 0 ? 'whip_up' : 'whip_down';
         }
       }
+      // zoom / giro / dissolver estilo After Effects: lidos nos quadros em volta do corte
+      if (!transitionOut) {
+        const tt = Array.from({ length: 9 }, (_, j) => s.end + (j - 4 + 0.5) / 30);
+        transitionOut = boundaryWarp(tt, fr, smallC.has(key(afterOf(slots, k))) ? await grab(afterOf(slots, k)) : null, await Promise.all(Array.from({ length: 8 }, (_, j) => grab(s.end + (j + 5.5) / 30)))) ?? undefined;
+      }
       if (!transitionOut) transitionOut = 'cut';
       // flash: quantos quadros de luz antes e depois do corte (1 quadro na referência = 1 quadro no edit)
       if (transitionOut === 'flash_white' || transitionOut === 'flash_black' || transitionOut === 'double_flash') {
@@ -252,4 +329,14 @@ export async function readReferenceLocal(src: Blob | string, slots: Slot[], onPr
   }
   const bw = satN > 0 && satSum / satN < 0.06;
   return { perSlot: out, bw, summary: { zoom: zoomN, shake: shakeN, slow: slowN } };
+}
+
+/** Correlação (só a forma: tira média e escala) entre duas imagens pequenas, no miolo. */
+function ncc(a: Gray, b: Gray) {
+  let sa = 0, sb = 0, n = 0;
+  for (let y = 6; y < H - 6; y++) for (let x = 6; x < W - 6; x++) { const i = y * W + x; sa += a[i]; sb += b[i]; n++; }
+  const ma = sa / n, mb = sb / n;
+  let ab = 0, aa = 0, bb = 0;
+  for (let y = 6; y < H - 6; y++) for (let x = 6; x < W - 6; x++) { const i = y * W + x; const p = a[i] - ma, q = b[i] - mb; ab += p * q; aa += p * p; bb += q * q; }
+  return ab / Math.sqrt(aa * bb + 1e-6);
 }
