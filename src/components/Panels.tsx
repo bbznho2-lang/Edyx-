@@ -10,6 +10,7 @@ import { DEFAULT_TEXT_STYLE, FONTS, type ColorGrade, type EffectId, type TextAni
 import { BriefBox } from './Brief';
 import { CharacterBox, openSceneFaces } from './Character';
 import { IconCheck, IconClose, IconMagic, IconSearch, IconTrash, IconUpload } from './Icons';
+import { lyricGroup, lyricPhrase } from '../lyrics';
 
 export { EFFECTS, TRANSITIONS } from '../render/fx';
 import { EFFECTS, TRANSITIONS } from '../render/fx';
@@ -484,19 +485,22 @@ const TEXT_PRESETS: { id: string; name: string; style: Partial<TextStyle> }[] = 
 
 export function TextEditor({ id }: { id: string }) {
   const item = useStore((s) => s.recipe.texts?.find((x) => x.id === id));
-  const [draft, setDraft] = useState(item?.content ?? '');
-  useEffect(() => setDraft(item?.content ?? ''), [id, item?.content]);
+  // etapa de letra de música: edita a frase inteira (vale pra todas as etapas)
+  const stages = useStore((s) => lyricGroup(s.recipe.texts ?? [], id).length);
+  const phrase = useStore((s) => (stages > 1 ? lyricPhrase(s.recipe.texts ?? [], id) : item?.content ?? ''));
+  const [draft, setDraft] = useState(phrase);
+  useEffect(() => setDraft(phrase), [id, phrase]);
   useEffect(() => { if (item) void document.fonts?.load(`${item.style.weight} 40px "${item.style.font}"`).then(() => seekTo(useStore.getState().time)); }, [item?.style.font, item?.style.weight]);
   if (!item) return null;
   const st = item.style;
   const set = (style: Partial<TextStyle>) => useStore.getState().updateText(id, { style: style as TextStyle });
-  const save = () => { if (draft.trim() && draft !== item.content) useStore.getState().updateText(id, { content: draft, review: undefined }); };
+  const save = () => { if (draft.trim() && draft !== phrase) useStore.getState().updateText(id, { content: draft, review: undefined }); };
   return (
     <div className="text-editor">
       {item.review && <div className="callout warn"><b>Conferir:</b> {item.review} <button className="btn small" onClick={() => useStore.getState().updateText(id, { review: undefined })}>Está certo</button></div>}
       <p className="hint" style={{ margin: 0 }}>No vídeo: arraste o texto pra mover, a bolinha do canto muda o tamanho, toque duas vezes pra escrever.</p>
       <div className="field">
-        <label htmlFor={`tx-${id}`}>Texto</label>
+        <label htmlFor={`tx-${id}`}>{stages > 1 ? `Frase da letra (aparece em ${stages} etapas, palavra por palavra)` : 'Texto'}</label>
         <textarea id={`tx-${id}`} rows={2} value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={save} />
       </div>
       <div className="field">
@@ -590,12 +594,18 @@ export function TextPanel() {
   const review = texts.filter((t) => t.review).length;
   const copied = texts.filter((t) => t.fromReference).length;
   const [showDrafts, setShowDrafts] = useState(false);
+  const [showAll, setShowAll] = useState(false);
+  const editing = !!sel && texts.some((t) => t.id === sel);
   return (
     <>
       <Head title="Texto">
         <button className="btn primary" onClick={() => { addText(); }}>+ Adicionar texto</button>
       </Head>
       <div className="panel-body">
+        {/* texto escolhido: o editor dele primeiro (antes ficava no fim, depois da lista toda) */}
+        {editing && <TextEditor id={sel!} />}
+        {editing && <button className="btn small ghost" aria-expanded={showAll} onClick={() => setShowAll(!showAll)}>{showAll ? '▾' : '▸'} Todos os textos ({texts.length})</button>}
+        {(!editing || showAll) && <>
         {review > 0 && <p className="hint"><b>{review}</b> texto(s) lidos da referência pedem conferência (marcados com !).</p>}
         {texts.length === 0 && <p className="hint">Sem textos. O texto entra na agulha; na faixa de texto da timeline você move e estica o bloco.</p>}
         {copied > 0 && (
@@ -614,6 +624,7 @@ export function TextPanel() {
             </li>
           ))}
         </ul>
+        </>}
         {drafts.length > 0 && (
           <div className="drafts">
             <button className="btn small ghost" aria-expanded={showDrafts} onClick={() => setShowDrafts(!showDrafts)}>
@@ -635,7 +646,6 @@ export function TextPanel() {
             )}
           </div>
         )}
-        {sel && texts.some((t) => t.id === sel) && <TextEditor id={sel} />}
       </div>
     </>
   );

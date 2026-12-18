@@ -7,6 +7,7 @@ import { engineRef, fmt, seekTo } from '../render/engineRef';
 import { frameSize, ASPECTS, type Aspect } from '../types';
 import { IconPause, IconPlay } from './Icons';
 import { contentRect, scheduleSmooth, smoothReady, SmoothPlayer, useSmoothState } from '../render/smoothPreview';
+import { lyricPhrase } from '../lyrics';
 
 export function Preview() {
   const mobile = useMobile();
@@ -282,7 +283,9 @@ function TextLayer({ canvas }: { canvas: React.RefObject<HTMLCanvasElement> }) {
       {guide.x && <div className="tx-guide v" />}
       {guide.y && <div className="tx-guide h" />}
       {shown.map((t) => {
-        const b = textBox(t, W, H);
+        const b0 = textBox(t, W, H);
+        // caixa mínima (letra pequena): os botões do canto ficam fora da letra e dá pra pegar com o dedo
+        const b = { ...b0, w: Math.max(b0.w, 120 / Math.max(1, rect.w)), h: Math.max(b0.h, 48 / Math.max(1, rect.h)) };
         const on = sel === t.id;
         const style: React.CSSProperties = {
           left: `${(b.cx - b.w / 2) * 100}%`, top: `${(b.cy - b.h / 2) * 100}%`, width: `${b.w * 100}%`, height: `${b.h * 100}%`,
@@ -309,11 +312,13 @@ function TextLayer({ canvas }: { canvas: React.RefObject<HTMLCanvasElement> }) {
 
 function InlineText({ id, sizePx, onDone }: { id: string; sizePx: number; onDone: () => void }) {
   const item = useStore((s) => s.recipe.texts?.find((t) => t.id === id));
-  const [v, setV] = useState(item?.content ?? '');
+  // etapa de letra de música: escreve a frase inteira (vale pra todas as etapas)
+  const phrase = useStore((s) => lyricPhrase(s.recipe.texts ?? [], id));
+  const [v, setV] = useState(phrase || item?.content || '');
   const ref = useRef<HTMLTextAreaElement>(null);
   useEffect(() => { ref.current?.focus(); ref.current?.select(); }, []);
   if (!item) return null;
-  const save = () => { if (v.trim() && v !== item.content) useStore.getState().updateText(id, { content: v, review: undefined }); onDone(); };
+  const save = () => { if (v.trim() && v !== (phrase || item.content)) useStore.getState().updateText(id, { content: v, review: undefined }); onDone(); };
   return (
     <textarea ref={ref} className="tx-inline" value={v} aria-label="Texto" onChange={(e) => setV(e.target.value)} onBlur={save}
       onPointerDown={(e) => e.stopPropagation()}

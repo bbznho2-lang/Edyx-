@@ -133,7 +133,12 @@ export function shotDistance(r: ShotFeatures, s: ShotFeatures) {
   if (r.faceOk && s.faceOk) {
     // tipo de plano pesa mais: close com close, plano aberto com plano aberto
     const fr = r.face, fs = s.face;
-    if ((fr > 0) !== (fs > 0)) d += 1.2;
+    if ((fr > 0) !== (fs > 0)) {
+      d += 1.2;
+      // corte da referência sem rosto achado (de lado, borrado, olhando pra baixo) num edit de closes: quase sempre
+      // é close também. Entre as cenas com rosto, a mais fechada ganha (antes todas empatavam e vinha plano aberto)
+      if (fr === 0 && fs > 0 && refTypicalFace > 0.3) d += Math.max(0, refTypicalFace - fs) * 2.5;
+    }
     else d += Math.abs(Math.log((fr + 0.04) / (fs + 0.04))) * 1.1;
     // personagem no mesmo lugar do quadro (esquerda, meio, direita; em cima ou embaixo)
     if (fr > 0 && fs > 0 && (r.fx ?? -1) >= 0 && (s.fx ?? -1) >= 0) d += Math.abs(r.fx! - s.fx!) * 0.8 + Math.abs((r.fy ?? 0.5) - (s.fy ?? 0.5)) * 0.5;
@@ -288,7 +293,13 @@ export function applyRepeats(slots: Slot[]): Slot[] {
   });
 }
 
+/** tamanho de rosto típico dos cortes da referência (mediana dos que têm rosto); usado no corte sem rosto achado */
+let refTypicalFace = 0;
+
 export function distribute(slots: Slot[], scenes: Scene[], keep: Keep = 'none', cast?: Pick<Recipe, 'people' | 'cast' | 'otherShow' | 'badWins'>, bad?: Set<string>): Slot[] {
+  const faces = slots.map((x) => x.refFeat?.face ?? 0).filter((v) => v > 0).sort((a, b) => a - b);
+  // só vale se a maior parte dos cortes com rosto é close (edit de personagem)
+  refTypicalFace = faces.length >= 4 ? faces[Math.floor(faces.length / 2)] : 0;
   // trechos de cena recusados (sem o personagem) ficam recusados em toda escolha nova
   if (!bad && cast?.badWins?.length) bad = new Set(cast.badWins);
   // só os cortes originais recebem cena nova; os que repetem copiam a do original (e não gastam cena)
@@ -499,7 +510,9 @@ export function buildCast(slots: Slot[], scenes: Scene[]): { slots: Slot[]; scen
       const ids = hits.map((h, i) => {
         const ds = leads.map((l) => ({ l, d: faceDistance(l.m, h.d) })).sort((a, b) => a.d - b.d);
         const was = scPeople.get(sc.id)?.[i];
-        return ds[0].d < 0.5 && ds[1].d - ds[0].d >= 0.08 ? ds[0].l.g.id : (was ?? -1);
+        // 0,53 e folga 0,04: no teste real o close do loiro (0,49 contra 0,54 do de bigode) e ele com a moça (0,52)
+        // ficavam de fora com 0,5 e folga 0,08
+        return ds[0].d < 0.53 && ds[1].d - ds[0].d >= 0.04 ? ds[0].l.g.id : (was ?? -1);
       }).filter((id) => id >= 0);
       const old = scPeople.get(sc.id) ?? [];
       const now = [...new Set(ids)];

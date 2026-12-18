@@ -83,6 +83,9 @@ export class Engine {
   private holdSince = 0;
   // último quadro do corte que sai (transições de duas imagens: empurrar, dissolver)
   private snap = document.createElement('canvas');
+  /** última imagem desenhada (sem letra): fica na tela enquanto o próximo quadro carrega */
+  private lastGood = document.createElement('canvas');
+  private hasGood = false;
   private snapKey = '';
   // travadinha: quadro segurado
   private stutter = document.createElement('canvas');
@@ -646,6 +649,12 @@ export class Engine {
       ctx.filter = 'none';
       if (fxI('echo')) this.blend(slot.id, t, clamp(0.55 * fxI('echo'), 0.15, 0.8));
       else this.blendKey = '';
+      // guarda a imagem (sem letra) pra mostrar enquanto o próximo quadro carrega
+      if (!this.frameOverride) { const g = this.lastGood; if (g.width !== W || g.height !== H) { g.width = W; g.height = H; } g.getContext('2d')!.drawImage(this.canvas, 0, 0); this.hasGood = true; }
+    } else if (slot.clipId && this.hasGood && !this.frameOverride && this.lastGood.width === W && this.lastGood.height === H) {
+      // o quadro ainda não chegou (pular no vídeo pesado demora): fica a última imagem, não uma tela cinza
+      ctx.filter = 'none';
+      ctx.drawImage(this.lastGood, 0, 0);
     } else {
       ctx.filter = 'none';
       ctx.fillStyle = '#18181B';

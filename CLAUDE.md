@@ -374,3 +374,12 @@ exatamente na dobra (top: 50%). Componente: src/components/Logo.tsx (`animate` =
 - Borrão de movimento da referência (src/analysis/refBlur.ts, `slot.refBlur`, `blurOn`): força das bordas em 4
   direções em 3 quadros do corte; uma direção < 45% da mais forte e < 60% do normal do edit em 2+ quadros = borrão
   (ex.: abertura com a pessoa correndo). Engine usa o `smear` (agora média exata de até 32 cópias, sem imagem dupla).
+- Letra de música = uma frase pra editar (src/lyrics.ts): `lyricGroup` acha as etapas (cada uma começo da próxima,
+  mesma altura, ≤ 0,5 s entre elas); `updateText` com texto novo reescreve todas (`rewriteLyric`: mesmo número de
+  palavras e o pedaço de palavra com hífen) e estilo/lugar valem pra todas. Painel Texto: texto escolhido abre o
+  editor NO TOPO (lista dos textos recolhida em "Todos os textos"); escrever no vídeo edita a frase inteira.
+  Caixa do texto no vídeo tem mínimo de 120x48 px (botões não cobrem letra pequena).
+- Player: quadro que ainda não chegou (pular no HEVC 2560 demora) mostra a última imagem (`lastGood`), não cinza.
+- Escolha de cena: corte da referência sem rosto achado num edit de closes (mediana dos rostos > 0,3) prefere a
+  cena com o rosto mais fechado (`refTypicalFace`). Elenco: rosto vai pro principal com distância < 0,53 e folga
+  0,04 (antes 0,5 e 0,08 deixavam de fora o close do loiro e ele com a moça).

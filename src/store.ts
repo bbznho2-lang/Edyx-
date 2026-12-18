@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { DEFAULT_TEXT_STYLE, setRefRatio, type AudioSource, type Clip, type Recipe, type Reference, type Scene, type Slot, type TextItem } from './types';
+import { lyricGroup, rewriteLyric } from './lyrics';
 
 export const uid = () => Math.random().toString(36).slice(2, 10);
 
@@ -161,7 +162,18 @@ export const useStore = create<State>((set, get) => ({
   setPreviewOverlay: (previewOverlay) => set({ previewOverlay }),
   selectOverlay: (selectedOverlayId) => set({ selectedOverlayId, selectedSlotId: selectedOverlayId ? undefined : get().selectedSlotId, selectedTextId: selectedOverlayId ? undefined : get().selectedTextId }),
   selectText: (selectedTextId) => set({ selectedTextId, selectedSlotId: selectedTextId ? undefined : get().selectedSlotId, selectedOverlayId: selectedTextId ? undefined : get().selectedOverlayId }),
-  updateText: (id, patch) => get().commit((r) => ({ ...r, texts: (r.texts ?? []).map((x) => (x.id === id ? { ...x, ...patch, style: { ...x.style, ...(patch.style ?? {}) } } : x)) })),
+  // etapa de letra de música (a frase crescendo): texto novo = a frase inteira, e estilo/lugar valem pra todas as etapas
+  updateText: (id, patch) => get().commit((r) => {
+    let texts = r.texts ?? [];
+    const group = new Set(lyricGroup(texts, id));
+    if (patch.content !== undefined && group.size > 1) texts = rewriteLyric(texts, id, patch.content);
+    const { content, ...rest } = patch;
+    return { ...r, texts: texts.map((x) => {
+      if (x.id === id) return { ...x, ...rest, ...(content !== undefined && group.size < 2 ? { content } : {}), style: { ...x.style, ...(patch.style ?? {}) } };
+      if (group.has(x.id) && (patch.style || patch.review === undefined && 'review' in patch)) return { ...x, ...(patch.style ? { style: { ...x.style, ...patch.style } } : {}), ...('review' in patch ? { review: patch.review } : {}) };
+      return x;
+    }) };
+  }),
   setAiOpen: (aiOpen) => set({ aiOpen }),
   aiOpen: false,
   people: [],
