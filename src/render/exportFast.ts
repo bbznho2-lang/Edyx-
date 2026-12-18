@@ -76,7 +76,8 @@ export async function exportFast(
   snap: Snapshot,
   quality: Quality,
   onProgress: (p: number) => void,
-  signal: { cancelled: boolean },
+  /** gate: chamado a cada quadro (a prévia lisa espera aí enquanto a pessoa mexe no editor) */
+  signal: { cancelled: boolean; gate?: () => Promise<void> },
   /** lado menor do quadro (prévia lisa usa o tamanho do player); padrão = o da qualidade */
   short?: number,
 ): Promise<{ blob: Blob; ext: string; info: ExportInfo }> {
@@ -130,6 +131,7 @@ export async function exportFast(
 
     let curSlot = -1;
     for (let n = 0; n < frames; n++) {
+      if (signal.gate) await signal.gate();
       if (signal.cancelled) { await output.cancel(); throw new Error('cancelado'); }
       const t = n / FPS;
       const i = slotAt(snap.recipe, t);

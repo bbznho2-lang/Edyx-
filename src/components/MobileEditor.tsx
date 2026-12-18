@@ -93,6 +93,12 @@ export function MobileEditor() {
     window.addEventListener('edyx:close-sheet', close);
     return () => window.removeEventListener('edyx:close-sheet', close);
   }, [mobile]);
+  // tocar num item da timeline (efeito, câmera, transição) abre a gaveta dele
+  useEffect(() => {
+    const openIt = (e: Event) => { const id = (e as CustomEvent<SheetId>).detail; if (id) { useStore.getState().setPlaying(false); setSheet(id); } };
+    window.addEventListener('edyx:open-sheet', openIt);
+    return () => window.removeEventListener('edyx:open-sheet', openIt);
+  }, []);
   const [exporting, setExporting] = useState(false);
 
   // gaveta de ajuste fecha ao trocar de seleção pra não mostrar ajuste de outro item

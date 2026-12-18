@@ -350,3 +350,8 @@ exatamente na dobra (top: 50%). Componente: src/components/Logo.tsx (`animate` =
   de dois) e cada rosto vai pro grupo de 3+ cenas de rosto médio mais perto (< 0,5 e 0,08 de folga). No escuro o
   loiro virava o de bigode/a moça: personagem de 14 → 20 cenas, 20 cortes sem repetir cena. Edit de um ator só:
   cena dele com outra pessoa junto entra (custa 1, não 3).
+- Editor sem travar: a prévia lisa roda no mesmo processo da tela; `exportFast` chama `signal.gate` a cada quadro
+  e a prévia cede a vez (setTimeout 0) e espera enquanto a pessoa mexe (toque/tecla/rolagem nos últimos 1,5 s) ou
+  o player toca. Travadas > 150 ms durante a prévia: 30 → 3 em 20 s.
+- Tocar num item da faixa Efeitos abre a gaveta dele (evento `edyx:open-sheet`): efeito → Efeitos, "câmera"/
+  "medido" → corte (adjust), losango → Transições.

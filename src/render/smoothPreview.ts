@@ -39,7 +39,7 @@ async function build() {
   // não disputa a máquina com o player tocando nem com a leitura das letras
   if (useStore.getState().playing || held) { scheduleSmooth(1500); return; }
   if (job) job.signal.cancelled = true;
-  const me = { snap, signal: { cancelled: false } };
+  const me = { snap, signal: { cancelled: false, gate } };
   job = me;
   progress = 0; emit();
   try {
@@ -112,4 +112,17 @@ export function contentRect(c: HTMLCanvasElement) {
   const k = Math.min(r.width / c.width, r.height / c.height);
   const w = c.width * k, h = c.height * k;
   return { left: r.left + (r.width - w) / 2, top: r.top + (r.height - h) / 2, width: w, height: h };
+}
+
+// a prévia é feita no mesmo processo da tela: cede a vez a cada quadro e para enquanto a pessoa mexe (toque,
+// teclado, rolagem), senão os toques demoravam e pareciam não pegar
+let lastInput = 0;
+if (typeof window !== 'undefined') {
+  for (const ev of ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart'] as const) {
+    window.addEventListener(ev, (e) => { if (ev !== 'pointermove' || (e as PointerEvent).buttons) lastInput = performance.now(); }, { capture: true, passive: true });
+  }
+}
+async function gate() {
+  await new Promise((r) => setTimeout(r, 0));
+  while (performance.now() - lastInput < 1500 || useStore.getState().playing) await new Promise((r) => setTimeout(r, 250));
 }

@@ -384,12 +384,12 @@ export function Timeline() {
                 ...(s.cam?.length && s.camOn !== false && !(s.keys?.length && s.keysOn !== false) ? [{ id: 'k', name: 'câmera', a: 0, b: s.end - s.start }] : []),
               ];
               rows.forEach((r, n) => items.push(
-                <button key={`${s.id}-${r.id}`} className={`fx-chip${r.id === 'k' ? ' kf' : ''}`} onClick={pick}
+                <button key={`${s.id}-${r.id}`} className={`fx-chip${r.id === 'k' ? ' kf' : ''}`} onClick={() => { pick(); openSheet(r.id === 'k' ? 'adjust' : 'effects'); }}
                   style={{ left: (s.start + r.a) * pps, width: Math.max(8, (r.b - r.a) * pps - 3), top: 2 + (n % 2) * 12 }}
                   aria-label={`Corte ${idx + 1}: ${r.name}`}>{r.name}</button>,
               ));
               if (s.transitionOut && s.transitionOut !== 'cut' && idx < recipe.slots.length - 1) items.push(
-                <button key={`${s.id}-tr`} className="tr-mark" onClick={pick} style={{ left: s.end * pps - 7 }}
+                <button key={`${s.id}-tr`} className="tr-mark" onClick={() => { pick(); openSheet('transitions'); }} style={{ left: s.end * pps - 7 }}
                   aria-label={`Transição depois do corte ${idx + 1}: ${s.transitionOut}`} title={`Transição: ${s.transitionOut}`} />,
               );
               return items;
@@ -504,4 +504,9 @@ function Waveform({ url, pps, dur, beats }: { url: string; pps: number; dur: num
     for (const b of beats) ctx.fillRect(Math.round(b * pps * (c.width / w)) - dpr, 0, 2 * dpr, 5 * dpr);
   }, [peaks, w, pps, beats]);
   return <canvas ref={ref} className="wave" style={{ width: w, height: 30 }} aria-label="Forma de onda da música" />;
+}
+
+/** Abre a gaveta de uma ferramenta no editor (efeitos, transições, corte). */
+function openSheet(id: string) {
+  window.dispatchEvent(new CustomEvent('edyx:open-sheet', { detail: id }));
 }
