@@ -62,7 +62,7 @@ export type Slot = {
   frame?: Frame;
   /** movimento de câmera da referência (corte não achado nos vídeos): a cena anda, aproxima e gira igual */
   cam?: CamKey[];
-  /** false = movimento de câmera desligado */
+  /** true = movimento de câmera ligado (desligado por padrão: ficava um balanço que a referência não tem) */
   camOn?: boolean;
   /** onde está o rosto na cena (fração da imagem): o movimento de câmera aproxima em volta dele */
   anchor?: { x: number; y: number };

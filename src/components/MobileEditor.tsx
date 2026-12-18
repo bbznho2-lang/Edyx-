@@ -13,6 +13,7 @@ import { AudioPanel, EffectsPanel, FiltersPanel, OverlaysPanel, ScenesPanel, Tex
 import { IconUndo, IconRedo, IconMagic, IconCopy, IconAudio, IconExport, IconFilter, IconFrame, IconFx, IconMedia, IconOverlay, IconSlow, IconSplit, IconText, IconTransition, IconTrash } from './Icons';
 import { goHome, Notice } from './Editor';
 import { ThemeToggle } from './StartScreen';
+import { onBack } from '../back';
 import { runFix } from '../fix';
 import { slotAt } from '../render/engine';
 import { currentTarget, runCommand, suggestions, targetLabel } from '../command';
@@ -99,6 +100,10 @@ export function MobileEditor() {
     window.addEventListener('edyx:open-sheet', openIt);
     return () => window.removeEventListener('edyx:open-sheet', openIt);
   }, []);
+  // voltar do celular/navegador com gaveta aberta: fecha a gaveta (e não sai do editor)
+  const sheetRef = useRef(sheet);
+  sheetRef.current = sheet;
+  useEffect(() => onBack(() => { if (!sheetRef.current) return false; setSheet(undefined); return true; }), []);
   const [exporting, setExporting] = useState(false);
 
   // gaveta de ajuste fecha ao trocar de seleção pra não mostrar ajuste de outro item
@@ -120,6 +125,7 @@ export function MobileEditor() {
     { id: 'overlays', name: 'Overlays', Icon: IconOverlay, run: open('overlays') },
     { id: 'audio', name: 'Áudio', Icon: IconAudio, run: open('audio') },
     { id: 'filters', name: 'Cor', Icon: IconFilter, run: open('filters') },
+    ...(reference ? [{ id: 'review', name: 'Resultado', Icon: IconFrame, run: () => { useStore.getState().setPlaying(false); useStore.getState().setScreen('review'); } }] : []),
   ];
   // corte selecionado
   const cut: Tool[] = [
@@ -160,8 +166,8 @@ export function MobileEditor() {
   return (
     <div className={`m-editor${sheet ? ' with-sheet' : ''}${mobile ? '' : ' wide'}${side ? ' with-side' : ''}`}>
       <header className="m-top">
-        <button className="icon-btn" onClick={() => { const st = useStore.getState(); st.setPlaying(false); if (st.reference) st.setScreen('review'); else void goHome(); }}
-          aria-label={reference ? 'Voltar ao resultado' : 'Voltar aos projetos'}>←</button>
+        <button className="icon-btn" onClick={() => { useStore.getState().setPlaying(false); void goHome(); }}
+          aria-label="Voltar aos projetos" title="Voltar aos projetos">←</button>
         <span className="m-name">{projectName || 'Edit'}{!mobile && <span className="hint"> · salvo no aparelho</span>}</span>
         <button className="icon-btn" onClick={() => useStore.getState().undo()} disabled={!canUndo} aria-label="Desfazer" title="Desfazer (Ctrl+Z)"><IconUndo size={20} /></button>
         <button className="icon-btn" onClick={() => useStore.getState().redo()} disabled={!canRedo} aria-label="Refazer" title="Refazer (Ctrl+Shift+Z)"><IconRedo size={20} /></button>

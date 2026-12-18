@@ -207,8 +207,8 @@ export function StartScreen() {
         recipe.slots = recipe.slots.map((sl, i) => {
           if (!cams[i]) return sl;
           camN++;
-          // o caminho medido já tem o zoom/tremor do corte: o efeito aproximado sai pra não dobrar
-          return { ...sl, cam: cams[i], effect: sl.effect === 'zoom_in' || sl.effect === 'zoom_out' || sl.effect === 'shake' ? 'none' : sl.effect };
+          // guardado, mas desligado: só entra se a pessoa ligar no corte (sozinho parecia um balanço inventado)
+          return { ...sl, cam: cams[i] };
         });
       } catch (e) { console.warn('[edyx] movimento de câmera não lido', e); }
       alive();
@@ -296,7 +296,7 @@ export function StartScreen() {
       }
       const trs = recipe.slots.filter((x) => x.transitionOut && x.transitionOut !== 'cut').map((x) => TRANSITIONS.find((t) => t.id === x.transitionOut)?.name ?? x.transitionOut);
       const trTxt = trs.length ? `, transições: ${[...new Set(trs)].map((n) => `${n} (${trs.filter((x) => x === n).length})`).join(', ')}` : ', só corte seco';
-      const localNote = `Referência lida no seu aparelho: ${recipe.slots.length} cortes${trTxt}${local.summary.zoom ? `, ${local.summary.zoom} com zoom` : ''}${local.summary.shake ? `, ${local.summary.shake} com tremor` : ''}${camN ? `, movimento de câmera copiado em ${camN}` : ''}${refOvNames.length ? `, overlays: ${refOvNames.join(', ')}` : ''}${local.bw ? ', preto e branco' : ''}.`;
+      const localNote = `Referência lida no seu aparelho: ${recipe.slots.length} cortes${trTxt}${local.summary.zoom ? `, ${local.summary.zoom} com zoom` : ''}${local.summary.shake ? `, ${local.summary.shake} com tremor` : ''}${refOvNames.length ? `, overlays: ${refOvNames.join(', ')}` : ''}${local.bw ? ', preto e branco' : ''}.`;
       s.setReference({ name: ref.name, url: refUrl, duration });
       s.addClips(clips);
       s.addScenes(scenes);

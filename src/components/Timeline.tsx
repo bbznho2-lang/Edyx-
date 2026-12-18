@@ -381,7 +381,7 @@ export function Timeline() {
                 ...(s.effect !== 'none' ? [{ id: 'm', name: effectName(s.effect), a: 0, b: s.end - s.start }] : []),
                 ...(s.fx ?? []).map((f) => ({ id: f.id, name: effectName(f.effect), a: f.start, b: f.end })),
                 ...(s.keys?.length && s.keysOn !== false ? [{ id: 'k', name: 'medido', a: 0, b: s.end - s.start }] : []),
-                ...(s.cam?.length && s.camOn !== false && !(s.keys?.length && s.keysOn !== false) ? [{ id: 'k', name: 'câmera', a: 0, b: s.end - s.start }] : []),
+                ...(s.cam?.length && s.camOn === true && !(s.keys?.length && s.keysOn !== false) ? [{ id: 'k', name: 'câmera', a: 0, b: s.end - s.start }] : []),
               ];
               rows.forEach((r, n) => items.push(
                 <button key={`${s.id}-${r.id}`} className={`fx-chip${r.id === 'k' ? ' kf' : ''}`} onClick={() => { pick(); openSheet(r.id === 'k' ? 'adjust' : 'effects'); }}

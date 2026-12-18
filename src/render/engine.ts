@@ -431,7 +431,7 @@ export class Engine {
     let scale = 1, dx = 0, dy = 0, rot = 0, flip = 1, blur = 0, tile = false;
     // movimento de câmera copiado da referência (corte não achado: a cena anda, aproxima e gira no ritmo dela)
     let camZ = 1;
-    if (slot.cam && slot.cam.length > 1 && slot.camOn !== false && !(slot.keys && slot.keys.length > 1 && slot.keysOn !== false)) {
+    if (slot.cam && slot.cam.length > 1 && slot.camOn === true && !(slot.keys && slot.keys.length > 1 && slot.keysOn !== false)) {
       const c = camAt(slot.cam, local);
       dx += c.x * W; dy += c.y * H; scale *= c.z; rot += c.r; tile = true; camZ = c.z;
     }

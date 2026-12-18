@@ -355,3 +355,8 @@ exatamente na dobra (top: 50%). Componente: src/components/Logo.tsx (`animate` =
   o player toca. Travadas > 150 ms durante a prévia: 30 → 3 em 20 s.
 - Tocar num item da faixa Efeitos abre a gaveta dele (evento `edyx:open-sheet`): efeito → Efeitos, "câmera"/
   "medido" → corte (adjust), losango → Transições.
+- Movimento de câmera da referência fica DESLIGADO por padrão (`camOn === true` liga, no painel do corte): sozinho
+  parecia um balanço que a referência não tem. A análise guarda o caminho e não mexe no `effect` medido.
+- Voltar (src/back.ts): entrada a mais no histórico; botão voltar do celular/navegador fecha a gaveta aberta,
+  depois editor → projetos, resultado → editor, novo projeto → projetos. ← do editor = projetos; "Resultado" é
+  uma ferramenta da barra; ← do resultado = editor.

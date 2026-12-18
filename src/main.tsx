@@ -7,6 +7,8 @@ import { Projects } from './components/Projects';
 import { Result } from './components/Result';
 import { startAutosave } from './projects';
 import { onAIReady } from './ai';
+import { installBack, onBack } from './back';
+import { goHome } from './components/Editor';
 import './styles.css';
 
 function App() {
@@ -16,10 +18,20 @@ function App() {
     document.documentElement.dataset.theme = theme;
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#000000' : '#FFFFFF');
   }, [theme]);
+  // voltar do celular/navegador: uma etapa pra trás (editor → projetos, resultado → editor, novo projeto → projetos)
+  useEffect(() => onBack(() => {
+    const st = useStore.getState();
+    if (st.screen === 'editor') { void goHome(); return true; }
+    if (st.screen === 'review') { st.setScreen('editor'); return true; }
+    if (st.screen === 'start') { st.setScreen('home'); return true; }
+    if (st.screen === 'analyzing') return true; // lendo: fica (Cancelar na tela)
+    return false;
+  }), []);
   return screen === 'editor' ? <Editor /> : screen === 'review' ? <Result /> : screen === 'home' ? <Projects /> : <StartScreen />;
 }
 
 startAutosave();
+installBack();
 // IA pela conta do Claude fica pronta um pouco depois de abrir: avisa a tela pra mostrar "IA ligada"
 onAIReady(() => useStore.setState({ aiReady: true } as any));
 

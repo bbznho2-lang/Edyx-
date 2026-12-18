@@ -244,8 +244,8 @@ export function Inspector({ initial = 'video' }: { initial?: Tab } = {}) {
             {slot.cam && slot.cam.length > 1 && !(slot.keys && slot.keys.length > 1 && slot.keysOn !== false) && (
               <div className="field">
                 <label className="switch">
-                  <input type="checkbox" checked={slot.camOn !== false} onChange={(e) => set({ camOn: e.target.checked })} />
-                  <span>Movimento de câmera da referência (a cena anda, aproxima e gira no ritmo do edit)</span>
+                  <input type="checkbox" checked={slot.camOn === true} onChange={(e) => set({ camOn: e.target.checked })} />
+                  <span>Imitar o movimento de câmera da referência (desligado: a cena fica como foi filmada)</span>
                 </label>
               </div>
             )}

@@ -5,7 +5,6 @@ import { useEffect, useState } from 'react';
 import { totalDuration, useStore } from '../store';
 import { Preview } from './Preview';
 import { ExportModal } from './ExportModal';
-import { goHome } from './Editor';
 import { seekTo } from '../render/engineRef';
 import { TRANSITIONS, EFFECTS } from '../render/fx';
 import { IconExport } from './Icons';
@@ -71,7 +70,7 @@ export function Result() {
   return (
     <div className="result">
       <header className="m-top result-top">
-        <button className="icon-btn" onClick={goHome} aria-label="Voltar aos projetos">←</button>
+        <button className="icon-btn" onClick={() => useStore.getState().setScreen('editor')} aria-label="Voltar ao editor" title="Voltar ao editor">←</button>
         <span className="m-name">{projectName || 'Edit'}</span>
         <button className="btn small" onClick={() => adjust()}>Ajustar</button>
         <button className="btn primary small" onClick={() => { useStore.getState().setPlaying(false); setExporting(true); }}><IconExport size={16} /> Exportar</button>
