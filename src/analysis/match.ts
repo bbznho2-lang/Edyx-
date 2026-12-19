@@ -327,14 +327,24 @@ export function withGlobalLook(slots: Slot[], scenes: Scene[]): Slot[] {
   const r = (k: 'bright' | 'sat' | 'warm') => med(pairs.map((p) => p[0][k]));
   const s = (k: 'bright' | 'sat' | 'warm') => med(pairs.map((p) => p[1][k]));
   const rc = med(pairs.map((p) => p[0].con ?? 0)), sc = med(pairs.map((p) => p[1].con ?? 0));
-  const look: Look = {
-    bright: cl((r('bright') + 0.03) / (s('bright') + 0.03), 0.85, 1.45),
-    contrast: cl(rc && sc ? (rc + 0.02) / (sc + 0.02) : 1, 0.9, 1.15),
-    saturate: cl((r('sat') + 0.03) / (s('sat') + 0.03), 0.75, 1.4),
-    warm: cl(r('warm') - s('warm'), -0.15, 0.15),
-    global: true,
-  };
-  return slots.map((x) => (x.flat || x.look?.exact ? x : { ...x, look }));
+  const contrast = cl(rc && sc ? (rc + 0.02) / (sc + 0.02) : 1, 0.9, 1.2);
+  // cor de CADA corte: a da referência naquele corte contra a da cena escolhida (corte P&B fica P&B, corte frio fica
+  // frio); brilho/saturação/temperatura com a mediana do edit misturada (30%) pra não pular demais entre cortes.
+  // Antes era só a mediana com limites curtos (saturação ≥ 0,75, quente ±0,15): edit frio e lavado saía quente.
+  const gB = (r('bright') + 0.03) / (s('bright') + 0.03), gS = (r('sat') + 0.02) / (s('sat') + 0.02), gW = r('warm') - s('warm');
+  return slots.map((x) => {
+    if (x.flat || x.look?.exact) return x;
+    const f = x.sceneId ? byId.get(x.sceneId)?.features : undefined, rf = x.refFeat;
+    if (!f || !rf) return { ...x, look: { bright: cl(gB, 0.85, 1.6), contrast, saturate: cl(gS, 0, 1.5), warm: cl(gW, -0.3, 0.3), global: true } };
+    const bw = rf.sat < 0.04;
+    return { ...x, look: {
+      bright: cl(0.7 * (rf.bright + 0.03) / (f.bright + 0.03) + 0.3 * gB, 0.85, 1.6),
+      contrast,
+      saturate: bw ? 0 : cl(0.7 * (rf.sat + 0.02) / (f.sat + 0.02) + 0.3 * gS, 0.2, 1.5),
+      warm: cl(0.7 * (rf.warm - f.warm) + 0.3 * gW, -0.3, 0.3),
+      global: true,
+    } };
+  });
 }
 
 /**

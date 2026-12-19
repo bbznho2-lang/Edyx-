@@ -531,3 +531,11 @@ exatamente na dobra (top: 50%). Componente: src/components/Logo.tsx (`animate` =
   linha que divide as faixas e o ganho por canal de cada faixa contra o quadro limpo (A antes; B ou A depois); só
   conta cor forte (um canal ≥ 1,8x outro). Fica em `slot.trSeq` (k = quadro em relação ao corte) e o engine repete
   (`measuredGlitch`); sem `trSeq` sorteia. ref2 9,94 s: glitch_color 0,45 (antes 0,14 → Pra conferir).
+- (2026-12-19, substitui "Slowed padrão") Velocidade = a MEDIDA em cada corte da referência (quadros repetidos →
+  0,5x liso; senão normal/'auto'); só o pedido na descrição muda todos. ref2 (ação em velocidade normal) saía toda 0,5x.
+- Cor por corte (`withGlobalLook`): cor da referência naquele corte contra a da cena (70%) + mediana do edit (30%);
+  brilho 0,85–1,6, saturação 0,2–1,5, temperatura ±0,3; corte da referência P&B (saturação < 0,04) sai P&B. Antes:
+  só a mediana com limites curtos, edit frio e lavado saía quente.
+- Comparação real ref2 × Edyx (honey2): tempo dos cortes igual; P&B, glitch colorido e flashes copiados. Continua
+  diferente: a referência tem ação e câmera andando (corrida, água, whip borrado dentro do corte) e as cenas do honey2
+  são conversa parada; o movimento de câmera medido (`camOn`) fica desligado.

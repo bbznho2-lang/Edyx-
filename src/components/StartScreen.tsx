@@ -315,10 +315,10 @@ export function StartScreen() {
           recipe.people = cast.people;
         }
         // slowed pedido na descrição entra antes da escolha: corte lento precisa de menos cena
-        // Sem pedido, o padrão é slowed liso (0,5x interpolado), como nos edits de TikTok: o corte achado quadro a
-        // quadro nos vídeos troca isso pela velocidade medida; "sem slowed" na descrição desliga
-        const asked = readBrief(useStore.getState().brief).speed ?? 0.5;
-        if (asked !== 1) recipe.slots = recipe.slots.map((x) => (x.flat ? x : { ...x, speed: asked, smooth: asked < 1 ? true : x.smooth }));
+        // Sem pedido, cada corte fica com a velocidade MEDIDA na referência (quadros repetidos = slowed 0,5x liso;
+        // senão normal). Antes todo corte saía 0,5x: referência com ação em velocidade normal virava câmera lenta.
+        const asked = readBrief(useStore.getState().brief).speed;
+        if (asked !== undefined) recipe.slots = recipe.slots.map((x) => (x.flat ? x : { ...x, speed: asked, smooth: asked < 1 ? true : x.smooth }));
         recipe.slots = distribute(recipe.slots, scenes, 'none', recipe);
         showPlaced(recipe.slots, scenes);
         // As cenas vêm dos SEUS vídeos, escolhidas por serem boas (rosto no meio, boca fechada, sem repetir), não
