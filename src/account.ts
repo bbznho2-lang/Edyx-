@@ -45,11 +45,15 @@ export const whenLoggedIn = (f: () => void) => { onLogin.add(f); return () => { 
 export function startAccount() {
   const c = client();
   if (!c) return;
+  // o token da sessão vai pra IA do servidor (ask() em ai.ts manda no Authorization)
+  const keep = (t?: string) => { try { if (t) localStorage.setItem('edyx-session-token', t); else localStorage.removeItem('edyx-session-token'); } catch { /* sem armazenamento */ } };
   void c.auth.getSession().then(({ data }) => {
+    keep(data.session?.access_token);
     const u = data.session?.user;
     if (u) void loadProfile(u.id, u.email ?? ''); else { ready = true; emit(); }
   });
   c.auth.onAuthStateChange((_e, session) => {
+    keep(session?.access_token);
     const u = session?.user;
     if (u && u.id !== account?.id) void loadProfile(u.id, u.email ?? '');
     if (!u && account) { account = null; emit(); }

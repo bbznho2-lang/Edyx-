@@ -308,6 +308,25 @@ export async function readReferenceLocal(src: Blob | string, slots: Slot[], onPr
           else if (ratio > 1 && Math.abs(by) >= 2) transitionOut = by > 0 ? 'whip_up' : 'whip_down';
         }
       }
+      // escurecer pelo corte (fade pro preto, quase preto mas não chega a 12): vale como flash preto; antes o
+      // escuro borrado era confundido com giro
+      if (!transitionOut) {
+        const sorted = [...lum].sort((p, q) => p - q), med = sorted[Math.floor(sorted.length / 2)];
+        // um quadro bem mais escuro que os outros, colado no corte (índices 3–5)
+        if (med > 25 && Math.min(lum[3], lum[4], lum[5]) < med * 0.5) transitionOut = 'flash_black';
+      }
+      // desfoque pelo corte: os quadros dos DOIS lados do corte perdem a nitidez (borrado sem direção) e os meios
+      // dos cortes são nítidos. Câmera borrada num plano só não conta
+      if (!transitionOut && d >= 0.2 && nx.end - nx.start >= 0.2) {
+        const sharp = (g: Gray) => { const e = edges(g); return e.gx + e.gy; };
+        const ref = Math.min(sharp((await grab2(s.start + d * 0.5)).big), sharp((await grab2(nx.start + (nx.end - nx.start) * 0.5)).big));
+        const soft = frBig.map((g) => sharp(g) < 0.55 * ref);
+        // quadros borrados seguidos encostados no corte (antes: 3,2,1…; depois: 4,5,6…): 2 ou mais = desfoque
+        let run = 0;
+        for (let j = 3; j >= 0 && soft[j]; j--) run++;
+        for (let j = 4; j < soft.length && soft[j]; j++) run++;
+        if (ref > 0 && run >= 2) transitionOut = 'blur';
+      }
       // zoom / giro / dissolver estilo After Effects: lidos nos quadros em volta do corte
       if (!transitionOut) {
         const tt = Array.from({ length: 9 }, (_, j) => s.end + (j - 4 + 0.5) / 30);

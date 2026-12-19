@@ -9,7 +9,8 @@
 // Secret:  supabase secrets set ANTHROPIC_API_KEY=sk-ant-...
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
-const MODEL = 'claude-haiku-5-5';
+// Sonnet: lê letra pequena, fonte, cor e transição nos quadros bem melhor que o Haiku
+const MODEL = 'claude-sonnet-5-5';
 const MAX_BODY = 6_000_000; // ~6 MB de quadros por chamada
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -46,9 +47,10 @@ Deno.serve(async (req) => {
   if (hit) return json({ text: hit.response, cached: true });
 
   // plano e créditos (checa ANTES de chamar a IA)
-  const { data: prof } = await admin.from('profiles').select('plan, credits').eq('id', user.id).maybeSingle();
-  if (!prof || prof.plan === 'free') return json({ error: 'a IA faz parte do plano pago' }, 402);
-  if ((prof.credits ?? 0) <= 0) return json({ error: 'sem créditos de IA neste período' }, 402);
+  const { data: prof } = await admin.from('profiles').select('plan, credits, is_admin').eq('id', user.id).maybeSingle();
+  const boss = !!prof?.is_admin; // admin testa sem plano e sem gastar crédito
+  if (!boss && (!prof || prof.plan === 'free')) return json({ error: 'a IA faz parte do plano pago' }, 402);
+  if (!boss && (prof!.credits ?? 0) <= 0) return json({ error: 'sem créditos de IA neste período' }, 402);
 
   const res = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
@@ -63,7 +65,7 @@ Deno.serve(async (req) => {
   if (!m) return json({ error: 'resposta fora do formato' }, 502);
   try { JSON.parse(m[0]); } catch { return json({ error: 'resposta fora do formato' }, 502); }
 
-  await admin.from('profiles').update({ credits: prof.credits - 1 }).eq('id', user.id);
+  if (!boss) await admin.from('profiles').update({ credits: prof!.credits - 1 }).eq('id', user.id);
   await admin.from('ai_cache').insert({ hash, response: m[0] });
   return json({ text: m[0], cached: false });
 });

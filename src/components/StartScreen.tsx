@@ -115,12 +115,14 @@ async function waitTexts(p: Promise<TextsGot>, onProgress: (p: number) => void):
 
 /** Letras lidas → textos do edit (sem marca d'água, até o fim do edit, fonte carregada, com o original guardado). */
 async function textsForEdit(got: TextRead, endT: number): Promise<{ items: TextItem[]; drafts: TextItem[]; note: string }> {
-  const mark = /^\s*@|tik\s*tok|instagram|capcut|reels?\b|youtube|\.aep\b/i;
+  // marca d'água do TikTok lida torta ("TKTok", "J TikTok", "oJ 11- Tok") também sai
+  const mark = /^\s*@|t[a-z0-9]{0,2}k\s*t[o0]k|\btok\b|tik\s*t|instagram|capcut|reels?\b|youtube|\.aep\b/i;
   const items = got.items.filter((t) => !mark.test(t.content) && t.start < endT - 0.1).map((t) => ({ ...t, end: Math.min(t.end, endT) }));
   // a fonte das letras carrega antes de desenhar (senão o 1º quadro sai na fonte padrão)
   await Promise.all([...new Set(items.map((t) => `${t.style.weight} 40px "${t.style.font}"`))].map((f) => document.fonts?.load(f).catch(() => null)));
   const withOrig = items.map((t) => ({ ...t, orig: { content: t.content, anim: t.anim, start: t.start, end: t.end, style: t.style } }));
-  const { drafts, review } = got;
+  const drafts = got.drafts.filter((t) => !mark.test(t.content));
+  const { review } = got;
   const note = items.length
     ? `${items.length} texto(s) copiados da referência, com tempo, posição, tamanho e cor${review ? `. ${review} pra conferir (com !)` : ''}${drafts.length ? `. ${drafts.length} leitura(s) que não pareciam texto do edit ficaram de fora: estão na aba Texto` : ''}.`
     : 'A referência não tem texto escrito (ou as letras são pequenas demais pra ler).';

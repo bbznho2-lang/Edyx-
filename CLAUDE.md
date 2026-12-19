@@ -481,3 +481,9 @@ exatamente na dobra (top: 50%). Componente: src/components/Logo.tsx (`animate` =
   Prévia lisa no celular: 360 px e espera 3 s parado (a 540 a cada mudança esquentava o iPhone e travava o toque).
 - Vídeos da pessoa baixados do TikTok/Reels: a tela final do app (logo/@perfil) não vira cena (`editEnd` também nas
   cenas, em `detectScenes`). Antes o logo do TikTok aparecia como imagem de corte.
+- Transições lidas (reference.ts): quadro bem mais escuro colado no corte (< metade da mediana) = flash preto (antes o
+  escuro borrado virava "giro" falso); 2+ quadros borrados seguidos encostados no corte, dos dois lados = desfoque
+  (`blur`). Marca d'água do TikTok lida torta ("TKTok", "J TikTok") sai dos textos e das sobras.
+- IA do servidor: o token da sessão do Supabase vai pro localStorage `edyx-session-token` (account.ts) e `ask()` manda
+  no Authorization. Edge function usa Sonnet 5.5; admin (`is_admin`) usa sem plano e sem gastar crédito. Só pôr
+  VITE_EDYX_AI_URL no .env.production DEPOIS do deploy da função e do secret ANTHROPIC_API_KEY.
