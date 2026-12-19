@@ -420,3 +420,19 @@ exatamente na dobra (top: 50%). Componente: src/components/Logo.tsx (`animate` =
   corte (`framesAt` + `faceInfo` na área com imagem) → `frameFor` (posição e zoom até 1,35). Um `commit` só.
 - Textos num projeto novo com tela preta (`textsToBlackProject` em projects.ts, painel Texto): 1 corte `flat`
   preto, os mesmos textos e a mesma música; exportado serve de overlay (mistura "Tela"/Screen).
+- Cópia leve pra editar (src/proxy.ts, como o proxy do CapCut): vídeo com lado > 1280 vira 540p H.264 com
+  quadro-chave a cada 0,5 s (Mediabunny `Conversion`, WebCodecs), guardado em edyx/shared como `<sig>.p540`
+  (`sweepShared` mantém enquanto o vídeo é usado). Player (`playUrl` nos decks) e prévia lisa (`proxyBlob` no
+  `exportFast` com `short`) usam a cópia; o export usa o original. Pular entre cortes: 0,5–3,5 s → 16–71 ms.
+  HEVC 2560 de 5 min: 2,6 min pra fazer (a prévia lisa espera: as duas juntas disputavam o processador).
+- Contas (src/account.ts, Supabase Auth email+senha; sem VITE_SUPABASE_URL/ANON_KEY em .env.local tudo fica só no
+  aparelho). Projeto vai pra tabela `projects` (só o edit; sem `frames`/`aiFrame` das cenas) 4 s depois da última
+  mudança; a lista junta os da conta (`cloud`: 'synced'/'only') e sobe os que só estão no aparelho. Projeto só na
+  conta abre trazendo o edit; vídeos que faltam: "Reconectar vídeos" no menu (`relinkVideos` reconhece pelo `sigOf`).
+  Migração supabase/migrations/0002_contas_projetos_admin.sql: `profiles.email/is_admin/last_seen`, admin =
+  lukacaldass@gmail.com (no gatilho de cadastro), `is_admin()`, RLS de projects (dono; admin lê/apaga),
+  `admin_stats()` e `admin_users()`.
+- Menu hambúrguer (src/components/Menu.tsx, `MenuButton` no topo de Projetos, editor e admin): projetos, novo,
+  reconectar vídeos, tema, painel admin (só admin), entrar/sair (`LoginModal`; evento `edyx:login`).
+- Painel admin (src/components/Admin.tsx, screen 'admin'): números (contas, pagantes, projetos, ativas/novas em
+  7 dias) e lista de contas com plano, créditos e projetos; mudar plano/créditos (o banco confere `is_admin()`).

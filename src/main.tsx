@@ -5,6 +5,8 @@ import { StartScreen } from './components/StartScreen';
 import { Editor } from './components/Editor';
 import { Projects } from './components/Projects';
 import { Result } from './components/Result';
+import { Admin } from './components/Admin';
+import { startAccount } from './account';
 import { startAutosave } from './projects';
 import { onAIReady } from './ai';
 import { installBack, onBack } from './back';
@@ -23,13 +25,14 @@ function App() {
     const st = useStore.getState();
     if (st.screen === 'editor') { void goHome(); return true; }
     if (st.screen === 'review') { st.setScreen('editor'); return true; }
-    if (st.screen === 'start') { st.setScreen('home'); return true; }
+    if (st.screen === 'start' || st.screen === 'admin') { st.setScreen('home'); return true; }
     if (st.screen === 'analyzing') return true; // lendo: fica (Cancelar na tela)
     return false;
   }), []);
-  return screen === 'editor' ? <Editor /> : screen === 'review' ? <Result /> : screen === 'home' ? <Projects /> : <StartScreen />;
+  return screen === 'editor' ? <Editor /> : screen === 'review' ? <Result /> : screen === 'home' ? <Projects /> : screen === 'admin' ? <Admin /> : <StartScreen />;
 }
 
+startAccount();
 startAutosave();
 installBack();
 // IA pela conta do Claude fica pronta um pouco depois de abrir: avisa a tela pra mostrar "IA ligada"

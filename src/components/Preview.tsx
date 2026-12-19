@@ -6,7 +6,8 @@ import { deleteText } from './Panels';
 import { engineRef, fmt, seekTo } from '../render/engineRef';
 import { frameSize, ASPECTS, type Aspect } from '../types';
 import { IconPause, IconPlay } from './Icons';
-import { contentRect, scheduleSmooth, smoothReady, SmoothPlayer, useSmoothState } from '../render/smoothPreview';
+import { makeProxies, onProxy } from '../proxy';
+import { contentRect, holdSmooth, scheduleSmooth, smoothReady, SmoothPlayer, useSmoothState } from '../render/smoothPreview';
 import { lyricPhrase } from '../lyrics';
 
 export function Preview() {
@@ -38,6 +39,15 @@ export function Preview() {
     e.drawStill(useStore.getState().time);
     return () => { e.destroy(); smooth.current?.destroy(); engineRef.current = null; };
   }, []);
+
+  // cópia leve pra editar (proxy): faz em segundo plano e, pronta, o player passa a usar ela
+  useEffect(() => { makeProxies(clips); }, [clips]);
+  useEffect(() => onProxy(() => { if (!useStore.getState().playing) engineRef.current?.drawStill(useStore.getState().time); scheduleSmooth(); }), []);
+  // menor andamento entre as cópias sendo feitas (-1 = nenhuma): número, pra não redesenhar à toa
+  const proxyP = useStore((s) => { const v = Object.values(s.proxy); return v.length ? Math.min(...v) : -1; });
+  // a prévia lisa espera a cópia leve (sai dela, bem mais rápido); as duas juntas disputavam o processador
+  const makingProxy = proxyP >= 0;
+  useEffect(() => { if (!makingProxy) return; holdSmooth(true); return () => holdSmooth(false); }, [makingProxy]);
 
   // redesenha quando algo muda com o vídeo parado
   useEffect(() => { if (!playing) engineRef.current?.drawStill(useStore.getState().time); }, [recipe, clips, audio, playing, previewOverlay, size.w, size.h]);
@@ -110,6 +120,7 @@ export function Preview() {
       </div>
       <div className="player-bar">
         <TimeLabel dur={dur} />
+        {proxyP >= 0 && <span className="smooth-chip" title="Fazendo uma cópia leve do vídeo pra pular entre os cortes sem travar (o export usa o original)">cópia leve {Math.round(proxyP * 100)}%</span>}
         {typeof smoothState === 'number' && <span className="smooth-chip" title="Renderizando o edit quadro a quadro pra tocar liso">prévia lisa {Math.round(smoothState * 100)}%</span>}
         {smoothState === 'ok' && <span className="smooth-chip ok" title="O player toca o edit renderizado, igual ao vídeo exportado">liso</span>}
         <div className="row" style={{ gap: 6 }}>

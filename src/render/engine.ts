@@ -3,6 +3,7 @@ import { frameSize, type AudioSource, type CamKey, type Clip, type ColorGrade, t
 import { overlayById } from './overlays';
 import { curveAt } from './speed';
 import { holder } from '../analysis/analyze';
+import { playUrl } from '../proxy';
 import { Interp } from './interp';
 import { DIR, NEEDS_SNAP, TRANS_DUR, clamp, easeIn, easeInOut, easeOut } from './fx';
 
@@ -198,7 +199,7 @@ export class Engine {
       this.decks.push(v);
     }
     // deck com um vídeo que saiu do projeto: esvazia
-    for (const v of this.decks) if (v.dataset.url && !clips.find((c) => c.url === v.dataset.url)) { v.removeAttribute('src'); v.dataset.url = ''; v.load(); }
+    for (const v of this.decks) if (v.dataset.url && !clips.find((c) => playUrl(c) === v.dataset.url)) { v.removeAttribute('src'); v.dataset.url = ''; v.load(); }
     const url = audio.kind === 'reference' ? referenceUrl : audio.kind === 'file' ? audio.url : undefined;
     const key = url ?? '';
     if (key !== this.audioKey) {
@@ -216,7 +217,9 @@ export class Engine {
   /** O deck do corte i, já com o vídeo certo carregado. */
   private deck(i: number, clip: Clip) {
     const v = this.decks[i % DECKS];
-    if (v.dataset.url !== clip.url) { v.dataset.url = clip.url; v.src = clip.url; }
+    // cópia leve pra editar (proxy) quando pronta: pular entre cortes fica instantâneo
+    const url = playUrl(clip);
+    if (v.dataset.url !== url) { v.dataset.url = url; v.src = url; }
     return v;
   }
 

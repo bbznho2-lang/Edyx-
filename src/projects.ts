@@ -3,6 +3,7 @@
 import { useStore, uid } from './store';
 import type { AudioSource, Clip, Recipe, Scene } from './types';
 import type { Person } from './analysis/faces';
+import { cloudDelete, cloudGet, cloudList, cloudSave, currentAccount } from './account';
 
 export type ProjectMeta = {
   id: string;
@@ -12,6 +13,8 @@ export type ProjectMeta = {
   thumb: string;
   duration: number;
   cuts: number;
+  /** na conta: 'synced' = aqui e na conta; 'only' = só na conta (abre e pede os vídeos) */
+  cloud?: 'synced' | 'only';
 };
 
 type StoredClip = Omit<Clip, 'url'>;
@@ -111,6 +114,9 @@ async function writeShared(sig: string, blob: Blob) {
   if (have && have.size === blob.size) return; // já guardado (outro projeto com o mesmo vídeo)
   await writeFile('shared', sig, blob);
 }
+export const readSharedFile = (key: string) => readShared(key);
+export const writeSharedFile = (key: string, blob: Blob) => writeShared(key, blob);
+export const sigOfFile = (blob: Blob) => sigOf(blob);
 async function removeShared(sig: string) {
   const dir = await opfsDir('shared', false);
   try { await dir?.removeEntry(sig); } catch { /* não estava */ }
@@ -125,10 +131,12 @@ async function removeOwn(projectId: string, key: string) {
 async function sweepShared() {
   const all = await tx<ProjectRecord[]>('projects', 'readonly', (s) => s.getAll()).catch(() => [] as ProjectRecord[]);
   const used = new Set(all.flatMap((r) => Object.values(r.data.files ?? {})));
+  // cópia leve pra editar (proxy) vale enquanto o vídeo dela é usado
+  const isUsed = (name: string) => used.has(name) || used.has(name.replace(/\.p\d+$/, ''));
   const dir = await opfsDir('shared', false);
-  if (dir) for await (const name of (dir as any).keys()) if (!used.has(name)) await removeShared(name);
+  if (dir) for await (const name of (dir as any).keys()) if (!isUsed(name)) await removeShared(name);
   const keys = await tx<IDBValidKey[]>('files', 'readonly', (s) => s.getAllKeys(IDBKeyRange.bound('shared/', 'shared/\uffff'))).catch(() => [] as IDBValidKey[]);
-  for (const k of keys) { const sig = String(k).slice(7); if (!used.has(sig)) await removeShared(sig); }
+  for (const k of keys) { const sig = String(k).slice(7); if (!isUsed(sig)) await removeShared(sig); }
 }
 
 async function readFile(projectId: string, key: string): Promise<Blob | undefined> {
@@ -156,7 +164,18 @@ export async function storageOk(): Promise<boolean> {
 
 export async function listProjects(): Promise<ProjectMeta[]> {
   const all = await tx<ProjectRecord[]>('projects', 'readonly', (s) => s.getAll());
-  return all.map(({ data: _d, ...meta }) => meta).sort((a, b) => b.updatedAt - a.updatedAt);
+  const local: ProjectMeta[] = all.map(({ data: _d, ...meta }) => meta);
+  if (currentAccount()) {
+    try {
+      const cloud = await cloudList();
+      const inCloud = new Set(cloud.map((p) => p.id));
+      for (const m of local) if (inCloud.has(m.id)) m.cloud = 'synced';
+      // projeto só do aparelho: sobe pra conta (é o que evita perder quando o navegador apaga)
+      for (const r of all) if (!inCloud.has(r.id)) void cloudSave(r).catch(() => {});
+      for (const p of cloud) if (!local.some((m) => m.id === p.id)) local.push({ ...p, cloud: 'only' });
+    } catch (e) { console.warn('[edyx] conta: lista não veio', e); }
+  }
+  return local.sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
 const savedFiles = new Map<string, Set<string>>(); // projeto → arquivos já gravados
@@ -207,6 +226,7 @@ export async function saveCurrent(): Promise<void> {
   };
   // o projeto entra na lista na hora (antes só depois de copiar o vídeo inteiro: saiu antes disso, sumia)
   await tx('projects', 'readwrite', (s) => s.put(rec));
+  cloudSoon(rec);
   for (const [key, blob] of toWrite) {
     try {
       await writeShared(files[key], blob);
@@ -247,14 +267,31 @@ export function saveSoon(delay = 1200): Promise<void> {
 /** Salva já (ao sair do editor). */
 export async function flushSave() { clearTimeout(timer); saving = saving.then(saveCurrent).catch(() => {}); await saving; }
 
+/** Manda o projeto pra conta alguns segundos depois da última mudança (o edit pode ter alguns MB). */
+let cloudTimer = 0;
+function cloudSoon(rec: ProjectRecord) {
+  if (!currentAccount()) return;
+  clearTimeout(cloudTimer);
+  cloudTimer = window.setTimeout(() => { void cloudSave(rec).catch((e) => console.warn('[edyx] conta: projeto não subiu', e)); }, 4000);
+}
+
 export async function openProject(id: string): Promise<string[]> {
-  const rec = await tx<ProjectRecord | undefined>('projects', 'readonly', (s) => s.get(id));
+  let rec = await tx<ProjectRecord | undefined>('projects', 'readonly', (s) => s.get(id));
+  // só na conta (outro aparelho, ou o navegador apagou): traz o edit; os vídeos a pessoa adiciona de novo
+  if (!rec && currentAccount()) {
+    const row = await cloudGet(id);
+    if (row) {
+      rec = { id: row.id, name: row.name, thumb: row.thumb ?? '', duration: row.duration, cuts: row.cuts, createdAt: Date.parse(row.created_at), updatedAt: Date.parse(row.updated_at), data: row.data };
+      await tx('projects', 'readwrite', (s) => s.put(rec));
+    }
+  }
   if (!rec) throw new Error('Projeto não encontrado.');
   const missing: string[] = [];
+  const missingKeys: { key: string; name: string; sig?: string }[] = [];
   const urlOf = async (key: string, name: string) => {
     const sig = rec.data.files?.[key];
     const b = (sig ? await readShared(sig) : undefined) ?? await readFile(id, key);
-    if (!b) { missing.push(name); return ''; }
+    if (!b) { missing.push(name); missingKeys.push({ key, name, sig }); return ''; }
     const url = URL.createObjectURL(b);
     keepFile(url, b);
     return url;
@@ -280,7 +317,8 @@ export async function openProject(id: string): Promise<string[]> {
     audio,
     brief: rec.data.brief,
     people: rec.data.people ?? [],
-    notice: missing.length ? [`Não achei salvos: ${missing.join(', ')}. Adicione esses vídeos de novo na aba Cenas.`] : [],
+    missingVideos: missingKeys,
+    notice: missing.length ? [`Faltam neste aparelho: ${missing.join(', ')}. Toque em "Reconectar vídeos" e escolha os mesmos arquivos.`] : [],
   });
   st.setRecipe(rec.data.recipe);
   st.setTime(0);
@@ -292,11 +330,13 @@ export async function renameProject(id: string, name: string) {
   const rec = await tx<ProjectRecord | undefined>('projects', 'readonly', (s) => s.get(id));
   if (!rec) return;
   await tx('projects', 'readwrite', (s) => s.put({ ...rec, name }));
+  if (currentAccount()) void cloudSave({ ...rec, name, updatedAt: Date.now() }).catch(() => {});
   if (useStore.getState().projectId === id) useStore.setState({ projectName: name });
 }
 
 export async function deleteProject(id: string) {
   await tx('projects', 'readwrite', (s) => s.delete(id));
+  await cloudDelete(id).catch(() => {});
   savedFiles.delete(id);
   await removeFiles(id);
   await sweepShared();
@@ -364,4 +404,26 @@ export async function textsToBlackProject(): Promise<boolean> {
   });
   await startProject(`${st.projectName || 'Edit'} · letras`);
   return true;
+}
+
+/**
+ * Vídeos que faltam no aparelho (projeto que veio da conta ou que o navegador apagou): a pessoa escolhe os arquivos,
+ * o Edyx reconhece cada um pelo conteúdo (mesma assinatura do salvo) e abre o projeto de novo já com eles.
+ * Devolve quantos foram reconhecidos.
+ */
+export async function relinkVideos(files: File[]): Promise<number> {
+  const st = useStore.getState();
+  const id = st.projectId;
+  const want = st.missingVideos ?? [];
+  if (!id || !want.length) return 0;
+  let n = 0;
+  for (const f of files) {
+    const sig = await sigOf(f);
+    const hit = want.find((w) => w.sig === sig);
+    if (!hit) continue;
+    await writeShared(sig, f);
+    n++;
+  }
+  if (n) await openProject(id);
+  return n;
 }

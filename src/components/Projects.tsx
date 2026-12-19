@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { useStore } from '../store';
 import { deleteProject, duplicateProject, listProjects, openProject, renameProject, storageOk, storageRisk, usage, type ProjectMeta } from '../projects';
 import { Logo } from './Logo';
+import { MenuButton, openLogin } from './Menu';
+import { accountsOn, useAccount, whenLoggedIn } from '../account';
 import { AiButton, ThemeToggle } from './StartScreen';
 import { AiModal } from './Brief';
 
@@ -37,6 +39,10 @@ export function Projects() {
     setRisk(await storageRisk());
   }
   useEffect(() => { void load(); }, []);
+  // entrou na conta: a lista passa a trazer os projetos guardados nela
+  const acc = useAccount();
+  useEffect(() => whenLoggedIn(() => void load()), []);
+  useEffect(() => { if (!acc) void load(); }, [acc]);
 
   async function open(p: ProjectMeta) {
     setOpening(p.id);
@@ -47,7 +53,7 @@ export function Projects() {
   return (
     <div className="start">
       <div className="start-top">
-        <Logo size={26} />
+        <div className="row" style={{ gap: 6 }}><MenuButton /><Logo size={26} /></div>
         <div className="row"><AiButton /><ThemeToggle /></div>
       </div>
       <AiModal />
@@ -61,7 +67,14 @@ export function Projects() {
           <h2>Projetos</h2>
           {used && <span className="hint">{used}</span>}
         </div>
-        {risk && (
+        {accountsOn() && !acc && (
+          <div className="callout" role="note">
+            <b>Guarde os seus edits na conta</b>
+            <span className="hint">Entrando, os projetos ficam salvos e abrem em qualquer aparelho, mesmo se o navegador apagar.</span>
+            <button className="btn primary small" onClick={openLogin}>Entrar ou criar conta</button>
+          </div>
+        )}
+        {risk && !acc && (
           <p className="callout warn" role="note">
             Este navegador guarda os projetos só por enquanto (janela anônima ou navegador dentro de outro app): ao fechar,
             eles podem sumir. Pra guardar de vez, abra o Edyx no Chrome, no Edge ou no Safari, numa janela normal.
@@ -82,7 +95,7 @@ export function Projects() {
                     {opening === p.id && <span className="proj-loading">Abrindo…</span>}
                   </span>
                   <span className="proj-name">{p.name}</span>
-                  <span className="hint">{ago(p.updatedAt)} · {p.cuts} cortes</span>
+                  <span className="hint">{ago(p.updatedAt)} · {p.cuts} cortes{p.cloud === 'only' ? ' · só na conta' : p.cloud ? ' · na conta' : ''}</span>
                 </button>
                 <button className="icon-btn proj-more" aria-label={`Opções de ${p.name}`} onClick={() => setMenu(p)}>⋯</button>
               </li>

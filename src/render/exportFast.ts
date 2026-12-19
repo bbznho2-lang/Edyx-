@@ -12,6 +12,7 @@ import { Engine, QUALITY_SHORT, slotAt, sourceTime, type Quality } from './engin
 import { decodeAudio } from '../analysis/audio';
 import { totalDuration } from '../store';
 import { fileOf } from '../projects';
+import { proxyBlob } from '../proxy';
 import { frameSize, type AudioSource, type Clip, type Recipe } from '../types';
 
 type Snapshot = { recipe: Recipe; clips: Clip[]; audio: AudioSource; referenceUrl?: string };
@@ -103,7 +104,9 @@ export async function exportFast(
   try {
     for (const c of snap.clips) {
       if (!snap.recipe.slots.some((s) => s.clipId === c.id)) continue;
-      const input = new Input({ source: new BlobSource(await fileOf(c.url)), formats: ALL_FORMATS });
+      // prévia lisa (short dado) lê a cópia leve, bem mais rápida; o export de verdade, o original
+      const src = (short && proxyBlob(c.id)) || (await fileOf(c.url));
+      const input = new Input({ source: new BlobSource(src), formats: ALL_FORMATS });
       inputs.push(input);
       const track = await input.getPrimaryVideoTrack();
       if (!track || !(await track.canDecode())) throw new NoWebCodecs(`não consigo ler o vídeo ${c.name} quadro a quadro`);

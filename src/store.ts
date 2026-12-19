@@ -5,7 +5,7 @@ import { lyricGroup, rewriteLyric } from './lyrics';
 export const uid = () => Math.random().toString(36).slice(2, 10);
 
 type Theme = 'dark' | 'light';
-type Screen = 'home' | 'start' | 'analyzing' | 'review' | 'editor';
+type Screen = 'home' | 'start' | 'analyzing' | 'review' | 'editor' | 'admin';
 export type LeftTab = 'scenes' | 'audio' | 'text' | 'overlays' | 'effects' | 'transitions' | 'filters';
 
 type State = {
@@ -39,6 +39,11 @@ type State = {
   pickSceneId?: string;
   faceBusy: string;
   notice: string[];
+  /** vídeos do projeto aberto que não estão neste aparelho (reconectar escolhendo os arquivos) */
+  missingVideos?: { key: string; name: string; sig?: string }[];
+  /** cópia leve pra editar sendo feita: clip.id → 0..1 */
+  proxy: Record<string, number>;
+  setProxyProgress: (clipId: string, p: number | undefined) => void;
 
   setScreen: (s: Screen) => void;
   toggleTheme: () => void;
@@ -152,7 +157,7 @@ export const useStore = create<State>((set, get) => ({
   addScenes: (s) => set({ scenes: [...get().scenes, ...s] }),
   toggleScene: (id) => set({ scenes: get().scenes.map((s) => (s.id === id ? { ...s, enabled: !s.enabled } : s)) }),
   setBrief: (brief) => set({ brief }),
-  reset: () => set({ projectId: undefined, projectName: '', people: [], picking: false, pickSceneId: undefined, clips: [], scenes: [], reference: undefined, selectedSlotId: undefined, selectedOverlayId: undefined, selectedTextId: undefined, time: 0, playing: false, past: [], future: [], audio: { kind: 'none' } }),
+  reset: () => set({ projectId: undefined, projectName: '', people: [], picking: false, pickSceneId: undefined, clips: [], scenes: [], reference: undefined, selectedSlotId: undefined, selectedOverlayId: undefined, selectedTextId: undefined, time: 0, playing: false, past: [], future: [], audio: { kind: 'none' }, missingVideos: undefined }),
   setAudio: (audio) => set({ audio }),
   select: (selectedSlotId) => set({ selectedSlotId, selectedOverlayId: selectedSlotId ? undefined : get().selectedOverlayId, selectedTextId: selectedSlotId ? undefined : get().selectedTextId }),
   setLeftTab: (leftTab) => set({ leftTab }),
@@ -180,6 +185,8 @@ export const useStore = create<State>((set, get) => ({
   picking: false,
   faceBusy: '',
   notice: [],
+  proxy: {},
+  setProxyProgress: (clipId, p) => set((s) => { const proxy = { ...s.proxy }; if (p === undefined) delete proxy[clipId]; else proxy[clipId] = p; return { proxy }; }),
   setNotice: (notice) => set({ notice }),
 }));
 

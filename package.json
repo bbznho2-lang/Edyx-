@@ -1,7 +1,7 @@
 {
   "name": "edyx",
   "version": "0.1.0",
-  "description": "Edyx \u2014 copie qualquer edit. Editor de v\u00eddeo por refer\u00eancia, 100% no navegador.",
+  "description": "Edyx — copie qualquer edit. Editor de vídeo por referência, 100% no navegador.",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
@@ -9,16 +9,17 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1",
-    "zustand": "^4.5.7",
-    "@vladmandic/face-api": "^1.7.15",
-    "tesseract.js": "^5.1.1",
-    "mediabunny": "^1.66.7",
-    "onnxruntime-web": "^1.31.1",
+    "@ffmpeg/core": "^0.12.10",
     "@ffmpeg/ffmpeg": "^0.12.15",
     "@ffmpeg/util": "^0.12.2",
-    "@ffmpeg/core": "^0.12.10"
+    "@supabase/supabase-js": "^2.120.1",
+    "@vladmandic/face-api": "^1.7.15",
+    "mediabunny": "^1.66.7",
+    "onnxruntime-web": "^1.31.1",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "tesseract.js": "^5.1.1",
+    "zustand": "^4.5.7"
   },
   "devDependencies": {
     "@types/react": "^18.3.32",

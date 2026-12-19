@@ -20,6 +20,8 @@ import { currentTarget, runCommand, suggestions, targetLabel } from '../command'
 import { hasAI, viaClaude } from '../ai';
 import { chatTurn, type ChatMsg } from '../editChat';
 import { ClipViewer } from './ClipViewer';
+import { MenuButton } from './Menu';
+import { useAccount } from '../account';
 import { centerFaces } from '../centerFaces';
 
 /** Centraliza o rosto em todos os cortes, mostrando o andamento no aviso do editor. */
@@ -95,6 +97,7 @@ function useShortcuts() {
 
 export function MobileEditor() {
   const projectName = useStore((s) => s.projectName);
+  const acc = useAccount();
   const selSlot = useStore((s) => s.selectedSlotId);
   const selOv = useStore((s) => s.selectedOverlayId);
   const selTx = useStore((s) => s.selectedTextId);
@@ -184,9 +187,10 @@ export function MobileEditor() {
   return (
     <div className={`m-editor${sheet ? ' with-sheet' : ''}${mobile ? '' : ' wide'}${side ? ' with-side' : ''}`}>
       <header className="m-top">
+        <MenuButton />
         <button className="icon-btn" onClick={() => { useStore.getState().setPlaying(false); void goHome(); }}
           aria-label="Voltar aos projetos" title="Voltar aos projetos">←</button>
-        <span className="m-name">{projectName || 'Edit'}{!mobile && <span className="hint"> · salvo no aparelho</span>}</span>
+        <span className="m-name">{projectName || 'Edit'}{!mobile && <span className="hint"> · {acc ? 'salvo na conta' : 'salvo no aparelho'}</span>}</span>
         <button className="icon-btn" onClick={() => useStore.getState().undo()} disabled={!canUndo} aria-label="Desfazer" title="Desfazer (Ctrl+Z)"><IconUndo size={20} /></button>
         <button className="icon-btn" onClick={() => useStore.getState().redo()} disabled={!canRedo} aria-label="Refazer" title="Refazer (Ctrl+Shift+Z)"><IconRedo size={20} /></button>
         {!mobile && <ThemeToggle />}
