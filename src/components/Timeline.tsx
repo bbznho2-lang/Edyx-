@@ -12,6 +12,7 @@ import { deleteText } from './Panels';
 import { lookFor } from '../analysis/match';
 import { deleteSlot } from './Inspector';
 import type { Recipe } from '../types';
+import { soundOf } from '../render/sound';
 import { useMobile } from './MobileEditor';
 
 const MIN = 0.15;
@@ -492,7 +493,7 @@ export function Timeline() {
           {audioUrl && (
             <div className="track audio-track" role="button" tabIndex={0} aria-label="Ajustar o áudio (trilha e volume)"
               onClick={() => openSheet('audio')} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openSheet('audio'); } }}>
-              <Waveform url={audioUrl} pps={pps} dur={dur} beats={recipe.beats} />
+              <Waveform url={audioUrl} pps={pps} dur={dur} beats={recipe.beats} snd={soundOf(recipe)} />
             </div>
           )}
 
@@ -529,7 +530,7 @@ function peaksOf(url: string): Promise<Float32Array> {
   return p;
 }
 
-function Waveform({ url, pps, dur, beats }: { url: string; pps: number; dur: number; beats: number[] }) {
+function Waveform({ url, pps, dur, beats, snd }: { url: string; pps: number; dur: number; beats: number[]; snd: ReturnType<typeof soundOf> }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const [peaks, setPeaks] = useState<Float32Array>();
   useEffect(() => { let on = true; peaksOf(url).then((p) => on && setPeaks(p)).catch(() => {}); return () => { on = false; }; }, [url]);
@@ -547,15 +548,18 @@ function Waveform({ url, pps, dur, beats }: { url: string; pps: number; dur: num
       const k = c.width / w;
       for (let x = 0; x < c.width; x++) {
         const t0 = (x / k) / pps, t1 = ((x + 1) / k) / pps;
+        // a música como ela toca: começo escolhido, velocidade, volume e fades
+        const s0 = snd.start + t0 * snd.speed, s1 = snd.start + t1 * snd.speed;
         let m = 0;
-        for (let i = Math.floor(t0 * 100), e = Math.ceil(t1 * 100); i < e && i < peaks.length; i++) if (peaks[i] > m) m = peaks[i];
-        const h = Math.max(1, m * c.height * 0.95);
+        for (let i = Math.floor(s0 * 100), e = Math.max(Math.floor(s0 * 100) + 1, Math.ceil(s1 * 100)); i < e && i < peaks.length; i++) if (peaks[i] > m) m = peaks[i];
+        const env = Math.min(1, snd.fadeIn ? t0 / snd.fadeIn : 1, snd.fadeOut ? (dur - t0) / snd.fadeOut : 1);
+        const h = Math.max(1, Math.min(1, m * snd.volume * Math.max(0, env)) * c.height * 0.95);
         ctx.fillRect(x, (c.height - h) / 2, 1, h);
       }
     }
     ctx.fillStyle = css.getPropertyValue('--accent') || '#a3ff12';
     for (const b of beats) ctx.fillRect(Math.round(b * pps * (c.width / w)) - dpr, 0, 2 * dpr, 5 * dpr);
-  }, [peaks, w, pps, beats]);
+  }, [peaks, w, pps, beats, snd.start, snd.speed, snd.volume, snd.fadeIn, snd.fadeOut, dur]);
   return <canvas ref={ref} className="wave" style={{ width: w, height: 30 }} aria-label="Forma de onda da música" />;
 }
 

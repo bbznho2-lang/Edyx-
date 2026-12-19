@@ -9,7 +9,7 @@ import {
   getFirstEncodableAudioCodec, getFirstEncodableVideoCodec, type WrappedCanvas,
 } from 'mediabunny';
 import { Engine, QUALITY_SHORT, slotAt, sourceTime, type Quality } from './engine';
-import { decodeAudio } from '../analysis/audio';
+import { renderTrack } from './sound';
 import { totalDuration } from '../store';
 import { fileOf } from '../projects';
 import { proxyBlob } from '../proxy';
@@ -57,22 +57,6 @@ class FrameReader {
 }
 
 /** Música do edit decodificada, cortada no tamanho do edit e com o volume aplicado. */
-async function soundtrack(url: string, duration: number, volume: number): Promise<AudioBuffer | null> {
-  const AC: typeof AudioContext = (window as any).AudioContext || (window as any).webkitAudioContext;
-  const ac = new AC();
-  try {
-    const src = await decodeAudio(url);
-    if (!src) return null;
-    const len = Math.max(1, Math.min(src.length, Math.round(duration * src.sampleRate)));
-    const out = ac.createBuffer(src.numberOfChannels, len, src.sampleRate);
-    for (let c = 0; c < src.numberOfChannels; c++) {
-      const from = src.getChannelData(c), to = out.getChannelData(c);
-      for (let i = 0; i < len; i++) to[i] = Math.max(-1, Math.min(1, from[i] * volume));
-    }
-    return out;
-  } finally { void ac.close(); }
-}
-
 export async function exportFast(
   snap: Snapshot,
   quality: Quality,
@@ -123,7 +107,7 @@ export async function exportFast(
     let noAudio = '';
     let audio: AudioBufferSource | undefined;
     if (audioUrl) {
-      music = (await soundtrack(audioUrl, duration, Math.max(0, Math.min(2, snap.recipe.volume ?? 1)))) ?? undefined;
+      music = (await renderTrack(audioUrl, duration, snap.recipe)) ?? undefined;
       if (music) {
         const acodec = await getFirstEncodableAudioCodec(['aac', 'opus'], { numberOfChannels: music.numberOfChannels, sampleRate: music.sampleRate });
         if (acodec) { audio = new AudioBufferSource({ codec: acodec, bitrate: 192_000 }); output.addAudioTrack(audio); }

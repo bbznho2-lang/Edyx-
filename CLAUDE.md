@@ -436,3 +436,9 @@ exatamente na dobra (top: 50%). Componente: src/components/Logo.tsx (`animate` =
   reconectar vídeos, tema, painel admin (só admin), entrar/sair (`LoginModal`; evento `edyx:login`).
 - Painel admin (src/components/Admin.tsx, screen 'admin'): números (contas, pagantes, projetos, ativas/novas em
   7 dias) e lista de contas com plano, créditos e projetos; mudar plano/créditos (o banco confere `is_admin()`).
+- Som estilo CapCut (src/render/sound.ts, `recipe.sound: SoundFx` + `recipe.volume` 0–2): fade in/out, velocidade
+  0,5–2x sem manter o tom (slowed = mais grave), reverb (impulso de ruído gerado), início da música. `renderTrack`
+  monta a trilha do edit inteira (OfflineAudioContext, cache) e é o MESMO som no player, na prévia lisa e nos dois
+  exports. Engine: `soundIsPlain` → <audio>; senão `syncSound` toca o buffer montado (`webAudio.baked`, mudo enquanto
+  monta a 1ª vez). Painel Áudio: prontos (Slowed + reverb, Slowed, Sped up, entrada/saída suaves), controles com
+  valor, desfazer ao soltar. A forma de onda da timeline mostra início, velocidade, volume e fades.

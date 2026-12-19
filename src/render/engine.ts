@@ -1,10 +1,10 @@
-import { decodeAudio } from '../analysis/audio';
 import { frameSize, type AudioSource, type CamKey, type Clip, type ColorGrade, type EffectId, type Key, type Recipe, type Slot, type TextItem, type TransitionId } from '../types';
 import { overlayById } from './overlays';
 import { curveAt } from './speed';
 import { holder } from '../analysis/analyze';
 import { playUrl } from '../proxy';
 import { Interp } from './interp';
+import { renderTrack, soundIsPlain, soundOf } from './sound';
 import { DIR, NEEDS_SNAP, TRANS_DUR, clamp, easeIn, easeInOut, easeOut } from './fx';
 
 
@@ -133,7 +133,15 @@ export class Engine {
    * No export a música toca pelo Web Audio (relógio exato, começa na hora). Com o <audio> do preview, voltar a
    * tocar depois de uma espera demora alguns décimos e o vídeo exportado saía mais curto que o edit.
    */
-  webAudio?: { ctx: AudioContext; buffer: AudioBuffer; dest: AudioNode };
+  webAudio?: { ctx: AudioContext; buffer: AudioBuffer; dest: AudioNode; baked?: boolean };
+  /** o export cuida do som sozinho (o sync não troca) */
+  fixedAudio = false;
+  /** o <audio> não tocou esse arquivo: sempre pelo Web Audio */
+  private forceWA = false;
+  /** trilha com ajustes (fade, slowed, reverb…) sendo montada/pronta */
+  private fxKey = '';
+  private fxCtx?: AudioContext;
+  private wantFx = false;
   private waSrc?: AudioBufferSourceNode;
   private waStartedAt = 0;
   private startAudio(at: number) {
@@ -143,30 +151,64 @@ export class Engine {
       const src = ctx.createBufferSource();
       src.buffer = buffer;
       const gain = ctx.createGain();
-      gain.gain.value = clamp(this.get().recipe.volume ?? 1, 0, 2);
+      gain.gain.value = this.webAudio.baked ? 1 : clamp(this.get().recipe.volume ?? 1, 0, 2);
       src.connect(gain).connect(dest);
       src.start(ctx.currentTime, Math.min(at, buffer.duration));
       this.waSrc = src;
       this.waStartedAt = ctx.currentTime;
       return;
     }
+    if (this.wantFx) return; // a trilha ajustada ainda está sendo montada: começa quando ficar pronta
     if (this.audioEl) { this.audioEl.volume = clamp(this.get().recipe.volume ?? 1, 0, 1); this.audioEl.currentTime = at;
       // o <audio> não tocou (navegador recusou, formato): toca pelo Web Audio em vez de ficar sem som
       const el = this.audioEl, key = this.audioKey;
       el.play().catch((e: Error) => { if (e?.name !== 'AbortError' && el === this.audioEl) void this.audioFallback(el.src, key); });
     }
   }
-  private async audioFallback(url: string, key: string) {
-    const buffer = await decodeAudio(url);
-    if (!buffer || key !== this.audioKey) return;
-    const AC: typeof AudioContext = (window as any).AudioContext || (window as any).webkitAudioContext;
-    const ctx = new AC();
-    // iPhone: o som só sai depois de um toque na tela
-    const unlock = () => { void ctx.resume(); };
-    document.addEventListener('pointerdown', unlock, { passive: true });
-    this.webAudio = { ctx, buffer, dest: ctx.destination };
+  private async audioFallback(_url: string, key: string) {
+    if (key !== this.audioKey) return;
+    this.forceWA = true;
     this.audioEl = undefined;
-    if (this.playing) this.startAudio(this.now());
+    this.syncSound();
+  }
+  /**
+   * Trilha com ajustes (volume > 100%, fade, slowed, reverb, início) ou que o <audio> não abre: monta o som do edit
+   * inteiro (renderTrack, o mesmo do export) e toca pelo Web Audio. Sem ajuste: volta pro <audio>.
+   */
+  private syncSound() {
+    if (this.fixedAudio) return;
+    const { recipe } = this.get();
+    const url = this.audioKey;
+    const need = !!url && (this.forceWA || !soundIsPlain(recipe));
+    if (!need) {
+      if (this.wantFx || this.webAudio?.baked) {
+        const t = this.now(), was = this.playing;
+        this.stopAudio(); this.webAudio = undefined; this.wantFx = false; this.fxKey = '';
+        if (was) this.startAudio(t);
+      }
+      return;
+    }
+    const dur = this.duration;
+    const key = url + '|' + dur.toFixed(3) + '|' + JSON.stringify(soundOf(recipe));
+    if (key === this.fxKey) return;
+    this.fxKey = key;
+    this.wantFx = !this.webAudio?.baked; // enquanto monta a 1ª vez, fica mudo (não toca o som sem ajuste)
+    void renderTrack(url, dur, recipe).then((buffer) => {
+      if (key !== this.fxKey) return;
+      if (!buffer) { this.wantFx = false; return; }
+      if (!this.fxCtx) {
+        const AC: typeof AudioContext = (window as any).AudioContext || (window as any).webkitAudioContext;
+        const ctx = new AC();
+        // iPhone: o som só sai depois de um toque na tela
+        document.addEventListener('pointerdown', () => { void ctx.resume(); }, { passive: true });
+        this.fxCtx = ctx;
+      }
+      const t = this.now(), was = this.playing;
+      this.stopAudio();
+      this.webAudio = { ctx: this.fxCtx, buffer, dest: this.fxCtx.destination, baked: true };
+      this.wantFx = false;
+      if (was && !this.holding) { this.startAt = t; this.t0 = performance.now(); this.startAudio(t); }
+    });
   }
   private stopAudio() {
     if (this.waSrc) { try { this.waSrc.stop(); } catch { /* já parou */ } this.waSrc.disconnect(); this.waSrc = undefined; }
@@ -211,7 +253,9 @@ export class Engine {
       if (this.audioEl && url) {
         this.audioEl.addEventListener('error', () => { void this.audioFallback(url, key); }, { once: true });
       }
+      if (!this.fixedAudio) { this.stopAudio(); if (this.webAudio?.baked) this.webAudio = undefined; this.fxKey = ''; this.forceWA = false; }
     }
+    this.syncSound();
   }
 
   /** O deck do corte i, já com o vídeo certo carregado. */
@@ -968,6 +1012,7 @@ export async function exportVideo(
   canvas.height = size.h;
   const eng = new Engine(canvas, () => snap);
   eng.holdForFrames = true;
+  eng.fixedAudio = true;
   eng.sync();
   await eng.waitReady();
   const stream = canvas.captureStream(30);
@@ -978,9 +1023,9 @@ export async function exportVideo(
     await ac.resume().catch(() => {});
     const dest = ac.createMediaStreamDestination();
     try {
-      const buffer = await decodeAudio(audioUrl);
+      const buffer = await renderTrack(audioUrl, eng.duration, snap.recipe);
       if (!buffer) throw new Error('sem som');
-      eng.webAudio = { ctx: ac, buffer, dest };
+      eng.webAudio = { ctx: ac, buffer, dest, baked: true };
       eng.audioEl = undefined;
     } catch {
       // não deu pra decodificar: usa o <audio> mesmo

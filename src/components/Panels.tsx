@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useStore, uid } from '../store';
+import { useStore, uid, totalDuration } from '../store';
 import { lyricPhrases, placeLyrics } from '../lyricsOverlay';
 import { textsToBlackProject } from '../projects';
 import { detectScenes, placeScene, readClip } from '../analysis/analyze';
@@ -8,7 +8,7 @@ import { OVERLAYS, OVERLAY_CATEGORIES } from '../render/overlays';
 import { slotAt } from '../render/engine';
 import { keepFile } from '../projects';
 import { seekTo } from '../render/engineRef';
-import { DEFAULT_TEXT_STYLE, FONTS, type ColorGrade, type EffectId, type TextAnim, type TextItem, type TextStyle, type TransitionId } from '../types';
+import { DEFAULT_TEXT_STYLE, FONTS, type ColorGrade, type EffectId, type SoundFx, type TextAnim, type TextItem, type TextStyle, type TransitionId } from '../types';
 import { BriefBox } from './Brief';
 import { CharacterBox, openSceneFaces } from './Character';
 import { IconCheck, IconClose, IconMagic, IconSearch, IconTrash, IconUpload } from './Icons';
@@ -696,12 +696,48 @@ export function TextPanel() {
 }
 
 /* ---------------- Áudio ---------------- */
+// Ajustes de som como no CapCut: volume até 200%, fade in/out, velocidade (slowed), reverb e onde a música começa.
+// Mexer no controle atualiza na hora; soltar grava um passo do desfazer.
+const SPEEDS = [0.5, 0.75, 0.8, 0.9, 1, 1.25, 1.5, 2];
+const setSound = (patch: Partial<SoundFx> & { volume?: number }) => useStore.setState((st) => {
+  const { volume, ...rest } = patch;
+  return { recipe: { ...st.recipe, ...(volume !== undefined ? { volume } : {}), sound: { ...st.recipe.sound, ...rest } } };
+});
+const keepStep = () => useStore.getState().commit((r) => r);
+const fmtS = (v: number) => (v < 10 ? v.toFixed(1).replace('.', ',') : Math.round(v)) + ' s';
+
+function SoundSlider({ id, label, value, min, max, step, show, onChange }: { id: string; label: string; value: number; min: number; max: number; step: number; show: string; onChange: (v: number) => void }) {
+  return (
+    <div className="field snd">
+      <label htmlFor={id}><span>{label}</span><b>{show}</b></label>
+      <input id={id} type="range" min={min} max={max} step={step} value={value}
+        onChange={(e) => onChange(+e.target.value)} onPointerUp={keepStep} onKeyUp={keepStep} />
+    </div>
+  );
+}
+
 export function AudioPanel() {
   const audio = useStore((s) => s.audio);
   const reference = useStore((s) => s.reference);
+  const referenceUrl = useStore((s) => s.reference?.url);
   const bpm = useStore((s) => s.recipe.bpm);
   const volume = useStore((s) => s.recipe.volume ?? 1);
+  const sound = useStore((s) => s.recipe.sound) ?? {};
+  const editDur = useStore((s) => totalDuration(s.recipe));
   const input = useRef<HTMLInputElement>(null);
+  const url = audio.kind === 'reference' ? referenceUrl : audio.kind === 'file' ? audio.url : undefined;
+  const [srcDur, setSrcDur] = useState(0);
+  useEffect(() => {
+    setSrcDur(0);
+    if (!url) return;
+    const a = Object.assign(new Audio(), { preload: 'metadata' });
+    a.onloadedmetadata = () => setSrcDur(isFinite(a.duration) ? a.duration : 0);
+    a.src = url;
+    return () => { a.onloadedmetadata = null; a.removeAttribute('src'); };
+  }, [url]);
+  const speed = sound.speed ?? 1, reverb = sound.reverb ?? 0;
+  const maxStart = Math.max(0, srcDur - editDur * speed);
+  const changed = volume !== 1 || !!sound.fadeIn || !!sound.fadeOut || speed !== 1 || !!reverb || !!sound.start;
   return (
     <>
       <Head title="Áudio" />
@@ -720,13 +756,34 @@ export function AudioPanel() {
           }} />
         </div>
         {audio.kind !== 'none' && (
-          <div className="field">
-            <label htmlFor="vol">Volume: {Math.round(volume * 100)}%</label>
-            <input id="vol" type="range" min={0} max={1} step={0.05} value={volume}
-              onChange={(e) => useStore.setState((st) => ({ recipe: { ...st.recipe, volume: +e.target.value } }))}
-              onPointerUp={() => useStore.getState().commit((r) => r)} />
-            <p className="hint">A forma de onda e as batidas aparecem na faixa de áudio da timeline.</p>
-          </div>
+          <>
+            <div className="field">
+              <span className="lbl">Pronto</span>
+              <div className="chips" role="group" aria-label="Estilos de som prontos">
+                <button className="chip" aria-pressed={speed === 0.8 && reverb >= 0.3} onClick={() => { setSound({ speed: 0.8, reverb: 0.4 }); keepStep(); }}>Slowed + reverb</button>
+                <button className="chip" aria-pressed={speed === 0.8 && !reverb} onClick={() => { setSound({ speed: 0.8, reverb: 0 }); keepStep(); }}>Slowed</button>
+                <button className="chip" aria-pressed={speed === 1.25} onClick={() => { setSound({ speed: 1.25, reverb: 0 }); keepStep(); }}>Sped up</button>
+                <button className="chip" aria-pressed={(sound.fadeIn ?? 0) >= 1 && (sound.fadeOut ?? 0) >= 1} onClick={() => { setSound({ fadeIn: 1, fadeOut: 2 }); keepStep(); }}>Entrada e saída suaves</button>
+              </div>
+            </div>
+            <SoundSlider id="vol" label="Volume" value={volume} min={0} max={2} step={0.05} show={Math.round(volume * 100) + '%'} onChange={(v) => setSound({ volume: v })} />
+            <SoundSlider id="fin" label="Fade in" value={sound.fadeIn ?? 0} min={0} max={Math.min(10, editDur / 2)} step={0.1} show={fmtS(sound.fadeIn ?? 0)} onChange={(v) => setSound({ fadeIn: v })} />
+            <SoundSlider id="fout" label="Fade out" value={sound.fadeOut ?? 0} min={0} max={Math.min(10, editDur / 2)} step={0.1} show={fmtS(sound.fadeOut ?? 0)} onChange={(v) => setSound({ fadeOut: v })} />
+            <div className="field">
+              <span className="lbl">Velocidade da música</span>
+              <div className="chips" role="group" aria-label="Velocidade da música">
+                {SPEEDS.map((v) => <button key={v} className="chip" aria-pressed={speed === v} onClick={() => { setSound({ speed: v }); keepStep(); }}>{String(v).replace('.', ',')}x</button>)}
+              </div>
+            </div>
+            <SoundSlider id="spd" label="Ajuste fino" value={speed} min={0.5} max={2} step={0.01} show={speed.toFixed(2).replace('.', ',') + 'x'} onChange={(v) => setSound({ speed: v })} />
+            <p className="hint">Mais lento fica mais grave, como os edits "slowed" do TikTok. Os cortes do vídeo não mudam de lugar.</p>
+            <SoundSlider id="rev" label="Reverb" value={reverb} min={0} max={1} step={0.05} show={Math.round(reverb * 100) + '%'} onChange={(v) => setSound({ reverb: v })} />
+            {maxStart > 0.2 && (
+              <SoundSlider id="st" label="Começar a música em" value={Math.min(sound.start ?? 0, maxStart)} min={0} max={maxStart} step={0.05} show={fmtS(sound.start ?? 0)} onChange={(v) => setSound({ start: v })} />
+            )}
+            {changed && <button className="btn small" onClick={() => useStore.getState().commit((r) => ({ ...r, volume: 1, sound: undefined }))}>Voltar ao som original</button>}
+            <p className="hint">A forma de onda, os fades e as batidas aparecem na faixa de áudio da timeline.</p>
+          </>
         )}
         {bpm && <p className="hint">Ritmo detectado: <b>{bpm} BPM</b>. As batidas aparecem como marcas na régua da timeline.</p>}
         <div className="callout">Use só músicas que você tem direito de usar. Ao postar, prefira o som oficial da própria rede (TikTok, Reels) pra evitar bloqueio.</div>

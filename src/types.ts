@@ -161,6 +161,8 @@ export type Recipe = {
   textDrafts?: TextItem[];
   /** volume da trilha, 0 a 2 (1 = original) */
   volume?: number;
+  /** som estilo CapCut (src/render/sound.ts): fades, velocidade (slowed), reverb, onde a música começa */
+  sound?: SoundFx;
   beats: number[];
   colorGrade: ColorGrade;
   /** a referência é de outra série (os planos não estão nos vídeos): elenco é trocado (casal → casal), nunca "mesma pessoa" */
@@ -170,6 +172,18 @@ export type Recipe = {
   aspect: Aspect;
   slots: Slot[];
   overlays: OverlayItem[];
+};
+
+export type SoundFx = {
+  /** segundos de fade no começo / no fim do edit */
+  fadeIn?: number;
+  fadeOut?: number;
+  /** velocidade da música, 0,5 a 2 (sem manter o tom: mais lento = mais grave) */
+  speed?: number;
+  /** reverb, 0 a 1 */
+  reverb?: number;
+  /** segundo da música em que o edit começa */
+  start?: number;
 };
 
 export type Clip = {

@@ -85,7 +85,7 @@ export class SmoothPlayer {
       this.v = v;
     }
     if (v.src !== made.url) v.src = made.url;
-    v.volume = Math.max(0, Math.min(1, useStore.getState().recipe.volume ?? 1));
+    v.volume = 1; // o volume (e fade, slowed, reverb) já vem no som da prévia
     v.currentTime = from;
     this.place();
     window.addEventListener('resize', this.place);
