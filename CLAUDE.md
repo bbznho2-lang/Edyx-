@@ -462,3 +462,14 @@ exatamente na dobra (top: 50%). Componente: src/components/Logo.tsx (`animate` =
   (texto base64 cortado; `unpack` junta as partes). Cache em public/_headers (Cloudflare) e vercel.json.
   .env.production (commitado) tem a URL e a chave anon do Supabase (pública por natureza, protegida pelo RLS);
   nunca pôr chave secreta nele. Domínio novo precisa entrar no Supabase (Site URL e Redirect URLs).
+- Letra pelo som (src/analysis/hearLyrics.ts + whisperWorker.ts; lib @huggingface/transformers): Whisper no aparelho,
+  num Worker, com tempo por palavra (`return_timestamps: 'word'`, modelos onnx-community/whisper-*_timestamped baixados
+  do Hugging Face na 1ª vez e guardados pelo navegador; WebGPU se houver, senão wasm 1 thread). `earSize`: computador
+  usa o small (~250 MB, acerta letra cantada: "his lucky charm"), celular o base (~80 MB, erra mais). Som em 16 kHz
+  mono por OfflineAudioContext; o som nunca sai do aparelho. `fixLyricsByEar`: em cada frase de letra lida na tela,
+  o trecho ouvido mais parecido (±1 palavra, semelhança ≥ 0,6; 0,45 se a frase tem `review`) reescreve a escrita
+  (`rewriteLyric`), o tempo continua o medido nos quadros. Roda sozinho na análise (até 2 min; falhou = fica a lida).
+  `lyricsFromWords`: sem letra na referência, cada palavra entra no tempo do canto (frase fecha com pausa > 0,6 s,
+  pontuação ou 7 palavras), tempo do edit = (tempo do som − início) ÷ velocidade do painel Áudio. Botão "♪ Ouvir a
+  letra da música" / "♪ Corrigir a letra ouvindo a música" no painel Texto (a letra ouvida também vai pra caixa
+  "Colar a letra"). ref.mp4: 31 palavras em ~8 s de escuta (small, computador).

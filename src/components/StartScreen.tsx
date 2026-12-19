@@ -12,6 +12,8 @@ import { alignSlots, overlaysFromSlots } from '../analysis/align';
 import { overlayById } from '../render/overlays';
 import { referenceFps } from '../analysis/fps';
 import { hasAudioTrack } from '../analysis/audio';
+import { fixLyricsByEar, hearWords } from '../analysis/hearLyrics';
+import { lyricPhrases } from '../lyricsOverlay';
 import { applyBrief, readBrief } from '../brief';
 import { editEnd, findRepeats, framesAt } from '../analysis/analyze';
 import { applyRepeats } from '../analysis/match';
@@ -388,6 +390,18 @@ export function StartScreen() {
         const endT = recipe.slots[recipe.slots.length - 1]?.end ?? Infinity;
         const r = got && 'items' in got ? await textsForEdit(got, endT) : null;
         if (r) { recipe.texts = r.items; recipe.textDrafts = r.drafts; }
+        // a letra lida na tela é conferida com o que é cantado (Whisper no aparelho; até 2 min, se falhar fica a lida)
+        if (r && lyricPhrases(recipe.texts ?? []).length && (await hasAudioTrack(ref))) {
+          try {
+            const words = await Promise.race([
+              hearWords(refUrl, (label, p) => s.setProgress(p != null ? `${label} ${Math.round(p * 100)}%` : label, 0.99)),
+              new Promise<never>((_, no) => setTimeout(() => no(new Error('demorou')), 120_000)),
+            ]);
+            alive();
+            const fx = fixLyricsByEar(recipe, words);
+            if (fx.fixed) { recipe.texts = fx.texts; r.note += ` ${fx.fixed} frase(s) da letra corrigidas ouvindo a música.`; }
+          } catch { /* fica a letra lida */ }
+        }
         textNote = got && 'error' in got ? `Não consegui ler os textos da referência (${got.error}).` : r?.note ?? '';
       }
       s.setRecipe(recipe);

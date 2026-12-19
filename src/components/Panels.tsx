@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore, uid, totalDuration, live, liveEnd } from '../store';
 import { lyricPhrases, placeLyrics } from '../lyricsOverlay';
+import { fixLyricsByEar, hearWords, lyricsFromWords, phrasesOf } from '../analysis/hearLyrics';
 import { textsToBlackProject } from '../projects';
 import { detectScenes, placeScene, readClip } from '../analysis/analyze';
 import { distribute, lookFor } from '../analysis/match';
@@ -607,17 +608,54 @@ function LyricsBox() {
       : `${res.placed} frase(s) espalhadas pelo edit, trocando junto com os cortes, palavra por palavra.`);
     seekTo(0.01);
   };
+  const [hearing, setHearing] = useState('');
+  /** Whisper no aparelho: ouve a música e corrige a letra lida (ou põe a letra ouvida no edit). */
+  const hear = async () => {
+    const st = useStore.getState();
+    const url = st.audio.kind === 'reference' ? st.reference?.url : st.audio.kind === 'file' ? st.audio.url : undefined;
+    if (!url) { setMsg('O edit está sem música (aba Áudio).'); return; }
+    setMsg('');
+    try {
+      const words = await hearWords(url, (label, p) => setHearing(p != null ? `${label} ${Math.round(p * 100)}%` : label));
+      setHearing('');
+      if (!words.length) { setMsg('Não ouvi voz cantando nessa música.'); return; }
+      // a letra ouvida também vai pra caixa (uma frase por linha) pra pessoa conferir/editar e colocar de novo
+      setTxt(phrasesOf(words).map((p) => p.map((x) => x.w.replace(/[.,!?;:]+$/, '')).join(' ')).join('\n'));
+      setOpen(true);
+      const cur = useStore.getState();
+      if (lyricPhrases(cur.recipe.texts ?? []).length) {
+        const res = fixLyricsByEar(cur.recipe, words);
+        if (res.fixed) cur.commit((r) => ({ ...r, texts: res.texts }));
+        setMsg(res.fixed ? `${res.fixed} frase(s) da letra corrigidas pelo som (o tempo continua o da referência).` : 'A letra lida na tela já bate com o que é cantado.');
+      } else {
+        const items = lyricsFromWords(cur.recipe, words);
+        if (!items.length) { setMsg('O canto fica fora do tempo do edit.'); return; }
+        cur.commit((r) => ({ ...r, texts: [...(r.texts ?? []), ...items] }));
+        setMsg(`Letra colocada no edit: ${items.length} palavra(s), cada uma no tempo em que é cantada.`);
+      }
+      seekTo(0.01);
+    } catch (e: any) {
+      setHearing('');
+      setMsg(`Não consegui ouvir a música (${e?.message ?? 'erro'}).`);
+    }
+  };
   return (
     <div className="lyrics-box">
-      <button className="btn" aria-expanded={open} onClick={() => setOpen(!open)}>♪ Letra da música</button>
+      <div className="row" style={{ flexWrap: 'wrap' }}>
+        <button className="btn primary" disabled={!!hearing} onClick={() => void hear()}
+          title="A IA ouve a música no seu aparelho e escreve a letra no tempo exato de cada palavra">
+          {hearing || (refPhrases ? '♪ Corrigir a letra ouvindo a música' : '♪ Ouvir a letra da música')}
+        </button>
+        <button className="btn" aria-expanded={open} onClick={() => setOpen(!open)}>Colar a letra</button>
+      </div>
       {open && <>
         <p className="hint">{refPhrases
           ? `Cole a sua letra, uma frase por linha. Cada linha toma o lugar de uma das ${refPhrases} frases da referência (mesmo tempo e estilo).`
           : 'Cole a letra, uma frase por linha. Ela entra no edit palavra por palavra, trocando junto com os cortes.'}</p>
         <textarea className="lyrics-input" rows={5} value={txt} placeholder={'and he\'s got my name\nhis lucky charm'} onChange={(e) => setTxt(e.target.value)} />
         <button className="btn primary" disabled={!txt.trim()} onClick={go}>Colocar no edit</button>
-        {msg && <p className="hint">{msg}</p>}
       </>}
+      {msg && <p className="hint" role="status">{msg}</p>}
     </div>
   );
 }

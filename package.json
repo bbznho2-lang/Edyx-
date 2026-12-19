@@ -12,6 +12,7 @@
     "@ffmpeg/core": "^0.12.10",
     "@ffmpeg/ffmpeg": "^0.12.15",
     "@ffmpeg/util": "^0.12.2",
+    "@huggingface/transformers": "^3.8.1",
     "@supabase/supabase-js": "^2.120.1",
     "@vladmandic/face-api": "^1.7.15",
     "mediabunny": "^1.66.7",
