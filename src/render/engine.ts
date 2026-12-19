@@ -257,6 +257,12 @@ export class Engine {
    */
   private holding = false;
   private resuming = false;
+  /**
+   * Segurar o relógio quando o quadro atrasa: só na gravação (export em tempo real). No player, parar e voltar a
+   * música a cada atraso repetia pedacinhos do som (o <audio> já tinha tocado um pouco e voltava pra trás);
+   * lá a música segue e a imagem mostra o último quadro bom até o vídeo alcançar.
+   */
+  holdForFrames = false;
   onHold?: (holding: boolean) => void;
 
   private now() {
@@ -282,7 +288,7 @@ export class Engine {
       if (t >= this.duration) { this.stop(); this.lastT = this.duration; this.onTime?.(this.duration); this.onEnd?.(); return; }
       if (this.resuming) { this.raf = requestAnimationFrame(loop); return; }
       // segurando há muito tempo (vídeo com defeito): segue mesmo assim pra não travar o edit
-      const ready = this.syncVideos(t, !this.holding) || (this.holding && performance.now() - this.holdSince > 3000);
+      const ready = this.syncVideos(t, !this.holding) || !this.holdForFrames || (this.holding && performance.now() - this.holdSince > 3000);
       if (!ready) {
         if (!this.holding) {
           this.holding = true;
@@ -958,6 +964,7 @@ export async function exportVideo(
   canvas.width = size.w;
   canvas.height = size.h;
   const eng = new Engine(canvas, () => snap);
+  eng.holdForFrames = true;
   eng.sync();
   await eng.waitReady();
   const stream = canvas.captureStream(30);

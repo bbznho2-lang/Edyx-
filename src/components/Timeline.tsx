@@ -490,7 +490,8 @@ export function Timeline() {
           </div>
 
           {audioUrl && (
-            <div className="track audio-track">
+            <div className="track audio-track" role="button" tabIndex={0} aria-label="Ajustar o áudio (trilha e volume)"
+              onClick={() => openSheet('audio')} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openSheet('audio'); } }}>
               <Waveform url={audioUrl} pps={pps} dur={dur} beats={recipe.beats} />
             </div>
           )}

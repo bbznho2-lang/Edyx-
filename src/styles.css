@@ -776,3 +776,8 @@ details.more[open] > summary { margin-bottom: 6px; }
 .cv-frame.used { border-color: var(--accent); }
 .cv-frame.used img { opacity: 1; }
 .cv-frame:hover img, .cv-frame:focus-visible img { opacity: 1; }
+/* faixa de áudio: tocar abre o ajuste da trilha */
+.audio-track { cursor: pointer; }
+.audio-track:hover, .audio-track:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+/* timeline com altura pra todas as faixas (a de áudio ficava cortada embaixo e não dava pra tocar) */
+.m-editor:not(.wide) .timeline { max-height: 42dvh; }

@@ -409,3 +409,7 @@ exatamente na dobra (top: 50%). Componente: src/components/Logo.tsx (`animate` =
   linha. Com letra na referência, cada linha toma o lugar de uma frase dela (`rewriteLyric`, etapas só andam pra
   frente, `forward`); frase da referência que sobra sai. Sem letra: linhas espalhadas pelo edit terminando em corte,
   palavra por palavra (`LYRIC_STYLE`: Arimo estreita amarela com brilho).
+- Player ao vivo não segura mais a música quando o quadro atrasa (`holdForFrames` só no export em tempo real): parar
+  e voltar o <audio> a cada atraso repetia pedacinhos do som. A imagem mostra o último quadro bom (`lastGood`).
+- Faixa de áudio da timeline: tocar abre a gaveta Áudio (trilha, volume); timeline no celular com até 42dvh (a
+  faixa de áudio ficava cortada embaixo).
