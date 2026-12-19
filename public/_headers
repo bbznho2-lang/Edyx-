@@ -1,0 +1,14 @@
+# Cloudflare Pages: arquivos com nome de versão ficam guardados no aparelho; modelos de IA por 1 semana
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+/clip/*
+  Cache-Control: public, max-age=604800
+/ffmpeg/*
+  Cache-Control: public, max-age=604800
+/models/*
+  Cache-Control: public, max-age=604800
+/tesseract/*
+  Cache-Control: public, max-age=604800
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin

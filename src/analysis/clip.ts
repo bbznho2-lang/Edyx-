@@ -13,10 +13,14 @@ const SIZE = 256;
 let session: Promise<InferenceSession | null> | null = null;
 let failed = false;
 
-async function unpack(url: string): Promise<Uint8Array> {
-  const r = await fetch(url);
-  if (!r.ok) throw new Error(`${url}: ${r.status}`);
-  const bin = atob((await r.text()).trim());
+/** Um arquivo pode vir em partes (texto base64 cortado): as hospedagens limitam cada arquivo a 25 MB. */
+async function unpack(...urls: string[]): Promise<Uint8Array> {
+  const parts = await Promise.all(urls.map(async (url) => {
+    const r = await fetch(url);
+    if (!r.ok) throw new Error(`${url}: ${r.status}`);
+    return (await r.text()).trim();
+  }));
+  const bin = atob(parts.join(''));
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
   const out = new Response(new Blob([bytes as BlobPart]).stream().pipeThrough(new DecompressionStream('gzip')));
@@ -31,7 +35,7 @@ function load() {
       const [ort, wasm, model] = await Promise.all([
         import('onnxruntime-web/wasm'),
         unpack(base + 'ort.wasm.gz.txt'),
-        unpack(base + 'vision.onnx.gz.txt'),
+        unpack(base + 'vision.onnx.gz.1.txt', base + 'vision.onnx.gz.2.txt'),
       ]);
       ort.env.wasm.numThreads = 1; // sem isolamento entre origens não há threads
       ort.env.wasm.proxy = false;

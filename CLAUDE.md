@@ -457,3 +457,8 @@ exatamente na dobra (top: 50%). Componente: src/components/Logo.tsx (`animate` =
   com "‹ Corte N" pra sair da seleção e rótulos numa linha. Gaveta IA: botão de comparar com a referência e
   "Pra lapidar" (cortes com !, um toque vai até ele; "Trocar essas cenas com IA"). Comparar mostra os modos
   (lado a lado / cortina / só referência) por cima do player. Corrigido: lado do Edyx vazio no "lado a lado" no celular.
+- Site no ar (Cloudflare Pages e Vercel, build `npm run build`, saída `dist`, Node 22 em .nvmrc): nenhum arquivo
+  passa de 25 MB (limite da Cloudflare): o modelo da IA de imagem fica em public/clip/vision.onnx.gz.1.txt + .2.txt
+  (texto base64 cortado; `unpack` junta as partes). Cache em public/_headers (Cloudflare) e vercel.json.
+  .env.production (commitado) tem a URL e a chave anon do Supabase (pública por natureza, protegida pelo RLS);
+  nunca pôr chave secreta nele. Domínio novo precisa entrar no Supabase (Site URL e Redirect URLs).
