@@ -15,6 +15,7 @@ import { hasAudioTrack } from '../analysis/audio';
 import { fixLyricsByEar, hearWords } from '../analysis/hearLyrics';
 import { lyricPhrases } from '../lyricsOverlay';
 import { applyBrief, readBrief } from '../brief';
+import { readTransitionsAI } from '../analysis/transAI';
 import { editEnd, findRepeats, framesAt } from '../analysis/analyze';
 import { applyRepeats } from '../analysis/match';
 import { convertForBrowser } from '../analysis/convert';
@@ -254,6 +255,17 @@ export function StartScreen() {
       const local = await readReferenceLocal(ref, recipe.slots, (p) => s.setProgress('Lendo zoom, tremor e slowed de cada corte…', 0.82 + p * 0.04));
       alive();
       recipe.slots = recipe.slots.map((sl, i) => ({ ...sl, ...local.perSlot[i] }));
+      // com IA: a Claude olha a passagem de cada corte quadro a quadro e diz a transição (glitch, whip, zoom, giro,
+      // desfoque, dissolver…). Vale mais que a leitura por números, menos quando ela diz corte seco e o flash foi medido
+      if (ai) try {
+        const seen = await readTransitionsAI(ref, recipe.slots, recipe.fps ?? 30, (p) => s.setProgress('A IA está olhando cada transição quadro a quadro…', 0.86 + p * 0.02));
+        const flash = (t?: string) => t === 'flash_white' || t === 'flash_black' || t === 'double_flash';
+        recipe.slots = recipe.slots.map((sl, i) => {
+          const t = seen[i];
+          if (!t || (t === 'cut' && flash(sl.transitionOut))) return sl;
+          return { ...sl, transitionOut: t, ...(flash(t) && flash(sl.transitionOut) ? {} : { trDur: undefined }) };
+        });
+      } catch (e) { console.warn('[edyx] transições pela IA', e); }
       if (local.bw) recipe.colorGrade = 'bw';
       // movimento de câmera da referência (pan, zoom, giro quadro a quadro): a cena mexe no mesmo ritmo do edit
       let camN = 0;

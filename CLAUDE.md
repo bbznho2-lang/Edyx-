@@ -487,3 +487,9 @@ exatamente na dobra (top: 50%). Componente: src/components/Logo.tsx (`animate` =
 - IA do servidor: o token da sessão do Supabase vai pro localStorage `edyx-session-token` (account.ts) e `ask()` manda
   no Authorization. Edge function usa Sonnet 5.5; admin (`is_admin`) usa sem plano e sem gastar crédito. Só pôr
   VITE_EDYX_AI_URL no .env.production DEPOIS do deploy da função e do secret ANTHROPIC_API_KEY.
+- Transições pela IA (src/analysis/transAI.ts, `readTransitionsAI`, só com IA ligada, na análise depois da leitura
+  local): pra cada corte uma tira de 8 quadros seguidos (4 antes A4..A1, 4 depois B1..B4, linha vermelha no corte),
+  6 passagens por chamada; a Claude escolhe entre as transições do fx.ts com descrição estilo After Effects. Vale mais
+  que a leitura por números, menos quando diz "cut" e um flash foi medido. `applyBrief` não mexe mais na transição
+  (3 quadros soltos não mostram o corte). ref2 (Finnick): IA viu whip, escurecidos, dissolver, desfoque e 8 glitches
+  (cor magenta/ciano e RGB borrado: conferido nos quadros), que a leitura por números não separava.

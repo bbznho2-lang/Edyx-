@@ -54,8 +54,7 @@ export async function applyBrief(opts: { refFrames?: Sample[]; onProgress?: (lab
         effect: read[i]?.effect ?? s.effect,
         speed: s.aligned ? s.speed : read[i]?.speed ?? s.speed,
         smooth: read[i]?.speed === 0.5 ? true : s.smooth,
-        // flash que foi medido no vídeo vale mais que a opinião da IA
-        transitionOut: s.transitionOut !== 'cut' ? s.transitionOut : read[i]?.transitionOut ?? s.transitionOut,
+        // transição: já lida quadro a quadro na passagem (readTransitionsAI); 3 quadros soltos não mostram o corte
       })),
     });
     const fx = read.filter((x) => x.effect !== 'none').length, slow = read.filter((x) => x.speed === 0.5).length;

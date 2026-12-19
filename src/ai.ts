@@ -109,7 +109,7 @@ async function askClaude(system: string, content: Part[]): Promise<any> {
 }
 
 export type Part = { type: 'text'; text: string } | { type: 'image'; source: { type: 'base64'; media_type: 'image/jpeg'; data: string } };
-const img = (dataUrl: string): Part => ({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: dataUrl.split(',')[1] } });
+export const img = (dataUrl: string): Part => ({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: dataUrl.split(',')[1] } });
 export const txt = (text: string): Part => ({ type: 'text', text });
 
 export async function ask(system: string, content: Part[], maxTokens = 2000): Promise<any> {
