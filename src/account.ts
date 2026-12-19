@@ -62,6 +62,10 @@ const pt = (msg: string) => {
   if (/password should be at least|weak/i.test(msg)) return 'A senha precisa ter pelo menos 6 caracteres.';
   if (/email not confirmed/i.test(msg)) return 'Confirme o email: abra o link que mandamos pra você.';
   if (/rate limit/i.test(msg)) return 'Muitas tentativas. Espere um pouco e tente de novo.';
+  const wait = msg.match(/after (\d+) seconds?/i);
+  if (wait) return `Por segurança, espere ${wait[1]} s antes de tentar de novo.`;
+  if (/invalid.*email|email.*invalid/i.test(msg)) return 'Esse email não parece certo. Confira e tente de novo.';
+  if (/not authorized/i.test(msg)) return 'Não deu pra mandar o email de confirmação pra esse endereço.';
   return msg;
 };
 
