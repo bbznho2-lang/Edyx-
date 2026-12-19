@@ -473,3 +473,11 @@ exatamente na dobra (top: 50%). Componente: src/components/Logo.tsx (`animate` =
   pontuação ou 7 palavras), tempo do edit = (tempo do som − início) ÷ velocidade do painel Áudio. Botão "♪ Ouvir a
   letra da música" / "♪ Corrigir a letra ouvindo a música" no painel Texto (a letra ouvida também vai pra caixa
   "Colar a letra"). ref.mp4: 31 palavras em ~8 s de escuta (small, computador).
+- Editor no celular (classe sem `wide`), refeito no jeito do CapCut: topo só ←, nome, IA e Exportar (☰ e Comparar só
+  no computador); botão "⇆ Referência" no canto de baixo do player; chips de prévia só "liso". Timeline sem a coluna
+  de nomes e sem a barra de botões (dividir/apagar estão nas ferramentas do corte; zoom por pinça), clipes de 62 px e
+  só as faixas com conteúdo (`showFx`/`showOv`/`showTx`; vídeo e áudio sempre). Player: tocar toca/pausa; arrastar
+  só enquadra o corte que está ESCOLHIDO (antes qualquer toque escolhia e um arrastinho mexia no enquadramento).
+  Prévia lisa no celular: 360 px e espera 3 s parado (a 540 a cada mudança esquentava o iPhone e travava o toque).
+- Vídeos da pessoa baixados do TikTok/Reels: a tela final do app (logo/@perfil) não vira cena (`editEnd` também nas
+  cenas, em `detectScenes`). Antes o logo do TikTok aparecia como imagem de corte.

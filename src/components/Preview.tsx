@@ -79,9 +79,18 @@ export function Preview() {
     if (st.selectedTextId) { st.selectText(undefined); return; }
     if (st.selectedLayerId) { st.selectLayer(undefined); return; }
     const slot = st.recipe.slots[slotAt(st.recipe, st.time)];
-    if (!slot?.clipId) return;
+    // como no CapCut: tocar no vídeo toca/pausa; arrastar a imagem só enquadra o corte que está ESCOLHIDO
+    // (antes qualquer toque escolhia o corte e um arrastinho sem querer mexia no enquadramento)
+    if (!slot?.clipId || st.selectedSlotId !== slot.id) {
+      const x0 = e.clientX, y0 = e.clientY;
+      const up = (ev: PointerEvent) => {
+        window.removeEventListener('pointerup', up);
+        if (Math.hypot(ev.clientX - x0, ev.clientY - y0) < 10) { const s2 = useStore.getState(); s2.select(undefined); s2.setPlaying(!s2.playing); }
+      };
+      window.addEventListener('pointerup', up);
+      return;
+    }
     if (st.playing) st.setPlaying(false);
-    st.select(slot.id);
     const before = st.recipe;
     const f0 = slot.frame ?? { x: 0, y: 0, zoom: 1 };
     const rect = e.currentTarget.getBoundingClientRect();
@@ -107,7 +116,7 @@ export function Preview() {
   const cmp = compare !== 'off' && refUrl ? compare : 'off';
   return (
     <section className="stage" aria-label="Preview">
-      <div className="stage-head"><span>Player</span><span className="hint">arraste a imagem pra enquadrar</span></div>
+      <div className="stage-head"><span>Player</span><span className="hint">escolha um corte e arraste a imagem pra enquadrar</span></div>
       <div className={`cmp ${cmp}`} style={{ ['--ar' as string]: ar }}>
         {cmp === 'side' && (
           <figure key="ref" className="cmp-box"><figcaption>Referência</figcaption><RefVideo url={refUrl!} /></figure>
@@ -125,6 +134,9 @@ export function Preview() {
         </figure>
       </div>
       {/* chips de andamento e modos de comparação ficam POR CIMA do vídeo (a barra fica limpa como no CapCut) */}
+      {refUrl && cmp === 'off' && (
+        <button className="cmp-fab" onClick={() => useStore.setState({ compare: 'side' })} aria-label="Comparar com a referência" title="Comparar com a referência">⇆ Referência</button>
+      )}
       <div className="stage-chips">
         {proxyP >= 0 && <span className="smooth-chip" title="Fazendo uma cópia leve do vídeo pra pular entre os cortes sem travar (o export usa o original)">cópia leve {Math.round(proxyP * 100)}%</span>}
         {typeof smoothState === 'number' && <span className="smooth-chip" title="Renderizando o edit quadro a quadro pra tocar liso">prévia lisa {Math.round(smoothState * 100)}%</span>}

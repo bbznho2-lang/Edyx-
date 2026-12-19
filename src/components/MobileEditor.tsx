@@ -211,11 +211,11 @@ export function MobileEditor() {
   return (
     <div className={`m-editor${sheet ? ' with-sheet' : ''}${mobile ? '' : ' wide'}${side ? ' with-side' : ''}`}>
       <header className="m-top">
-        <MenuButton />
+        {!mobile && <MenuButton />}
         <button className="icon-btn" onClick={() => { useStore.getState().setPlaying(false); void goHome(); }}
           aria-label="Voltar aos projetos" title="Voltar aos projetos">←</button>
         <span className="m-name">{projectName || 'Edit'}{!mobile && <span className="hint"> · {acc ? 'salvo na conta' : 'salvo no aparelho'}</span>}</span>
-        {reference && (
+        {reference && !mobile && (
           <button className={`btn small cmp-top${compare !== 'off' ? ' on' : ''}`} aria-pressed={compare !== 'off'}
             onClick={() => useStore.setState({ compare: compare === 'off' ? 'side' : 'off' })} title="Ver o seu edit junto com a referência">
             <IconCompare size={16} />{!mobile && ' Comparar'}

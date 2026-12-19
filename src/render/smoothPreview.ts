@@ -28,9 +28,13 @@ const emit = () => subs.forEach((f) => f());
 export function smoothReady() { return same(made?.snap ?? null, snapOf()); }
 
 /** Pede a prévia do edit de agora (espera o edit parar de mudar). */
+/** Celular: a prévia sai menor (360) e espera a pessoa parar de mexer por mais tempo (renderizar a 540 a cada
+ *  mudança esquentava o iPhone e deixava toque e rolagem travando). */
+const phone = () => matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 600;
+
 export function scheduleSmooth(delay = 900) {
   clearTimeout(timer);
-  timer = window.setTimeout(() => void build(), delay);
+  timer = window.setTimeout(() => void build(), phone() ? Math.max(delay, 3000) : delay);
 }
 
 async function build() {
@@ -43,7 +47,7 @@ async function build() {
   job = me;
   progress = 0; emit();
   try {
-    const r = await exportFast(snap, '720p', (p) => { if (job === me) { progress = p; emit(); } }, me.signal, 540);
+    const r = await exportFast(snap, '720p', (p) => { if (job === me) { progress = p; emit(); } }, me.signal, phone() ? 360 : 540);
     if (job !== me) return;
     if (made) URL.revokeObjectURL(made.url);
     made = { snap, url: URL.createObjectURL(r.blob) };

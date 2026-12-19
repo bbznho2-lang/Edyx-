@@ -619,9 +619,12 @@ export async function detectScenes(clip: Clip, onProgress: (p: number) => void):
   const cuts = cutsWithin(samples, 0.42, 0.5);
   const starts = [0, ...cuts.map((c) => c.t + 0.04)];
   const ends = [...cuts.map((c) => c.before - 0.04), clip.duration - 0.05];
+  // vídeo baixado do TikTok/Reels termina com a tela do app (logo, @perfil): escuro e parado nos últimos segundos.
+  // Essa parte não é cena (antes virava a imagem de um corte do edit)
+  const tail = editEnd(samples, cuts.map((c) => c.t), clip.duration);
   const scenes: Scene[] = [];
   for (let i = 0; i < starts.length; i++) {
-    const start = starts[i], end = ends[i];
+    const start = starts[i], end = Math.min(ends[i], tail - 0.05);
     if (end - start < 0.5) continue;
     const frames = samples.filter((s) => s.frame && s.t >= start && s.t < end).map((s) => s.frame!);
     scenes.push({ id: uid(), clipId: clip.id, start: +start.toFixed(3), end: +end.toFixed(3), thumb: frames[0] ?? clip.thumb, aiFrame: frames[0], frames, enabled: true });

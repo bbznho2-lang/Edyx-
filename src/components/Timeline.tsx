@@ -361,6 +361,10 @@ export function Timeline() {
   const step = pps < 60 ? 5 : pps < 140 ? 1 : pps < 400 ? 0.5 : 0.25;
   for (let t = 0; t <= dur + 0.001; t += step) ticks.push(t);
   const cur = slotAt(recipe, Math.max(0, time));
+  // no celular só aparecem as faixas que têm alguma coisa (como no CapCut): vídeo e áudio sempre
+  const showFx = !mobile || recipe.slots.some((s) => s.effect !== 'none' || s.fx?.length || (s.keys?.length && s.keysOn !== false) || (s.cam?.length && s.camOn === true) || (s.transitionOut && s.transitionOut !== 'cut'));
+  const showOv = !mobile || recipe.overlays.length > 0;
+  const showTx = !mobile || (recipe.texts?.length ?? 0) > 0;
 
   return (
     <section className="timeline" aria-label="Timeline">
@@ -381,10 +385,10 @@ export function Timeline() {
       <div className="tl-heads" aria-hidden="true">
         <div style={{ height: 26 }} />
         <div className="tl-head" style={{ height: "var(--h-video)" }}><IconMedia size={16} /> Vídeo</div>
-        <div className="tl-head" style={{ height: "var(--h-fx)" }}><IconFx size={16} /> Efeitos</div>
+        {showFx && <div className="tl-head" style={{ height: "var(--h-fx)" }}><IconFx size={16} /> Efeitos</div>}
         {layers.length > 0 && <div className="tl-head" style={{ height: "var(--h-ly)" }}><IconMedia size={16} /> Sobrepos.</div>}
-        <div className="tl-head" style={{ height: "var(--h-ov)" }}><IconOverlay size={16} /> Overlay</div>
-        <div className="tl-head" style={{ height: "var(--h-txt)" }}><IconText size={16} /> Texto</div>
+        {showOv && <div className="tl-head" style={{ height: "var(--h-ov)" }}><IconOverlay size={16} /> Overlay</div>}
+        {showTx && <div className="tl-head" style={{ height: "var(--h-txt)" }}><IconText size={16} /> Texto</div>}
         {audioUrl && <div className="tl-head" style={{ height: "var(--h-au)" }}><IconAudio size={16} /> Áudio</div>}
       </div>
       <div className="tl-viewport">
@@ -435,7 +439,7 @@ export function Timeline() {
           </div>
 
           {/* efeitos e transições de cada corte (pilha + keyframes medidos + passagem pro próximo) */}
-          <div className="track fx-track" onPointerDown={(e) => { if (!mobile && e.target === e.currentTarget) scrub(e); }}>
+          {showFx && <div className="track fx-track" onPointerDown={(e) => { if (!mobile && e.target === e.currentTarget) scrub(e); }}>
             {recipe.slots.flatMap((s, idx) => {
               const pick = () => { useStore.getState().select(s.id); seekTo(s.start + 0.01); };
               const items: JSX.Element[] = [];
@@ -456,7 +460,7 @@ export function Timeline() {
               );
               return items;
             })}
-          </div>
+          </div>}
 
           {layers.length > 0 && (
             <div className="track ly-track" onPointerDown={(e) => { if (e.target === e.currentTarget) { useStore.getState().selectLayer(undefined); if (!mobile) scrub(e); } }}>
@@ -475,7 +479,7 @@ export function Timeline() {
             </div>
           )}
 
-          <div className={`track ov-track${ovOver ? ' drop-over' : ''}`}
+          {showOv && <div className={`track ov-track${ovOver ? ' drop-over' : ''}`}
             onPointerDown={(e) => { if (e.target === e.currentTarget) { useStore.getState().selectOverlay(undefined); if (!mobile) scrub(e); } }}
             onDragOver={(e) => { e.preventDefault(); setOvOver(true); }}
             onDragLeave={() => setOvOver(false)}
@@ -498,9 +502,9 @@ export function Timeline() {
                 <span className="ov-edge r" onPointerDown={(e) => { if (mobile && selOv !== o.id) return; dragOverlay(e, o.id, 'right'); }} />
               </div>
             ))}
-          </div>
+          </div>}
 
-          <div className="track txt-track"
+          {showTx && <div className="track txt-track"
             onPointerDown={(e) => { if (e.target === e.currentTarget) { useStore.getState().selectText(undefined); if (!mobile) scrub(e); } }}>
             {(recipe.texts ?? []).map((t) => (
               <div key={t.id} className={`ov-item txt-item${selTx === t.id ? ' sel' : ''}${t.review ? ' review' : ''}`}
@@ -514,7 +518,7 @@ export function Timeline() {
                 <span className="ov-edge r" onPointerDown={(e) => { if (mobile && selTx !== t.id) return; dragText(e, t.id, 'right'); }} />
               </div>
             ))}
-          </div>
+          </div>}
 
           {audioUrl && (
             <div className="track audio-track" role="button" tabIndex={0} aria-label="Ajustar o áudio (trilha e volume)"

@@ -847,3 +847,33 @@ details.more[open] > summary { margin-bottom: 6px; }
 .chip.warn { border-color: #ff5c5c; color: #ff8a8a; }
 /* comparar no celular: o canvas do Edyx ocupa o quadro dele (a regra do .wide deixava com altura 0) */
 .m-editor .cmp.side .cmp-frame canvas, .m-editor .cmp.wipe .cmp-frame canvas, .m-editor .cmp.ref .cmp-frame canvas { width: 100% !important; height: 100% !important; max-height: none !important; flex: none; }
+
+/* ===================== editor no celular, estilo CapCut (2026-12-19) =====================
+   Player grande em cima, barra de tempo/play, timeline limpa (sem coluna de nomes nem barra de botões;
+   só as faixas com conteúdo, clipes grandes) e ferramentas embaixo. Tudo o que estava empilhado saiu. */
+.cmp-fab { display: none; }
+.m-editor:not(.wide) .stage { position: relative; }
+.m-editor:not(.wide) .cmp-fab { display: inline-flex; align-items: center; gap: 4px; position: absolute; z-index: 6; top: 8px; left: 10px;
+  height: 30px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--border); font: inherit; font-size: 12px; font-weight: 700;
+  color: var(--text); background: color-mix(in srgb, var(--bg) 70%, transparent); backdrop-filter: blur(6px); }
+.m-editor:not(.wide) .stage-chips .smooth-chip:not(.ok) { display: none; }
+.m-editor:not(.wide) .stage-head { display: none; }
+.m-editor:not(.wide) .m-top { height: calc(48px + env(safe-area-inset-top)); gap: 6px; border-bottom: 0; }
+.m-editor:not(.wide) .m-top .m-name { text-align: left; font-size: 15px; }
+.m-editor:not(.wide) .m-top .btn.small { height: 34px; min-height: 34px; border-radius: 999px; }
+.m-editor:not(.wide) .player-bar { min-height: 52px; padding: 4px 12px; }
+.m-editor:not(.wide) .player-bar .play { width: 44px; height: 44px; }
+/* timeline */
+.m-editor:not(.wide) .tl-tools, .m-editor:not(.wide) .tl-heads { display: none !important; }
+.m-editor:not(.wide) .timeline { --h-video: 62px; --h-fx: 22px; --h-ly: 28px; --h-ov: 24px; --h-txt: 28px; --h-au: 30px;
+  max-height: 34dvh; border-top: 1px solid var(--border); padding-top: 2px; }
+.m-editor:not(.wide) .slot { border-radius: 8px; }
+.m-editor:not(.wide) .slot .meta .tag { font-size: 10px; padding: 1px 5px; }
+.m-editor:not(.wide) .ruler { height: 20px; }
+/* ferramentas */
+.m-editor:not(.wide) .m-tools { gap: 4px; padding: 8px 8px calc(8px + env(safe-area-inset-bottom)); background: var(--bg); border-top: 1px solid var(--border); }
+.m-editor:not(.wide) .m-tool { min-width: 62px; min-height: 58px; padding: 0 6px; font-size: 11px; gap: 6px; }
+.m-editor:not(.wide) .m-tool.ai .m-ico { color: var(--accent); }
+.m-editor:not(.wide) .m-tool.back { border-right: 1px solid var(--border); border-radius: 0; margin-right: 4px; color: var(--accent); }
+/* o aviso fica em cima do vídeo: o botão da referência vai pro canto de baixo (logo acima da barra do play) */
+.m-editor:not(.wide) .cmp-fab { top: auto; bottom: 62px; }
