@@ -493,3 +493,9 @@ exatamente na dobra (top: 50%). Componente: src/components/Logo.tsx (`animate` =
   que a leitura por números, menos quando diz "cut" e um flash foi medido. `applyBrief` não mexe mais na transição
   (3 quadros soltos não mostram o corte). ref2 (Finnick): IA viu whip, escurecidos, dissolver, desfoque e 8 glitches
   (cor magenta/ciano e RGB borrado: conferido nos quadros), que a leitura por números não separava.
+- Sem efeito/overlay chutado: `applyBrief` não aplica mais o efeito nem os overlays que a IA via em 3 quadros soltos
+  (punha glitch/RGB/desfoque, VHS e bokeh que a referência não tinha); efeito e overlay = só o medido no vídeo;
+  transição = `readTransitionsAI`. Da leitura de 3 quadros só ficam slowed e cor.
+- `alignSlots`: velocidade > 2,2 com nota < 0,9 também não vale (outra série "achava" plano parecido corrido 3,5x).
+- Descrição que escolhe pessoa ("só o homem sem bigode"): corte preso (achado/manual) numa cena que a IA tirou volta
+  pra escolha (perde `aligned`/`keys`). Teste: ref2 (Finnick) + honey cenas 2 (outra série): 20/20 cortes com ele.

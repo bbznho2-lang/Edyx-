@@ -51,19 +51,21 @@ export async function applyBrief(opts: { refFrames?: Sample[]; onProgress?: (lab
       ...useStore.getState().recipe,
       slots: useStore.getState().recipe.slots.map((s, i) => ({
         ...s,
-        effect: read[i]?.effect ?? s.effect,
+        // efeito: só o medido no vídeo (zoom, tremor, borrão, keyframes). 3 quadros soltos não mostram efeito e a IA
+        // chutava glitch/RGB/desfoque que a referência não tem
         speed: s.aligned ? s.speed : read[i]?.speed ?? s.speed,
         smooth: read[i]?.speed === 0.5 ? true : s.smooth,
         // transição: já lida quadro a quadro na passagem (readTransitionsAI); 3 quadros soltos não mostram o corte
       })),
     });
-    const fx = read.filter((x) => x.effect !== 'none').length, slow = read.filter((x) => x.speed === 0.5).length;
+    const fx = 0, slow = read.filter((x) => x.speed === 0.5).length;
     // overlays que a IA viu (só onde nada foi medido): cortes seguidos com o mesmo overlay viram um bloco
     const rec = useStore.getState().recipe;
     const measured = (a: number, b: number) => rec.overlays.some((o) => o.start < b && o.end > a);
     const blocks: { id: string; start: number; end: number }[] = [];
     rec.slots.forEach((s, i) => {
-      for (const id of read[i]?.overlays ?? []) {
+      // overlays: só os medidos (vinheta, grão, leak no corte achado); a IA via VHS/bokeh onde não tinha
+      for (const id of [] as string[]) {
         if (measured(s.start, s.end)) continue;
         const open = blocks.find((b) => b.id === id && Math.abs(b.end - s.start) < 0.05);
         if (open) open.end = s.end; else blocks.push({ id, start: s.start, end: s.end });
@@ -102,6 +104,9 @@ export async function applyBrief(opts: { refFrames?: Sample[]; onProgress?: (lab
   // velocidade antes de escolher as cenas: corte lento precisa de menos cena (e a escolha sabe disso)
   let slots = cur.recipe.slots;
   if (r.speed) { slots = slots.map((s) => (s.aligned || s.flat ? s : { ...s, speed: r.speed!, smooth: r.speed! < 1 ? true : s.smooth })); /* velocidade medida na referência fica */ report.push(r.speed < 1 ? 'Slowed suave (0,5x com quadros misturados) em todos os cortes.' : r.speed > 1 ? 'Cortes acelerados (1,5x).' : 'Velocidade normal (sem slowed).'); }
+  // corte preso numa cena que o pedido tirou (ex.: achado na pessoa errada) volta pra escolha
+  const off = new Set(cur.scenes.filter((x) => x.enabled === false).map((x) => x.id));
+  slots = slots.map((x) => (x.sceneId && off.has(x.sceneId) ? { ...x, manual: false, aligned: undefined, keys: undefined, keysOn: undefined, speed: 'auto' as const } : x));
   slots = distribute(slots, cur.scenes, 'manual', cur.recipe);
   if (r.plain) { slots = slots.map((s) => ({ ...s, effect: 'none' })); report.push('Sem efeitos a mais: só os cortes e o ritmo da referência.'); }
   const grade = r.grade ?? cur.recipe.colorGrade;

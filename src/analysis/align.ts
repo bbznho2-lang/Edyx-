@@ -622,6 +622,8 @@ export async function alignSlots(
     // velocidade absurda (o vídeo "quase parado" pra encaixar) com nota que não é de plano igual: era uma imagem
     // parecida, não o mesmo plano. Não aceita (antes entrava em edit de outra série com 0,1x).
     if (speed < 0.2 && win.score < 0.9) continue;
+    // o contrário também: vídeo corrido 2x+ pra encaixar num plano parecido (outra série deu 3,5x) não é achado
+    if (speed > 2.2 && win.score < 0.9) continue;
     const scOf = scenes.filter((x) => x.clipId === win!.clip.id)
       .sort((a, b) => dist(a, offset) - dist(b, offset))[0];
     lastCrop = midCrop;
