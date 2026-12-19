@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useStore } from '../store';
-import { deleteProject, duplicateProject, listProjects, openProject, renameProject, storageOk, usage, type ProjectMeta } from '../projects';
+import { deleteProject, duplicateProject, listProjects, openProject, renameProject, storageOk, storageRisk, usage, type ProjectMeta } from '../projects';
 import { Logo } from './Logo';
 import { AiButton, ThemeToggle } from './StartScreen';
 import { AiModal } from './Brief';
@@ -28,11 +28,13 @@ export function Projects() {
   const [deleting, setDeleting] = useState<ProjectMeta>();
   const [opening, setOpening] = useState('');
   const [error, setError] = useState('');
+  const [risk, setRisk] = useState(false);
 
   async function load() {
     if (!(await storageOk())) { setOk(false); setList([]); return; }
     try { setList(await listProjects()); } catch { setList([]); }
     setUsed(await usage());
+    setRisk(await storageRisk());
   }
   useEffect(() => { void load(); }, []);
 
@@ -59,6 +61,12 @@ export function Projects() {
           <h2>Projetos</h2>
           {used && <span className="hint">{used}</span>}
         </div>
+        {risk && (
+          <p className="callout warn" role="note">
+            Este navegador guarda os projetos só por enquanto (janela anônima ou navegador dentro de outro app): ao fechar,
+            eles podem sumir. Pra guardar de vez, abra o Edyx no Chrome, no Edge ou no Safari, numa janela normal.
+          </p>
+        )}
         {!ok && <p className="hint">Este navegador não deixa salvar projetos aqui. Você pode editar normalmente, mas o edit some ao fechar a página.</p>}
         {error && <p className="error" role="alert">{error}</p>}
         {list === null ? <p className="hint">Carregando…</p> : list.length === 0 ? (

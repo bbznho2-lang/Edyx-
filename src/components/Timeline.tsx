@@ -90,18 +90,39 @@ export function Timeline() {
    * Celular: o dedo arrasta a timeline (com embalo ao soltar), toque rápido seleciona, dois dedos dão zoom.
    * Feito à mão em vez da rolagem do navegador: assim funciona igual em iPhone e Android, por cima dos clipes.
    */
-  const touch = useRef<{ pts: Map<number, { x: number; y: number }>; startX: number; startScroll: number; moved: boolean; pinchD: number; pinchPps: number; v: number; lastX: number; lastT: number } | null>(null);
+  const touch = useRef<{ pts: Map<number, { x: number; y: number }>; startX: number; startScroll: number; moved: boolean; pinchD: number; pinchPps: number; v: number; lastX: number; lastT: number; hold?: string; holdTimer?: number } | null>(null);
+  // segurar um clipe (~0,4 s) e arrastar: troca a cena com o clipe onde soltar (como no CapCut)
+  const [liftId, setLiftId] = useState<string>();
+  const dropRef = useRef<string>();
   const inertia = useRef(0);
   function onPointerDownCapture(e: React.PointerEvent) {
-    if (!mobile || e.pointerType === 'mouse') return;
+    if (!mobile) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
     // aparar um corte ou mover o overlay selecionado: o arraste é deles, não da timeline
     if ((e.target as HTMLElement).closest('.handle, .ov-edge, .ov-item.sel')) return;
     const el = scroller.current!;
     cancelAnimationFrame(inertia.current);
+    // 1º dedo de um toque novo: começa do zero (um "soltar" perdido deixava dedo fantasma e a timeline parava de responder)
+    if (touch.current && e.isPrimary) { clearTimeout(touch.current.holdTimer); touch.current = null; setLiftId(undefined); setDropId(undefined); }
     if (!touch.current) touch.current = { pts: new Map(), startX: e.clientX, startScroll: el.scrollLeft, moved: false, pinchD: 0, pinchPps: pps, v: 0, lastX: e.clientX, lastT: performance.now() };
     const t = touch.current;
     t.pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    // dedo parado em cima de um clipe: vira "levantar o clipe"
+    const slotEl = (e.target as HTMLElement).closest('.slot[data-id]') as HTMLElement | null;
+    if (t.pts.size === 1 && slotEl) {
+      const id = slotEl.dataset.id!;
+      t.holdTimer = window.setTimeout(() => {
+        if (!touch.current || touch.current.moved) return;
+        touch.current.hold = id;
+        try { scroller.current!.setPointerCapture(e.pointerId); } catch { /* ok */ }
+        try { navigator.vibrate?.(15); } catch { /* ok */ }
+        setLiftId(id);
+        const st = useStore.getState();
+        if (st.playing) st.setPlaying(false);
+      }, 420);
+    }
     if (t.pts.size === 2) {
+      clearTimeout(t.holdTimer);
       const [a, b] = [...t.pts.values()];
       t.pinchD = Math.max(20, Math.abs(a.x - b.x)); t.pinchPps = pps; t.moved = true;
     }
@@ -111,6 +132,16 @@ export function Timeline() {
     if (!mobile || !t || !t.pts.has(e.pointerId)) return;
     const el = scroller.current!;
     t.pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (t.hold) {
+      // levantou o clipe: marca o clipe embaixo do dedo; perto da borda a timeline anda
+      const under = (document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null)?.closest('.slot[data-id]') as HTMLElement | null;
+      const over = under?.dataset.id;
+      dropRef.current = over && over !== t.hold ? over : undefined;
+      setDropId(dropRef.current);
+      const r = el.getBoundingClientRect();
+      if (e.clientX < r.left + 40) el.scrollLeft -= 12; else if (e.clientX > r.right - 40) el.scrollLeft += 12;
+      return;
+    }
     if (t.pts.size >= 2) {
       const [a, b] = [...t.pts.values()];
       const d = Math.max(20, Math.abs(a.x - b.x));
@@ -120,6 +151,7 @@ export function Timeline() {
     }
     const dx = e.clientX - t.startX;
     if (!t.moved && Math.abs(dx) < 6) return;
+    clearTimeout(t.holdTimer);
     if (!t.moved) { t.moved = true; try { el.setPointerCapture(e.pointerId); } catch { /* ok */ } const st = useStore.getState(); if (st.playing) st.setPlaying(false); }
     el.scrollLeft = t.startScroll - dx;
     const now = performance.now();
@@ -131,6 +163,18 @@ export function Timeline() {
     if (!mobile || !t) return;
     t.pts.delete(e.pointerId);
     if (t.pts.size > 0) return;
+    clearTimeout(t.holdTimer);
+    if (t.hold) {
+      // soltou o clipe levantado: troca com o clipe de baixo (ou nada, se soltou nele mesmo)
+      const from = t.hold, to = dropRef.current;
+      touch.current = null;
+      setLiftId(undefined); setDropId(undefined); dropRef.current = undefined;
+      const block = (ev: Event) => { ev.stopPropagation(); ev.preventDefault(); };
+      window.addEventListener('click', block, { capture: true, once: true });
+      setTimeout(() => window.removeEventListener('click', block, { capture: true }), 50);
+      if (to) swapScenes(from, to);
+      return;
+    }
     const moved = t.moved;
     let v = t.v;
     touch.current = null;
@@ -214,19 +258,26 @@ export function Timeline() {
     const scene = st.scenes.find((x) => x.id === sceneId);
     if (scene) st.commit((r) => ({ ...r, slots: r.slots.map((x) => (x.id === id ? { ...placeScene(x, scene), manual: true, mismatch: undefined, look: x.refFeat && scene.features ? lookFor(x.refFeat, scene.features) : undefined } : x)) }));
     const slot = st.recipe.slots.find((s) => s.id === id);
-    if (from && from !== id) {
-      // arrastar um corte sobre outro troca os clipes entre eles
-      st.commit((r) => {
-        const a = r.slots.find((s) => s.id === from)!, b = r.slots.find((s) => s.id === id)!;
-        const pick = (x: typeof a) => ({ clipId: x.clipId, clipOffset: x.clipOffset, clipEnd: x.clipEnd, sceneId: x.sceneId, frame: x.frame });
-        return { ...r, slots: r.slots.map((s) => s.id === from ? { ...s, ...pick(b) } : s.id === id ? { ...s, ...pick(a) } : s) };
-      });
-    }
+    if (from && from !== id) swapScenes(from, id);
     if (clip) st.updateSlot(id, { clipId: clip, clipOffset: 0, clipEnd: undefined, sceneId: undefined });
     if (ov && slot) addOverlay(ov, slot.start, slot.end);
     if (fx) st.updateSlot(id, { effect: fx as any });
     st.select(id);
     if (slot) seekTo(slot.start + 0.01);
+  }
+
+  /** Arrastar um corte sobre outro troca as cenas entre eles (o tempo e os efeitos de cada corte ficam). */
+  function swapScenes(from: string, id: string) {
+    const st = useStore.getState();
+    st.commit((r) => {
+      const a = r.slots.find((s) => s.id === from)!, b = r.slots.find((s) => s.id === id)!;
+      if (!a || !b) return r;
+      const pick = (x: typeof a) => ({ clipId: x.clipId, clipOffset: x.clipOffset, clipEnd: x.clipEnd, sceneId: x.sceneId, frame: x.frame, win: x.win, look: x.look, anchor: x.anchor, aligned: undefined, keys: undefined, mismatch: undefined, manual: true });
+      return { ...r, slots: r.slots.map((s) => s.id === from ? { ...s, ...pick(b) } : s.id === id ? { ...s, ...pick(a) } : s) };
+    });
+    const target = useStore.getState().recipe.slots.find((s) => s.id === id);
+    st.select(id);
+    if (target) seekTo(target.start + 0.01);
   }
 
   function addOverlay(overlayId: string, start: number, end: number) {
@@ -349,7 +400,8 @@ export function Timeline() {
               const slow = clip ? sourceTime(s, clip, 0).slowmo : false;
               return (
                 <div key={s.id}
-                  className={`slot${selId === s.id ? ' sel' : ''}${dropId === s.id ? ' drop-over' : ''}${s.mismatch ? ' mismatch' : ''}`}
+                  data-id={s.id}
+                  className={`slot${selId === s.id ? ' sel' : ''}${dropId === s.id ? ' drop-over' : ''}${liftId === s.id ? ' lifted' : ''}${s.mismatch ? ' mismatch' : ''}`}
                   style={{ left: s.start * pps, width: Math.max(6, (s.end - s.start) * pps - 3) }}
                   draggable={!mobile}
                   onDragStart={(e) => { if (resizing.current) { e.preventDefault(); return; } e.dataTransfer.setData('edyx/slot', s.id); }}

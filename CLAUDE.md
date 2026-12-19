@@ -389,3 +389,12 @@ exatamente na dobra (top: 50%). Componente: src/components/Logo.tsx (`animate` =
   1º e do último MB); `data.files` liga chave → assinatura. O projeto é gravado ANTES dos vídeos (aparece na lista
   na hora); vídeo que não cabe vira aviso "Sem espaço…". Apagar varre o que ninguém usa (`sweepShared`); duplicar
   não copia. Projeto do jeito antigo migra pro compartilhado no próximo salvamento (e a cópia própria sai).
+- Navegador que só guarda os dados por enquanto (janela anônima, navegador embutido em outro app; o painel do
+  Claude tem cota de 3,2 GB e `persist` negado): `storageRisk()` (sem persist e cota < 8 GB) mostra aviso na tela
+  de projetos pra abrir no Chrome/Edge/Safari normal.
+- Timeline no celular (e janela estreita com mouse, que antes não arrastava nada): arrastar anda a timeline;
+  segurar um clipe ~0,4 s levanta ele (`.slot.lifted`, vibra) e soltar em outro troca as cenas (`swapScenes`;
+  perto da borda a timeline anda). 1º dedo de um toque novo zera o estado (um "soltar" perdido deixava dedo
+  fantasma e a timeline parava de responder).
+- Gaveta aberta no celular: player menor, timeline continua visível (24dvh) e o painel fica embaixo (40dvh), como
+  no CapCut; antes a timeline sumia e não dava pra mexer nos clipes com o painel aberto.

@@ -323,6 +323,19 @@ export async function usage(): Promise<string> {
   } catch { return ''; }
 }
 
+/**
+ * O navegador pode apagar os projetos? Pede pra guardar de vez (persist); se ele não deixa e o espaço é pequeno
+ * (janela anônima, navegador embutido em outro app: guardam só até fechar), avisa na tela de projetos.
+ */
+export async function storageRisk(): Promise<boolean> {
+  try {
+    if (await navigator.storage?.persisted?.()) return false;
+    if (await navigator.storage?.persist?.()) return false;
+    const e = await navigator.storage?.estimate?.();
+    return !!e?.quota && e.quota < 8e9;
+  } catch { return false; }
+}
+
 /** Salva sozinho: qualquer mudança no edit aberto grava em seguida. */
 export function startAutosave() {
   useStore.subscribe((s, p) => {
