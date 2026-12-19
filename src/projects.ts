@@ -345,3 +345,23 @@ export function startAutosave() {
     }
   });
 }
+
+/**
+ * Textos do edit num projeto novo com tela preta (mesmo tempo e a mesma música): exportado, vira um vídeo só de
+ * letra pra usar como overlay em outro editor (modo de mistura "tela"/screen) ou pra montar outro edit em cima.
+ */
+export async function textsToBlackProject(): Promise<boolean> {
+  const st = useStore.getState();
+  const r = st.recipe;
+  if (!r.texts?.length) return false;
+  await flushSave();
+  const end = r.slots.length ? r.slots[r.slots.length - 1].end : Math.max(...r.texts.map((t) => t.end));
+  const black = { id: uid(), start: 0, end, clipOffset: 0, effect: 'none' as const, intensity: 1, speed: 1, transitionOut: 'cut' as const, flat: '#000000', manual: true };
+  useStore.setState({
+    recipe: { ...r, slots: [black], overlays: [], textDrafts: [], texts: r.texts.map((t) => ({ ...t, review: undefined })) },
+    clips: [], scenes: [], people: [], past: [], future: [],
+    selectedSlotId: undefined, selectedOverlayId: undefined, selectedTextId: undefined, time: 0, playing: false,
+  });
+  await startProject(`${st.projectName || 'Edit'} · letras`);
+  return true;
+}

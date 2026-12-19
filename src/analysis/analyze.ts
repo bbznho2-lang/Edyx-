@@ -325,6 +325,11 @@ export function editEnd(samples: Sample[], cuts: number[], duration: number): nu
     const calm = m ? still / m : 1;
     // escuro e parado (ou quase preto): é tela final/assinatura
     const outro = (luma < 0.2 && calm > 0.9) || luma < 0.06;
+    // tela preta curta logo antes da tela final (já tirada) é o fechamento do edit (corta pro preto, às vezes com
+    // 1 quadro de flash antes): fica
+    const closing = end < duration && b === end && b - a <= 1.5 && seg.length >= 4 && seg.slice(2).every((x) => x.luma < 0.05)
+      && k > 1 && samples.some((x) => x.t >= bounds[k - 1] && x.t < a && x.luma > 0.06);
+    if (closing) break;
     if (!outro || duration - a > 6 || a < duration * 0.6) break;
     end = a;
   }

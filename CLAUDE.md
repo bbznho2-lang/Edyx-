@@ -413,3 +413,10 @@ exatamente na dobra (top: 50%). Componente: src/components/Logo.tsx (`animate` =
   e voltar o <audio> a cada atraso repetia pedacinhos do som. A imagem mostra o último quadro bom (`lastGood`).
 - Faixa de áudio da timeline: tocar abre a gaveta Áudio (trilha, volume); timeline no celular com até 42dvh (a
   faixa de áudio ficava cortada embaixo).
+- Fechamento do edit: `editEnd` mantém a tela preta curta (≤ 1,5 s, às vezes com 1 quadro de flash antes) logo antes
+  da tela final do TikTok; corte da referência todo preto vira `slot.flat = '#000000'` no fim da análise.
+  ref.mp4: último plano → flash branco de 1 quadro → 0,53 s de preto (24,90–25,43) → logo do TikTok.
+- Centralizar rostos (src/centerFaces.ts, ferramenta "Centralizar rostos"): maior rosto no meio do trecho de cada
+  corte (`framesAt` + `faceInfo` na área com imagem) → `frameFor` (posição e zoom até 1,35). Um `commit` só.
+- Textos num projeto novo com tela preta (`textsToBlackProject` em projects.ts, painel Texto): 1 corte `flat`
+  preto, os mesmos textos e a mesma música; exportado serve de overlay (mistura "Tela"/Screen).

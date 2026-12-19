@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore, uid } from '../store';
 import { lyricPhrases, placeLyrics } from '../lyricsOverlay';
+import { textsToBlackProject } from '../projects';
 import { detectScenes, placeScene, readClip } from '../analysis/analyze';
 import { distribute, lookFor } from '../analysis/match';
 import { OVERLAYS, OVERLAY_CATEGORIES } from '../render/overlays';
@@ -638,6 +639,14 @@ export function TextPanel() {
       <div className="panel-body">
         {/* texto escolhido: o editor dele primeiro (antes ficava no fim, depois da lista toda) */}
         {!editing && <LyricsBox />}
+        {!editing && texts.length > 0 && (
+          <div className="lyrics-box">
+            <button className="btn" onClick={async () => {
+              if (await textsToBlackProject()) useStore.getState().setNotice(['Projeto novo só com os textos, em tela preta e com a mesma música. Exporte pra usar como overlay (no outro editor, use o modo de mistura "Tela"/Screen: o preto some e fica só a letra).']);
+            }}>⬛ Textos num projeto novo (tela preta)</button>
+            <p className="hint">Copia os {texts.length} textos, com o mesmo tempo, pra um projeto só deles. Este edit fica como está.</p>
+          </div>
+        )}
         {editing && <TextEditor id={sel!} />}
         {editing && <button className="btn small ghost" aria-expanded={showAll} onClick={() => setShowAll(!showAll)}>{showAll ? '▾' : '▸'} Todos os textos ({texts.length})</button>}
         {(!editing || showAll) && <>

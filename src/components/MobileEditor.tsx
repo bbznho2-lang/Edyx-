@@ -20,6 +20,20 @@ import { currentTarget, runCommand, suggestions, targetLabel } from '../command'
 import { hasAI, viaClaude } from '../ai';
 import { chatTurn, type ChatMsg } from '../editChat';
 import { ClipViewer } from './ClipViewer';
+import { centerFaces } from '../centerFaces';
+
+/** Centraliza o rosto em todos os cortes, mostrando o andamento no aviso do editor. */
+async function centerAll() {
+  const st = useStore.getState();
+  st.setPlaying(false);
+  st.setNotice(['Centralizando o rosto em cada corte…']);
+  try {
+    const n = await centerFaces((d, t) => useStore.getState().setNotice([`Centralizando o rosto em cada corte… ${d} de ${t}`]));
+    useStore.getState().setNotice([n ? `Rosto no meio do quadro em ${n} corte(s). Não gostou? Desfazer volta tudo.` : 'Não achei rosto nos cortes pra centralizar.']);
+  } catch {
+    useStore.getState().setNotice(['Não deu pra centralizar agora (o vídeo não abriu). Tente de novo.']);
+  }
+}
 
 type SheetId = 'ai' | 'scenes' | 'audio' | 'text' | 'overlays' | 'effects' | 'transitions' | 'filters' | 'adjust' | 'speed' | 'overlay-adjust' | 'clip';
 
@@ -121,6 +135,7 @@ export function MobileEditor() {
   const main: Tool[] = [
     ai,
     { id: 'scenes', name: 'Clipes', Icon: IconMedia, run: open('scenes') },
+    { id: 'center', name: 'Centralizar rostos', Icon: IconFrame, run: () => void centerAll() },
     { id: 'text', name: 'Texto', Icon: IconText, run: () => { if (!useStore.getState().recipe.texts?.length) addText(); setSheet('text'); } },
     { id: 'effects', name: 'Efeitos', Icon: IconFx, run: open('effects') },
     { id: 'transitions', name: 'Transições', Icon: IconTransition, run: open('transitions') },

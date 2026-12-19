@@ -371,6 +371,11 @@ export function StartScreen() {
       s.addClips(clips);
       s.addScenes(scenes);
       // guarda como cada corte saiu da referência (o botão de IA usa pra "igual à referência")
+      // corte de tela preta da referência (fechamento, respiro): fica preto no edit, sem cena por cima
+      recipe.slots = recipe.slots.map((x) => {
+        const seg = refSamples.filter((q) => q.t >= x.start + 0.07 && q.t < x.end - 0.02);
+        return seg.length >= 3 && seg.every((q) => q.luma < 0.04) ? { ...x, flat: '#000000', mismatch: undefined, transitionOut: 'cut' } : x;
+      });
       recipe.slots = recipe.slots.map((x) => ({ ...x, orig: { effect: x.effect, intensity: x.intensity, transitionOut: x.transitionOut, fx: x.fx, speed: x.speed, curve: x.curve, smooth: x.smooth, keysOn: x.keysOn, look: x.look } }));
       showPlaced(recipe.slots, scenes);
       // as letras, ainda na tela de espera (o editor já abre com elas no lugar). Em sequência: lidas junto com o
