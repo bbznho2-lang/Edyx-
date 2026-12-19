@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useStore, uid, totalDuration } from '../store';
+import { useStore, uid, totalDuration, live, liveEnd } from '../store';
 import { lyricPhrases, placeLyrics } from '../lyricsOverlay';
 import { textsToBlackProject } from '../projects';
 import { detectScenes, placeScene, readClip } from '../analysis/analyze';
@@ -699,11 +699,11 @@ export function TextPanel() {
 // Ajustes de som como no CapCut: volume até 200%, fade in/out, velocidade (slowed), reverb e onde a música começa.
 // Mexer no controle atualiza na hora; soltar grava um passo do desfazer.
 const SPEEDS = [0.5, 0.75, 0.8, 0.9, 1, 1.25, 1.5, 2];
-const setSound = (patch: Partial<SoundFx> & { volume?: number }) => useStore.setState((st) => {
+const setSound = (patch: Partial<SoundFx> & { volume?: number }) => live((r) => {
   const { volume, ...rest } = patch;
-  return { recipe: { ...st.recipe, ...(volume !== undefined ? { volume } : {}), sound: { ...st.recipe.sound, ...rest } } };
+  return { ...r, ...(volume !== undefined ? { volume } : {}), sound: { ...r.sound, ...rest } };
 });
-const keepStep = () => useStore.getState().commit((r) => r);
+const keepStep = liveEnd;
 const fmtS = (v: number) => (v < 10 ? v.toFixed(1).replace('.', ',') : Math.round(v)) + ' s';
 
 function SoundSlider({ id, label, value, min, max, step, show, onChange }: { id: string; label: string; value: number; min: number; max: number; step: number; show: string; onChange: (v: number) => void }) {

@@ -38,6 +38,9 @@ export type Key = { t: number; /** instante do original mostrado nesse quadro (v
 /** Efeito empilhado num corte: começa e termina em segundos dentro do corte, com força própria. */
 export type FxItem = { id: string; effect: EffectId; start: number; end: number; intensity: number };
 
+/** keyframe da pessoa (losango na timeline, como no CapCut): segundos dentro do corte e como a imagem está ali */
+export type UserKey = { t: number; zoom: number; x: number; y: number; rot: number; opacity: number };
+
 export type Slot = {
   id: string;
   start: number;            // segundos na timeline final
@@ -60,6 +63,8 @@ export type Slot = {
   /** y = centro do texto (0 topo, 1 base); size = altura da letra em fração da altura do quadro */
   text?: { content: string; anim: TextAnim; y?: number; size?: number; color?: string; fromReference?: boolean };
   frame?: Frame;
+  /** keyframes da pessoa: zoom, posição, giro e opacidade ao longo do corte (interpolados) */
+  kf?: UserKey[];
   /** movimento de câmera da referência (corte não achado nos vídeos): a cena anda, aproxima e gira igual */
   cam?: CamKey[];
   /** true = movimento de câmera ligado (desligado por padrão: ficava um balanço que a referência não tem) */
@@ -161,6 +166,8 @@ export type Recipe = {
   textDrafts?: TextItem[];
   /** volume da trilha, 0 a 2 (1 = original) */
   volume?: number;
+  /** sobreposições (vídeo/foto por cima), na ordem de baixo pra cima */
+  layers?: Layer[];
   /** som estilo CapCut (src/render/sound.ts): fades, velocidade (slowed), reverb, onde a música começa */
   sound?: SoundFx;
   beats: number[];
@@ -172,6 +179,34 @@ export type Recipe = {
   aspect: Aspect;
   slots: Slot[];
   overlays: OverlayItem[];
+};
+
+/** mistura da sobreposição com o vídeo de baixo (como no CapCut) */
+export type LayerBlend = 'normal' | 'screen' | 'multiply' | 'overlay' | 'lighten' | 'darken' | 'soft-light';
+/** sobreposição: vídeo ou foto da pessoa por cima do edit (picture-in-picture), com lugar, tamanho e losangos */
+export type Layer = {
+  id: string;
+  kind: 'video' | 'image';
+  /** blob: URL do arquivo (gravado no projeto como 'layer:<id>') */
+  url: string;
+  name: string;
+  w: number;
+  h: number;
+  /** duração do vídeo (s) */
+  dur?: number;
+  /** tempo no edit */
+  start: number;
+  end: number;
+  /** de onde o vídeo começa (s) */
+  offset: number;
+  /** centro (-1 a 1, 0 = meio) e tamanho (1 = cabe inteiro no quadro) */
+  x: number;
+  y: number;
+  scale: number;
+  rot: number;
+  opacity: number;
+  blend?: LayerBlend;
+  kf?: UserKey[];
 };
 
 export type SoundFx = {

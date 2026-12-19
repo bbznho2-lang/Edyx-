@@ -1,7 +1,7 @@
 // Projetos salvos no aparelho, como no CapCut: o edit fica no IndexedDB e os vídeos numa pasta privada do
 // navegador (OPFS) ou, onde ela não dá pra gravar, também no IndexedDB. Nada sobe pra servidor.
 import { useStore, uid } from './store';
-import type { AudioSource, Clip, Recipe, Scene } from './types';
+import type { AudioSource, Clip, Layer, Recipe, Scene } from './types';
 import type { Person } from './analysis/faces';
 import { cloudDelete, cloudGet, cloudList, cloudSave, currentAccount } from './account';
 
@@ -194,6 +194,7 @@ export async function saveCurrent(): Promise<void> {
   const pending: [string, string][] = st.clips.map((c) => [c.id, c.url]);
   if (st.reference) pending.push(['reference', st.reference.url]);
   if (st.audio.kind === 'file') pending.push([fileKeyOfAudio(st.audio), st.audio.url]);
+  for (const L of st.recipe.layers ?? []) pending.push([`layer:${L.id}`, L.url]);
   const files: Record<string, string> = { ...(old?.data.files ?? {}) };
   const toWrite: [string, Blob][] = [];
   for (const [key, url] of pending) {
@@ -305,7 +306,11 @@ export async function openProject(id: string): Promise<string[]> {
   let audio: AudioSource = { kind: 'none' };
   if (rec.data.audio.kind === 'reference' && refUrl) audio = { kind: 'reference' };
   if (rec.data.audio.kind === 'file') { const u = await urlOf('audio', rec.data.audio.name); if (u) audio = { kind: 'file', url: u, name: rec.data.audio.name }; }
-  savedFiles.set(id, new Set([...clips.map((c) => c.id), ...(refUrl ? ['reference'] : []), ...(audio.kind === 'file' ? ['audio'] : [])]));
+  // sobreposições: cada uma com o próprio arquivo (a que faltar sai do edit e entra no aviso)
+  const layers: Layer[] = [];
+  for (const L of rec.data.recipe.layers ?? []) { const u = await urlOf(`layer:${L.id}`, L.name); if (u) layers.push({ ...L, url: u }); }
+  if (rec.data.recipe.layers) rec.data.recipe = { ...rec.data.recipe, layers };
+  savedFiles.set(id, new Set([...clips.map((c) => c.id), ...(refUrl ? ['reference'] : []), ...(audio.kind === 'file' ? ['audio'] : []), ...layers.map((L) => `layer:${L.id}`)]));
   const st = useStore.getState();
   st.reset();
   useStore.setState({

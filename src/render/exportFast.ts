@@ -100,6 +100,24 @@ export async function exportFast(
       readers.set(c.id, new FrameReader(sink));
     }
 
+    // sobreposições: vídeo lido quadro a quadro (um leitor por sobreposição), foto aberta uma vez
+    const layerReaders = new Map<string, { reader: FrameReader; started: boolean }>();
+    const layerImages = new Map<string, ImageBitmap>();
+    for (const L of snap.recipe.layers ?? []) {
+      const blob = await fileOf(L.url).catch(() => null);
+      if (!blob) continue;
+      if (L.kind === 'image') { layerImages.set(L.id, await createImageBitmap(blob)); continue; }
+      const input = new Input({ source: new BlobSource(blob), formats: ALL_FORMATS });
+      inputs.push(input);
+      const track = await input.getPrimaryVideoTrack();
+      if (!track || !(await track.canDecode())) continue;
+      const k = Math.min(1, Math.max(size.w, size.h) / Math.max(L.w, L.h));
+      const sink = new CanvasSink(track, { width: Math.round(L.w * k), height: Math.round(L.h * k), fit: 'fill', poolSize: 2 });
+      layerReaders.set(L.id, { reader: new FrameReader(sink), started: false });
+    }
+    const layerFrames = new Map<string, CanvasImageSource>();
+    eng.layerFrames = layerFrames;
+
     const video = new CanvasSource(canvas, { codec: vcodec, bitrate: BITRATE[quality], keyFrameInterval: 2 });
     output.addVideoTrack(video, { frameRate: FPS });
     const audioUrl = snap.audio.kind === 'reference' ? snap.referenceUrl : snap.audio.kind === 'file' ? snap.audio.url : undefined;
@@ -143,10 +161,23 @@ export async function exportFast(
         // corte sem clipe: tela vazia (o desenho mostra o aviso)
         eng.frameOverride = undefined;
       }
+      layerFrames.clear();
+      for (const L of snap.recipe.layers ?? []) {
+        if (t < L.start || t >= L.end) continue;
+        const img = layerImages.get(L.id);
+        if (img) { layerFrames.set(L.id, img); continue; }
+        const lr = layerReaders.get(L.id);
+        if (!lr) continue;
+        const src = Math.max(0, Math.min((L.dur ?? 1e9) - 0.05, L.offset + (t - L.start)));
+        if (!lr.started) { lr.started = true; await lr.reader.start(src); }
+        const f = await lr.reader.at(src);
+        if (f.a) layerFrames.set(L.id, f.a.canvas as CanvasImageSource);
+      }
       eng.draw(t);
       await video.add(t, 1 / FPS);
       if (n % 3 === 0) onProgress((n + 1) / frames * 0.97);
     }
+    for (const lr of layerReaders.values()) await lr.reader.close().catch(() => {});
     if (audio && music) await audio.add(music);
     await output.finalize();
     onProgress(1);
@@ -162,6 +193,7 @@ export async function exportFast(
     eng.frameOverride = undefined;
     eng.destroy();
     for (const r of readers.values()) await r.close().catch(() => {});
+    eng.layerFrames = undefined;
     for (const inp of inputs) (inp as any).dispose?.();
   }
 }

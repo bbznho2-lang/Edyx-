@@ -36,6 +36,8 @@ export function Timeline() {
   const [ovOver, setOvOver] = useState(false);
   const selOv = useStore((s) => s.selectedOverlayId);
   const selTx = useStore((s) => s.selectedTextId);
+  const selLy = useStore((s) => s.selectedLayerId);
+  const layers = useStore((s) => s.recipe.layers ?? []);
   const audio = useStore((s) => s.audio);
   const refUrl = useStore((s) => s.reference?.url);
   const audioUrl = audio.kind === 'reference' ? refUrl : audio.kind === 'file' ? audio.url : undefined;
@@ -293,13 +295,13 @@ export function Timeline() {
   function dragOverlay(e: React.PointerEvent, id: string, mode: 'move' | 'left' | 'right') { dragItem('overlays', e, id, mode); }
   function dragText(e: React.PointerEvent, id: string, mode: 'move' | 'left' | 'right') { dragItem('texts', e, id, mode); }
   /** Move ou estica um bloco (overlay ou texto) na faixa dele. */
-  function dragItem(kind: 'overlays' | 'texts', e: React.PointerEvent, id: string, mode: 'move' | 'left' | 'right') {
+  function dragItem(kind: 'overlays' | 'texts' | 'layers', e: React.PointerEvent, id: string, mode: 'move' | 'left' | 'right') {
     e.stopPropagation();
     e.preventDefault();
     const st = useStore.getState();
-    if (kind === 'overlays') st.selectOverlay(id); else st.selectText(id);
+    if (kind === 'overlays') st.selectOverlay(id); else if (kind === 'layers') st.selectLayer(id); else st.selectText(id);
     const before = st.recipe;
-    const list = (kind === 'overlays' ? before.overlays : before.texts ?? []) as { id: string; start: number; end: number }[];
+    const list = (kind === 'overlays' ? before.overlays : kind === 'layers' ? before.layers ?? [] : before.texts ?? []) as { id: string; start: number; end: number }[];
     const it = list.find((o) => o.id === id)!;
     const x0 = e.clientX;
     const snap = (t: number) => {
@@ -380,6 +382,7 @@ export function Timeline() {
         <div style={{ height: 26 }} />
         <div className="tl-head" style={{ height: "var(--h-video)" }}><IconMedia size={16} /> Vídeo</div>
         <div className="tl-head" style={{ height: "var(--h-fx)" }}><IconFx size={16} /> Efeitos</div>
+        {layers.length > 0 && <div className="tl-head" style={{ height: "var(--h-ly)" }}><IconMedia size={16} /> Sobrepos.</div>}
         <div className="tl-head" style={{ height: "var(--h-ov)" }}><IconOverlay size={16} /> Overlay</div>
         <div className="tl-head" style={{ height: "var(--h-txt)" }}><IconText size={16} /> Texto</div>
         {audioUrl && <div className="tl-head" style={{ height: "var(--h-au)" }}><IconAudio size={16} /> Áudio</div>}
@@ -419,6 +422,12 @@ export function Timeline() {
                     {slow && (s.end - s.start) * pps >= 56 && <span className="tag acc">lento</span>}
                     {s.mismatch && (s.end - s.start) * pps >= 56 && <span className="tag warn" title={`Sem cena parecida: ${s.mismatch}`}>!</span>}
                   </div>
+                  {/* losangos (keyframes da pessoa): tocar leva a agulha até ele */}
+                  {s.kf?.map((k, ki) => (
+                    <button key={ki} className={`kf-dia${selId === s.id ? ' on' : ''}`} style={{ left: Math.max(8, Math.min(Math.max(8, (s.end - s.start) * pps - 11), k.t * pps)) }}
+                      aria-label={`Losango em ${k.t.toFixed(2)} s do corte ${idx + 1}`}
+                      onClick={(e) => { e.stopPropagation(); useStore.getState().select(s.id); seekTo(s.start + k.t); }} />
+                  ))}
                   {(!mobile || selId === s.id) && <span className="handle" onPointerDown={(e) => resize(e, idx)} aria-hidden="true" />}
                 </div>
               );
@@ -448,6 +457,23 @@ export function Timeline() {
               return items;
             })}
           </div>
+
+          {layers.length > 0 && (
+            <div className="track ly-track" onPointerDown={(e) => { if (e.target === e.currentTarget) { useStore.getState().selectLayer(undefined); if (!mobile) scrub(e); } }}>
+              {layers.map((L) => (
+                <div key={L.id} className={`ov-item ly-item${selLy === L.id ? ' sel' : ''}`}
+                  style={{ left: L.start * pps, width: Math.max(10, (L.end - L.start) * pps - 2) }}
+                  onPointerDown={(e) => { if (mobile && selLy !== L.id) return; dragItem('layers', e, L.id, 'move'); }}
+                  onClick={() => { useStore.getState().selectLayer(L.id); if (mobile) seekTo(L.start + 0.01); }}
+                  role="button" tabIndex={0} aria-label={`Sobreposição ${L.name}`}
+                  onKeyDown={(e) => e.key === 'Enter' && useStore.getState().selectLayer(L.id)}>
+                  <span className="ov-edge l" onPointerDown={(e) => { if (mobile && selLy !== L.id) return; dragItem('layers', e, L.id, 'left'); }} />
+                  <span className="ov-name">{L.kind === 'image' ? '🖼 ' : '▶ '}{L.name}</span>
+                  <span className="ov-edge r" onPointerDown={(e) => { if (mobile && selLy !== L.id) return; dragItem('layers', e, L.id, 'right'); }} />
+                </div>
+              ))}
+            </div>
+          )}
 
           <div className={`track ov-track${ovOver ? ' drop-over' : ''}`}
             onPointerDown={(e) => { if (e.target === e.currentTarget) { useStore.getState().selectOverlay(undefined); if (!mobile) scrub(e); } }}

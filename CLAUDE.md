@@ -442,3 +442,18 @@ exatamente na dobra (top: 50%). Componente: src/components/Logo.tsx (`animate` =
   exports. Engine: `soundIsPlain` → <audio>; senão `syncSound` toca o buffer montado (`webAudio.baked`, mudo enquanto
   monta a 1ª vez). Painel Áudio: prontos (Slowed + reverb, Slowed, Sped up, entrada/saída suaves), controles com
   valor, desfazer ao soltar. A forma de onda da timeline mostra início, velocidade, volume e fades.
+- Keyframes do usuário (losango ◆, src/keyframes.ts + src/render/userKeys.ts): `slot.kf: UserKey[]` (t em s do corte,
+  zoom, x/y, giro, opacidade), interpolação suave; engine multiplica/soma por cima do enquadramento. Botão ◇ na
+  barra do player (corte escolhido) põe/tira na agulha; mexer num controle da gaveta "Animar ◆" (KeyPanel) cria o
+  losango ali. Movimentos prontos (zoom in/out, rápido, ir pros lados, girar, aparecer, sumir). Losangos na timeline.
+- Desfazer de controle deslizante: `live(fn)` durante o arraste + `liveEnd()` ao soltar = um passo só (antes o
+  `commit` no fim gravava um passo vazio).
+- Sobreposição (src/layers.ts, `recipe.layers: Layer[]`): vídeo ou foto por cima do edit (ferramenta "Sobreposição"),
+  com início/fim, posição, tamanho, giro, opacidade, mistura (Tela, Multiplicar…), keyframes e "começar o vídeo em".
+  Faixa "Sobrepos." na timeline (arrastar/esticar), caixa no player (arrastar move, bolinha muda tamanho, ✕ apaga),
+  arquivo guardado como `layer:<id>` no projeto; export lê com um FrameReader por vídeo (`eng.layerFrames`).
+- Editor estilo CapCut: topo = ☰, ←, nome, Comparar, IA, Exportar; barra do player = tempo, play no meio, ◇,
+  desfazer/refazer; chips da prévia por cima do vídeo; formato virou ferramenta ("Formato"); barra de ferramentas
+  com "‹ Corte N" pra sair da seleção e rótulos numa linha. Gaveta IA: botão de comparar com a referência e
+  "Pra lapidar" (cortes com !, um toque vai até ele; "Trocar essas cenas com IA"). Comparar mostra os modos
+  (lado a lado / cortina / só referência) por cima do player. Corrigido: lado do Edyx vazio no "lado a lado" no celular.

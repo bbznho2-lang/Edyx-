@@ -32,6 +32,7 @@ type State = {
   exporting: boolean;
   previewOverlay?: { id: string };
   selectedOverlayId?: string;
+  selectedLayerId?: string;
   selectedTextId?: string;
   aiOpen: boolean;
   people: import('./analysis/faces').Person[];
@@ -69,6 +70,7 @@ type State = {
   setPreviewOverlay: (p?: { id: string }) => void;
   selectOverlay: (id?: string) => void;
   selectText: (id?: string) => void;
+  selectLayer: (id?: string) => void;
   updateText: (id: string, patch: Partial<TextItem>) => void;
   setAiOpen: (o: boolean) => void;
   setNotice: (n: string[]) => void;
@@ -157,16 +159,17 @@ export const useStore = create<State>((set, get) => ({
   addScenes: (s) => set({ scenes: [...get().scenes, ...s] }),
   toggleScene: (id) => set({ scenes: get().scenes.map((s) => (s.id === id ? { ...s, enabled: !s.enabled } : s)) }),
   setBrief: (brief) => set({ brief }),
-  reset: () => set({ projectId: undefined, projectName: '', people: [], picking: false, pickSceneId: undefined, clips: [], scenes: [], reference: undefined, selectedSlotId: undefined, selectedOverlayId: undefined, selectedTextId: undefined, time: 0, playing: false, past: [], future: [], audio: { kind: 'none' }, missingVideos: undefined }),
+  reset: () => set({ projectId: undefined, projectName: '', people: [], picking: false, pickSceneId: undefined, clips: [], scenes: [], reference: undefined, selectedSlotId: undefined, selectedOverlayId: undefined, selectedTextId: undefined, selectedLayerId: undefined, time: 0, playing: false, past: [], future: [], audio: { kind: 'none' }, missingVideos: undefined }),
   setAudio: (audio) => set({ audio }),
-  select: (selectedSlotId) => set({ selectedSlotId, selectedOverlayId: selectedSlotId ? undefined : get().selectedOverlayId, selectedTextId: selectedSlotId ? undefined : get().selectedTextId }),
+  select: (selectedSlotId) => set({ selectedSlotId, selectedLayerId: selectedSlotId ? undefined : get().selectedLayerId, selectedOverlayId: selectedSlotId ? undefined : get().selectedOverlayId, selectedTextId: selectedSlotId ? undefined : get().selectedTextId }),
   setLeftTab: (leftTab) => set({ leftTab }),
   setTime: (time) => set({ time }),
   setPlaying: (playing) => set({ playing }),
   setExporting: (exporting) => set({ exporting }),
   setPreviewOverlay: (previewOverlay) => set({ previewOverlay }),
-  selectOverlay: (selectedOverlayId) => set({ selectedOverlayId, selectedSlotId: selectedOverlayId ? undefined : get().selectedSlotId, selectedTextId: selectedOverlayId ? undefined : get().selectedTextId }),
-  selectText: (selectedTextId) => set({ selectedTextId, selectedSlotId: selectedTextId ? undefined : get().selectedSlotId, selectedOverlayId: selectedTextId ? undefined : get().selectedOverlayId }),
+  selectOverlay: (selectedOverlayId) => set({ selectedOverlayId, selectedLayerId: selectedOverlayId ? undefined : get().selectedLayerId, selectedSlotId: selectedOverlayId ? undefined : get().selectedSlotId, selectedTextId: selectedOverlayId ? undefined : get().selectedTextId }),
+  selectLayer: (selectedLayerId) => set({ selectedLayerId, ...(selectedLayerId ? { selectedSlotId: undefined, selectedOverlayId: undefined, selectedTextId: undefined } : {}) }),
+  selectText: (selectedTextId) => set({ selectedTextId, selectedLayerId: selectedTextId ? undefined : get().selectedLayerId, selectedSlotId: selectedTextId ? undefined : get().selectedSlotId, selectedOverlayId: selectedTextId ? undefined : get().selectedOverlayId }),
   // etapa de letra de música (a frase crescendo): texto novo = a frase inteira, e estilo/lugar valem pra todas as etapas
   updateText: (id, patch) => get().commit((r) => {
     let texts = r.texts ?? [];
@@ -192,3 +195,20 @@ export const useStore = create<State>((set, get) => ({
 
 // acesso pra testes automáticos no navegador
 if (typeof window !== 'undefined') (window as any).__edyx = useStore;
+
+/**
+ * Mudança ao vivo (arrastar um controle, um keyframe): atualiza na hora sem encher o histórico e, ao soltar
+ * (`liveEnd`), grava UM passo de desfazer com o edit de antes do arraste.
+ */
+let liveBase: Recipe | null = null;
+export function live(fn: (r: Recipe) => Recipe) {
+  const st = useStore.getState();
+  if (!liveBase) liveBase = st.recipe;
+  useStore.setState({ recipe: fn(st.recipe) });
+}
+export function liveEnd() {
+  const base = liveBase;
+  liveBase = null;
+  const st = useStore.getState();
+  if (base && base !== st.recipe) useStore.setState({ past: [...st.past.slice(-80), base], future: [] });
+}

@@ -10,12 +10,17 @@ import { Inspector, deleteSlot, duplicateSlot, moveSlot, splitAt, type Tab } fro
 import { ExportModal } from './ExportModal';
 import { AiModal } from './Brief';
 import { AudioPanel, EffectsPanel, FiltersPanel, OverlaysPanel, ScenesPanel, TextPanel, TransitionsPanel, addText, deleteText, duplicateText } from './Panels';
-import { IconUndo, IconRedo, IconMagic, IconCopy, IconAudio, IconExport, IconFilter, IconFrame, IconFx, IconMedia, IconOverlay, IconSlow, IconSplit, IconText, IconTransition, IconTrash } from './Icons';
+import { IconMagic, IconCopy, IconAudio, IconExport, IconFilter, IconFrame, IconFx, IconMedia, IconOverlay, IconSlow, IconSplit, IconText, IconTransition, IconTrash, IconKey, IconLayer, IconRatio, IconCompare } from './Icons';
+import { KeyPanel } from './KeyPanel';
+import { LayerPanel } from './LayerPanel';
+import { addLayerFile, deleteLayer, duplicateLayer } from '../layers';
+import { ASPECTS, type Aspect } from '../types';
 import { goHome, Notice } from './Editor';
 import { ThemeToggle } from './StartScreen';
 import { onBack } from '../back';
 import { runFix } from '../fix';
 import { slotAt } from '../render/engine';
+import { seekTo } from '../render/engineRef';
 import { currentTarget, runCommand, suggestions, targetLabel } from '../command';
 import { hasAI, viaClaude } from '../ai';
 import { chatTurn, type ChatMsg } from '../editChat';
@@ -37,14 +42,14 @@ async function centerAll() {
   }
 }
 
-type SheetId = 'ai' | 'scenes' | 'audio' | 'text' | 'overlays' | 'effects' | 'transitions' | 'filters' | 'adjust' | 'speed' | 'overlay-adjust' | 'clip';
+type SheetId = 'ai' | 'scenes' | 'audio' | 'text' | 'overlays' | 'effects' | 'transitions' | 'filters' | 'adjust' | 'speed' | 'overlay-adjust' | 'clip' | 'keys' | 'layer' | 'format';
 
 const SHEETS: Record<SheetId, { title: string; body: () => ReactNode }> = {
   ai: { title: 'IA', body: () => <AiPanel /> },
   scenes: { title: 'Clipes e cenas', body: () => <ScenesPanel /> },
   audio: { title: 'Áudio', body: () => <AudioPanel /> },
   text: { title: 'Texto', body: () => <TextPanel /> },
-  overlays: { title: 'Overlays', body: () => <OverlaysPanel /> },
+  overlays: { title: 'Luz, grão e overlays', body: () => <OverlaysPanel /> },
   effects: { title: 'Efeitos', body: () => <EffectsPanel /> },
   transitions: { title: 'Transições', body: () => <TransitionsPanel /> },
   filters: { title: 'Cor', body: () => <FiltersPanel /> },
@@ -52,6 +57,9 @@ const SHEETS: Record<SheetId, { title: string; body: () => ReactNode }> = {
   speed: { title: 'Velocidade e slowed', body: () => <Inspector initial={'speed' as Tab} /> },
   'overlay-adjust': { title: 'Overlay', body: () => <Inspector /> },
   clip: { title: 'Cena do clipe', body: () => <ClipViewer /> },
+  keys: { title: 'Animar (keyframes ◆)', body: () => <KeyPanel /> },
+  layer: { title: 'Sobreposição', body: () => <LayerPanel /> },
+  format: { title: 'Formato do vídeo', body: () => <FormatPanel /> },
 };
 
 type Tool = { id: string; name: string; Icon: (p: { size?: number }) => JSX.Element; run: () => void; danger?: boolean };
@@ -82,13 +90,14 @@ function useShortcuts() {
       if (el.closest('input, select, textarea, [contenteditable]')) return;
       const st = useStore.getState();
       if (e.code === 'Space') { e.preventDefault(); if (el.closest('button')) el.blur(); st.setPlaying(!st.playing); }
+      else if ((e.key === 'Delete' || e.key === 'Backspace') && st.selectedLayerId) { e.preventDefault(); deleteLayer(st.selectedLayerId); }
       else if ((e.key === 'Delete' || e.key === 'Backspace') && st.selectedTextId) { e.preventDefault(); deleteText(st.selectedTextId); }
       else if ((e.key === 'Delete' || e.key === 'Backspace') && st.selectedOverlayId) { e.preventDefault(); const id = st.selectedOverlayId; st.commit((r) => ({ ...r, overlays: r.overlays.filter((o) => o.id !== id) })); st.selectOverlay(undefined); }
       else if ((e.key === 'Delete' || e.key === 'Backspace') && st.selectedSlotId) { e.preventDefault(); deleteSlot(st.selectedSlotId); }
       else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? st.redo() : st.undo(); }
       else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); st.redo(); }
       else if (e.key.toLowerCase() === 's' && !e.ctrlKey && !e.metaKey) { const s = st.recipe.slots[slotAt(st.recipe, st.time)]; if (s) splitAt(s.id, st.time); }
-      else if (e.key === 'Escape') { st.select(undefined); st.selectOverlay(undefined); st.selectText(undefined); }
+      else if (e.key === 'Escape') { st.select(undefined); st.selectOverlay(undefined); st.selectText(undefined); st.selectLayer(undefined); }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -101,11 +110,12 @@ export function MobileEditor() {
   const selSlot = useStore((s) => s.selectedSlotId);
   const selOv = useStore((s) => s.selectedOverlayId);
   const selTx = useStore((s) => s.selectedTextId);
-  const canUndo = useStore((s) => s.past.length > 0);
-  const canRedo = useStore((s) => s.future.length > 0);
+  const selLy = useStore((s) => s.selectedLayerId);
   const reference = useStore((s) => s.reference);
+  const compare = useStore((s) => s.compare);
   const mobile = useMobile();
   const [sheet, setSheet] = useState<SheetId>();
+  const layerInput = useRef<HTMLInputElement>(null);
   useShortcuts();
   // efeito/transição aplicado: fecha a gaveta pra pessoa ver o corte tocando (no computador a gaveta fica)
   useEffect(() => {
@@ -127,40 +137,48 @@ export function MobileEditor() {
 
   // gaveta de ajuste fecha ao trocar de seleção pra não mostrar ajuste de outro item
   useEffect(() => { if (sheet === 'overlay-adjust' && !selOv) setSheet(undefined); }, [selOv, sheet]);
-  useEffect(() => { if ((sheet === 'adjust' || sheet === 'speed' || sheet === 'clip') && !selSlot) setSheet(undefined); }, [selSlot, sheet]);
+  useEffect(() => { if ((sheet === 'adjust' || sheet === 'speed' || sheet === 'clip' || sheet === 'keys') && !selSlot) setSheet(undefined); }, [selSlot, sheet]);
+  useEffect(() => { if (sheet === 'layer' && !selLy) setSheet(undefined); }, [selLy, sheet]);
 
   const open = (id: SheetId) => () => { useStore.getState().setPlaying(false); setSheet(id); };
   const slotId = () => useStore.getState().selectedSlotId;
   const textId = () => useStore.getState().selectedTextId;
+  const layerId = () => useStore.getState().selectedLayerId;
   const ai: Tool = { id: 'ai', name: 'IA', Icon: IconAI, run: open('ai') };
+  /** escolhe o corte da agulha (o "Editar" do CapCut) */
+  const editHere = () => { const st = useStore.getState(); const s = st.recipe.slots[slotAt(st.recipe, st.time)]; if (s) { st.setPlaying(false); st.select(s.id); } };
 
-  // nada selecionado: o que dá pra pôr no edit
+  // nada selecionado: o que dá pra pôr no edit (ordem do CapCut)
   const main: Tool[] = [
     ai,
-    { id: 'scenes', name: 'Clipes', Icon: IconMedia, run: open('scenes') },
-    { id: 'center', name: 'Centralizar rostos', Icon: IconFrame, run: () => void centerAll() },
+    { id: 'edit', name: 'Editar', Icon: IconSplit, run: editHere },
+    { id: 'audio', name: 'Áudio', Icon: IconAudio, run: open('audio') },
     { id: 'text', name: 'Texto', Icon: IconText, run: () => { if (!useStore.getState().recipe.texts?.length) addText(); setSheet('text'); } },
+    { id: 'layer-add', name: 'Sobreposição', Icon: IconLayer, run: () => layerInput.current?.click() },
     { id: 'effects', name: 'Efeitos', Icon: IconFx, run: open('effects') },
     { id: 'transitions', name: 'Transições', Icon: IconTransition, run: open('transitions') },
-    { id: 'overlays', name: 'Overlays', Icon: IconOverlay, run: open('overlays') },
-    { id: 'audio', name: 'Áudio', Icon: IconAudio, run: open('audio') },
+    { id: 'overlays', name: 'Luz e grão', Icon: IconOverlay, run: open('overlays') },
     { id: 'filters', name: 'Cor', Icon: IconFilter, run: open('filters') },
-    ...(reference ? [{ id: 'review', name: 'Resultado', Icon: IconFrame, run: () => { useStore.getState().setPlaying(false); useStore.getState().setScreen('review'); } }] : []),
+    { id: 'format', name: 'Formato', Icon: IconRatio, run: open('format') },
+    { id: 'center', name: 'Centralizar', Icon: IconFrame, run: () => void centerAll() },
+    { id: 'scenes', name: 'Clipes', Icon: IconMedia, run: open('scenes') },
+    ...(reference ? [{ id: 'review', name: 'Resultado', Icon: IconCompare, run: () => { useStore.getState().setPlaying(false); useStore.getState().setScreen('review'); } }] : []),
   ];
   // corte selecionado
   const cut: Tool[] = [
     ai,
-    { id: 'open', name: 'Abrir clipe', Icon: IconMedia, run: open('clip') },
+    { id: 'split', name: 'Dividir', Icon: IconSplit, run: () => { const st = useStore.getState(); if (st.selectedSlotId) splitAt(st.selectedSlotId, st.time); } },
+    { id: 'speed', name: 'Velocidade', Icon: IconSlow, run: open('speed') },
+    { id: 'keys', name: 'Animar ◆', Icon: IconKey, run: open('keys') },
     { id: 'fix', name: 'Trocar cena', Icon: IconMagic, run: () => { const id = slotId(); if (id) void runFix(id); } },
     { id: 'scene', name: 'Escolher cena', Icon: IconMedia, run: open('scenes') },
-    { id: 'adjust', name: 'Duração e quadro', Icon: IconFrame, run: open('adjust') },
-    { id: 'speed', name: 'Velocidade', Icon: IconSlow, run: open('speed') },
+    { id: 'open', name: 'Abrir clipe', Icon: IconMedia, run: open('clip') },
     { id: 'fx', name: 'Efeito', Icon: IconFx, run: open('effects') },
     { id: 'tr', name: 'Transição', Icon: IconTransition, run: open('transitions') },
-    { id: 'split', name: 'Dividir', Icon: IconSplit, run: () => { const st = useStore.getState(); if (st.selectedSlotId) splitAt(st.selectedSlotId, st.time); } },
+    { id: 'adjust', name: 'Ajustar', Icon: IconFrame, run: open('adjust') },
+    { id: 'dup', name: 'Duplicar', Icon: IconCopy, run: () => { const id = slotId(); if (id) duplicateSlot(id); } },
     { id: 'left', name: 'Mover ←', Icon: IconMedia, run: () => { const id = slotId(); if (id) moveSlot(id, -1); } },
     { id: 'right', name: 'Mover →', Icon: IconMedia, run: () => { const id = slotId(); if (id) moveSlot(id, 1); } },
-    { id: 'dup', name: 'Duplicar', Icon: IconCopy, run: () => { const id = slotId(); if (id) duplicateSlot(id); } },
     { id: 'del', name: 'Apagar', Icon: IconTrash, danger: true, run: () => { const id = slotId(); if (id) deleteSlot(id); } },
   ];
   // texto selecionado
@@ -180,8 +198,14 @@ export function MobileEditor() {
       st.commit((r) => ({ ...r, overlays: r.overlays.filter((o) => o.id !== id) })); st.selectOverlay(undefined);
     } },
   ];
-  const tools = selTx ? txt : selOv ? ov : selSlot ? cut : main;
-  const mode = selTx ? 'Texto' : selOv ? 'Overlay' : selSlot ? `Corte ${useStore.getState().recipe.slots.findIndex((s) => s.id === selSlot) + 1}` : '';
+  const ly: Tool[] = [
+    { id: 'ly-adjust', name: 'Ajustar', Icon: IconLayer, run: open('layer') },
+    { id: 'ly-anim', name: 'Animar ◆', Icon: IconKey, run: open('layer') },
+    { id: 'ly-dup', name: 'Duplicar', Icon: IconCopy, run: () => { const id = layerId(); if (id) duplicateLayer(id); } },
+    { id: 'ly-del', name: 'Apagar', Icon: IconTrash, danger: true, run: () => { const id = layerId(); if (id) deleteLayer(id); } },
+  ];
+  const tools = selLy ? ly : selTx ? txt : selOv ? ov : selSlot ? cut : main;
+  const mode = selLy ? 'Sobreposição' : selTx ? 'Texto' : selOv ? 'Overlay' : selSlot ? `Corte ${useStore.getState().recipe.slots.findIndex((s) => s.id === selSlot) + 1}` : '';
   const side = !mobile && !!sheet;
 
   return (
@@ -191,13 +215,17 @@ export function MobileEditor() {
         <button className="icon-btn" onClick={() => { useStore.getState().setPlaying(false); void goHome(); }}
           aria-label="Voltar aos projetos" title="Voltar aos projetos">←</button>
         <span className="m-name">{projectName || 'Edit'}{!mobile && <span className="hint"> · {acc ? 'salvo na conta' : 'salvo no aparelho'}</span>}</span>
-        <button className="icon-btn" onClick={() => useStore.getState().undo()} disabled={!canUndo} aria-label="Desfazer" title="Desfazer (Ctrl+Z)"><IconUndo size={20} /></button>
-        <button className="icon-btn" onClick={() => useStore.getState().redo()} disabled={!canRedo} aria-label="Refazer" title="Refazer (Ctrl+Shift+Z)"><IconRedo size={20} /></button>
+        {reference && (
+          <button className={`btn small cmp-top${compare !== 'off' ? ' on' : ''}`} aria-pressed={compare !== 'off'}
+            onClick={() => useStore.setState({ compare: compare === 'off' ? 'side' : 'off' })} title="Ver o seu edit junto com a referência">
+            <IconCompare size={16} />{!mobile && ' Comparar'}
+          </button>
+        )}
         {!mobile && <ThemeToggle />}
         <button className={`btn small ai-btn${sheet === 'ai' ? ' on' : ''}`} onClick={() => (sheet === 'ai' ? setSheet(undefined) : open('ai')())} aria-label="IA: pedir uma mudança">
           <IconAI size={16} /> IA
         </button>
-        <button className="btn primary small" onClick={() => { useStore.getState().setPlaying(false); setExporting(true); }}><IconExport size={16} /> Exportar</button>
+        <button className="btn primary small" onClick={() => { useStore.getState().setPlaying(false); setExporting(true); }} aria-label="Exportar"><IconExport size={16} />{!mobile && ' Exportar'}</button>
       </header>
       <div className="m-main">
         <div className="m-work">
@@ -205,9 +233,10 @@ export function MobileEditor() {
             <Notice />
             <Preview />
           </div>
-          <nav className="m-tools" aria-label={mode ? `Ferramentas do ${mode.toLowerCase()}` : 'Ferramentas'}>
+          <Timeline />
+          <nav className="m-tools" aria-label={mode ? `Ferramentas: ${mode.toLowerCase()}` : 'Ferramentas'}>
             {mode && (
-              <button className="m-tool back" onClick={() => { const st = useStore.getState(); st.select(undefined); st.selectOverlay(undefined); st.selectText(undefined); }} aria-label="Fechar ferramentas do item">
+              <button className="m-tool back" onClick={() => { const st = useStore.getState(); st.select(undefined); st.selectOverlay(undefined); st.selectText(undefined); st.selectLayer(undefined); }} aria-label="Voltar às ferramentas do edit">
                 <span className="m-ico">‹</span><span>{mode}</span>
               </button>
             )}
@@ -217,7 +246,6 @@ export function MobileEditor() {
               </button>
             ))}
           </nav>
-          <Timeline />
         </div>
         {sheet && (
           <div className="sheet-back" onClick={() => setSheet(undefined)}>
@@ -232,8 +260,32 @@ export function MobileEditor() {
           </div>
         )}
       </div>
+      <input ref={layerInput} type="file" accept="video/*,image/*" hidden onChange={async (e) => {
+        const f = e.target.files?.[0];
+        e.target.value = '';
+        if (!f) return;
+        try { await addLayerFile(f); setSheet('layer'); }
+        catch (x: any) { useStore.getState().setNotice([x?.message ?? 'Não consegui abrir esse arquivo.']); }
+      }} />
       {exporting && <ExportModal onClose={() => setExporting(false)} />}
       <AiModal />
+    </div>
+  );
+}
+
+/** Formato do quadro (proporção), como o "Formato" do CapCut. */
+function FormatPanel() {
+  const aspect = useStore((s) => s.recipe.aspect);
+  return (
+    <div className="panel-body">
+      <div className="format-grid" role="group" aria-label="Formato do vídeo">
+        {ASPECTS.map((a) => (
+          <button key={a.id} className="format-opt" aria-pressed={aspect === a.id} onClick={() => useStore.getState().commit((r) => ({ ...r, aspect: a.id as Aspect }))}>
+            <b>{a.id === 'ref' ? 'Igual' : a.id}</b><span>{a.name}</span>
+          </button>
+        ))}
+      </div>
+      <p className="hint">"Igual" usa a mesma proporção do edit de referência.</p>
     </div>
   );
 }
@@ -241,6 +293,7 @@ export function MobileEditor() {
 const SHEET_OF: Record<string, SheetId> = {
   ai: 'ai', scenes: 'scenes', scene: 'scenes', text: 'text', 'tx-edit': 'text', effects: 'effects', fx: 'effects', transitions: 'transitions', tr: 'transitions',
   overlays: 'overlays', 'ov-swap': 'overlays', audio: 'audio', filters: 'filters', adjust: 'adjust', speed: 'speed', open: 'clip', 'ov-adjust': 'overlay-adjust',
+  keys: 'keys', 'ly-adjust': 'layer', format: 'format',
 };
 
 /** A conversa do chat continua ao fechar e abrir a gaveta (some ao trocar de projeto). */
@@ -274,8 +327,34 @@ function AiPanel() {
       setLog((l) => [...l.slice(-4), { q, a: `Não deu: ${e?.message ?? e}` }]);
     } finally { setBusy(false); }
   };
+  const compare = useStore((s) => s.compare);
+  const hasRef = useStore((s) => !!s.reference);
+  // cortes que pedem atenção (cena sem par bom na referência) e textos pra conferir: o caminho pra ir lapidando
+  const todo = useStore((s) => s.recipe.slots.map((x, i) => ({ id: x.id, n: i + 1, start: x.start, why: x.mismatch })).filter((x) => x.why));
+  const [fixing, setFixing] = useState('');
+  const fixAll = async () => {
+    for (const x of todo) { setFixing(`Corte ${x.n}…`); try { await runFix(x.id); } catch { /* segue pro próximo */ } }
+    setFixing('');
+  };
   return (
     <div className="ai-panel">
+      {hasRef && (
+        <div className="ai-compare">
+          <button className={`btn small${compare !== 'off' ? ' primary' : ''}`} onClick={() => useStore.setState({ compare: compare === 'off' ? 'side' : 'off' })}>
+            {compare !== 'off' ? 'Comparando com a referência' : '⇆ Ver junto com a referência'}
+          </button>
+          <span className="hint">Toque no play: os dois tocam juntos. Achou diferença? Peça aqui embaixo.</span>
+        </div>
+      )}
+      {todo.length > 0 && (
+        <div className="ai-todo">
+          <span className="lbl">Pra lapidar ({todo.length})</span>
+          <div className="chips">
+            {todo.map((x) => <button key={x.id} className="chip warn" title={x.why} onClick={() => { const st = useStore.getState(); st.select(x.id); seekTo(x.start + 0.01); }}>Corte {x.n} !</button>)}
+          </div>
+          <button className="btn small" disabled={!!fixing} onClick={() => void fixAll()}>{fixing ? `Trocando cena: ${fixing}` : 'Trocar essas cenas com IA'}</button>
+        </div>
+      )}
       <div className="ai-target"><span className="dot on" /> {targetLabel(target)}{target.kind === 'all' && <span className="hint"> · toque num corte ou texto pra mudar só ele</span>}</div>
       <div className="ai-chips">
         {suggestions(target).map((s) => <button key={s} className="chip" disabled={busy} onClick={() => void go(s)}>{s}</button>)}

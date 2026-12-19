@@ -1,10 +1,11 @@
-import { frameSize, type AudioSource, type CamKey, type Clip, type ColorGrade, type EffectId, type Key, type Recipe, type Slot, type TextItem, type TransitionId } from '../types';
+import { frameSize, type Layer, type AudioSource, type CamKey, type Clip, type ColorGrade, type EffectId, type Key, type Recipe, type Slot, type TextItem, type TransitionId } from '../types';
 import { overlayById } from './overlays';
 import { curveAt } from './speed';
 import { holder } from '../analysis/analyze';
 import { playUrl } from '../proxy';
 import { Interp } from './interp';
 import { renderTrack, soundIsPlain, soundOf } from './sound';
+import { keyValues } from './userKeys';
 import { DIR, NEEDS_SNAP, TRANS_DUR, clamp, easeIn, easeInOut, easeOut } from './fx';
 
 
@@ -491,6 +492,10 @@ export class Engine {
       const c = camAt(slot.cam, local);
       dx += c.x * W; dy += c.y * H; scale *= c.z; rot += c.r; tile = true; camZ = c.z;
     }
+    // keyframes da pessoa (losangos): zoom, posição, giro e opacidade andando suave entre os pontos
+    const uk = slot.kf && slot.kf.length ? keyValues(slot.kf, local) : null;
+    if (uk) { scale *= uk.zoom; dx += (uk.x * W) / 2; dy += (uk.y * H) / 2; rot += (uk.rot * Math.PI) / 180; }
+    const ukA = uk ? clamp(uk.opacity, 0, 1) : 1;
     let bright = 1, contrast = 1, sat = 1, zblur = 0;
     let mblur: [number, number] | null = null;
     // borrão de movimento medido na referência (a pessoa passando rápido, toda arrastada)
@@ -640,7 +645,7 @@ export class Engine {
         if (kf) {
           // recorte medido na referência: o centro do recorte no meio do quadro, na altura medida, girado e espelhado
           ctx.save();
-          ctx.globalAlpha = alpha;
+          ctx.globalAlpha = alpha * ukA;
           ctx.translate(W / 2 + dx, H / 2 + dy);
           if (rot) ctx.rotate(rot);
           ctx.scale(scale, scale);
@@ -656,7 +661,7 @@ export class Engine {
           return;
         }
         ctx.save();
-        ctx.globalAlpha = alpha;
+        ctx.globalAlpha = alpha * ukA;
         ctx.translate(W / 2 + dx + panX, H / 2 + dy + panY);
         if (rot || frot) ctx.rotate(rot + frot);
         ctx.scale(scale * flip, scale);
@@ -807,6 +812,8 @@ export class Engine {
       }
     }
 
+    // sobreposições (vídeo/foto da pessoa por cima do edit)
+    if (recipe.layers?.length) this.drawLayers(t, W, H);
     // overlays da faixa (blocos que podem cobrir vários cortes)
     for (const item of recipe.overlays ?? []) {
       if (t < item.start || t >= item.end) continue;
@@ -910,10 +917,88 @@ export class Engine {
     this.stop();
     this.decks.forEach((v) => { v.removeAttribute('src'); v.load(); v.remove(); });
     this.decks = [];
+    this.layerVids.forEach((v) => { v.removeAttribute('src'); v.load(); v.remove(); });
+    this.layerVids.clear();
+  }
+
+  /* ---------- sobreposições (vídeo/foto por cima) ---------- */
+  /** export quadro a quadro: o quadro de cada sobreposição de vídeo vem pronto (id → imagem) */
+  layerFrames?: Map<string, CanvasImageSource>;
+  private layerVids = new Map<string, HTMLVideoElement>();
+  private layerImgs = new Map<string, HTMLImageElement>();
+  private layerSource(L: Layer, t: number): CanvasImageSource | null {
+    if (this.layerFrames) return this.layerFrames.get(L.id) ?? null;
+    if (L.kind === 'image') {
+      let img = this.layerImgs.get(L.url);
+      if (!img) {
+        img = new Image();
+        img.onload = () => { if (!this.playing) this.drawStill(this.lastT); };
+        img.src = L.url;
+        this.layerImgs.set(L.url, img);
+      }
+      return img.complete && img.naturalWidth ? img : null;
+    }
+    let v = this.layerVids.get(L.id);
+    if (!v || v.dataset.url !== L.url) {
+      v?.remove();
+      v = document.createElement('video');
+      v.muted = true; v.playsInline = true; v.preload = 'auto';
+      v.setAttribute('playsinline', ''); v.setAttribute('muted', '');
+      v.style.cssText = 'width:2px;height:2px';
+      v.dataset.url = L.url;
+      v.src = L.url;
+      holder().appendChild(v);
+      const redraw = () => { if (!this.playing) this.drawStill(this.lastT); };
+      v.addEventListener('loadeddata', redraw);
+      v.addEventListener('seeked', redraw);
+      this.layerVids.set(L.id, v);
+    }
+    const target = clamp(L.offset + (t - L.start), 0, Math.max(0, (L.dur ?? 1e9) - 0.05));
+    if (this.playing) {
+      if (v.paused) v.play().catch(() => {});
+      if (Math.abs(v.currentTime - target) > 0.25 && !v.seeking) v.currentTime = target;
+    } else {
+      if (!v.paused) v.pause();
+      if (Math.abs(v.currentTime - target) > 0.03 && !v.seeking) v.currentTime = target;
+    }
+    return v.readyState >= 2 ? v : null;
+  }
+  private drawLayers(t: number, W: number, H: number) {
+    const { ctx } = this;
+    const layers = this.get().recipe.layers ?? [];
+    for (const [id, v] of this.layerVids) if (!layers.some((L) => L.id === id)) { v.remove(); this.layerVids.delete(id); }
+    for (const L of layers) {
+      if (t < L.start || t >= L.end) { const v = this.layerVids.get(L.id); if (v && !v.paused) v.pause(); continue; }
+      const src = this.layerSource(L, t);
+      if (!src) continue;
+      const b = layerBox(L, t - L.start, W, H);
+      ctx.save();
+      ctx.filter = 'none';
+      ctx.globalAlpha = b.opacity;
+      ctx.globalCompositeOperation = L.blend && L.blend !== 'normal' ? L.blend : 'source-over';
+      ctx.translate(b.cx * W, b.cy * H);
+      if (b.rot) ctx.rotate((b.rot * Math.PI) / 180);
+      ctx.drawImage(src, (-b.w * W) / 2, (-b.h * H) / 2, b.w * W, b.h * H);
+      ctx.restore();
+    }
   }
 }
 
 /** Desenha um texto com o estilo dele (fonte, contorno, sombra, caixa, giro) e a animação de entrada. */
+/** Caixa da sobreposição no quadro (frações de W/H): centro, tamanho, giro e opacidade, com os losangos dela. */
+export function layerBox(L: Layer, local: number, W: number, H: number) {
+  const k = L.kf?.length ? keyValues(L.kf, local) : null;
+  const fit = Math.min(W / L.w, H / L.h) * L.scale * (k?.zoom ?? 1);
+  return {
+    cx: 0.5 + ((L.x + (k?.x ?? 0)) / 2),
+    cy: 0.5 + ((L.y + (k?.y ?? 0)) / 2),
+    w: (L.w * fit) / W,
+    h: (L.h * fit) / H,
+    rot: L.rot + (k?.rot ?? 0),
+    opacity: clamp(L.opacity * (k?.opacity ?? 1), 0, 1),
+  };
+}
+
 /** Keyframe no tempo local do corte (interpolado entre os dois vizinhos). */
 export function keyAt(keys: Key[], local: number): Key {
   let i = 0;

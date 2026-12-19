@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMobile } from './MobileEditor';
 import { totalDuration, useStore } from '../store';
-import { Engine, slotAt, textBox } from '../render/engine';
+import { Engine, layerBox, slotAt, textBox } from '../render/engine';
+import { deleteLayer, endLayerEdit, setLayer } from '../layers';
 import { deleteText } from './Panels';
 import { engineRef, fmt, seekTo } from '../render/engineRef';
 import { frameSize, ASPECTS, type Aspect } from '../types';
-import { IconPause, IconPlay } from './Icons';
+import { IconPause, IconPlay, IconRedo, IconUndo } from './Icons';
+import { keyIndexAt, localOf, toggleKey } from '../keyframes';
 import { makeProxies, onProxy } from '../proxy';
 import { contentRect, holdSmooth, scheduleSmooth, smoothReady, SmoothPlayer, useSmoothState } from '../render/smoothPreview';
 import { lyricPhrase } from '../lyrics';
@@ -21,6 +23,8 @@ export function Preview() {
   const dur = totalDuration(recipe);
   const compare = useStore((s) => s.compare);
   const refUrl = useStore((s) => s.reference?.url);
+  const canUndo = useStore((s) => s.past.length > 0);
+  const canRedo = useStore((s) => s.future.length > 0);
   const size = frameSize(recipe.aspect, 540);
   const smooth = useRef<SmoothPlayer | null>(null);
   const smoothState = useSmoothState();
@@ -73,6 +77,7 @@ export function Preview() {
     const st = useStore.getState();
     // texto selecionado: tocar fora dele só tira a seleção (não mexe no enquadramento sem querer)
     if (st.selectedTextId) { st.selectText(undefined); return; }
+    if (st.selectedLayerId) { st.selectLayer(undefined); return; }
     const slot = st.recipe.slots[slotAt(st.recipe, st.time)];
     if (!slot?.clipId) return;
     if (st.playing) st.setPlaying(false);
@@ -107,6 +112,7 @@ export function Preview() {
         {cmp === 'side' && (
           <figure key="ref" className="cmp-box"><figcaption>Referência</figcaption><RefVideo url={refUrl!} /></figure>
         )}
+        {cmp === 'off' && <LayerBoxes canvas={canvas} />}
         {cmp === 'off' && <TextLayer canvas={canvas} />}
         <figure key="out" className="cmp-box out">
           {cmp === 'side' && <figcaption>Edyx</figcaption>}
@@ -118,31 +124,30 @@ export function Preview() {
           </div>
         </figure>
       </div>
-      <div className="player-bar">
-        <TimeLabel dur={dur} />
+      {/* chips de andamento e modos de comparação ficam POR CIMA do vídeo (a barra fica limpa como no CapCut) */}
+      <div className="stage-chips">
         {proxyP >= 0 && <span className="smooth-chip" title="Fazendo uma cópia leve do vídeo pra pular entre os cortes sem travar (o export usa o original)">cópia leve {Math.round(proxyP * 100)}%</span>}
         {typeof smoothState === 'number' && <span className="smooth-chip" title="Renderizando o edit quadro a quadro pra tocar liso">prévia lisa {Math.round(smoothState * 100)}%</span>}
         {smoothState === 'ok' && <span className="smooth-chip ok" title="O player toca o edit renderizado, igual ao vídeo exportado">liso</span>}
-        <div className="row" style={{ gap: 6 }}>
-          <button className="icon-btn" onClick={() => seekTo(0)} aria-label="Voltar ao início" title="Voltar ao início">⏮</button>
-          <button className="play" onClick={() => useStore.getState().setPlaying(!playing)} aria-label={playing ? 'Pausar' : 'Reproduzir'}>
-            {playing ? <IconPause /> : <IconPlay />}
-          </button>
+      </div>
+      {cmp !== 'off' && (
+        <div className="cmp-modes" role="group" aria-label="Jeito de comparar">
+          {([['side', 'Lado a lado'], ['wipe', 'Cortina'], ['ref', 'Só referência']] as const).map(([id, name]) => (
+            <button key={id} className="chip" aria-pressed={cmp === id} onClick={() => useStore.setState({ compare: id })}>{name}</button>
+          ))}
+          <button className="chip" onClick={() => useStore.setState({ compare: 'off' })} aria-label="Parar de comparar">✕</button>
         </div>
+      )}
+      <div className="player-bar">
+        <TimeLabel dur={dur} />
+        <button className="play" onClick={() => useStore.getState().setPlaying(!playing)} aria-label={playing ? 'Pausar' : 'Reproduzir'}>
+          {playing ? <IconPause /> : <IconPlay />}
+        </button>
         <div className="pb-right">
-        {refUrl && (
-          <button className={`btn small cmp-btn${compare !== 'off' ? ' on' : ''}`} onClick={() => useStore.setState({ compare: compare === 'off' ? 'side' : compare === 'side' ? 'wipe' : compare === 'wipe' ? 'ref' : 'off' })}
-            title="Comparar com a referência (toque pra trocar: lado a lado, cortina, desligado)">
-            {compare === 'off' ? 'Comparar' : compare === 'side' ? 'Lado a lado' : compare === 'wipe' ? 'Cortina' : 'Só referência'}
-          </button>
-        )}
-        <label className="ratio">
-          <span className="hint">Proporção</span>
-          <select value={recipe.aspect} aria-label="Proporção do quadro"
-            onChange={(e) => useStore.getState().commit((r) => ({ ...r, aspect: e.target.value as Aspect }))}>
-            {ASPECTS.map((a) => <option key={a.id} value={a.id}>{a.id === 'ref' ? (mobile ? 'Igual' : a.name) : mobile ? a.id : `${a.id} ${a.name}`}</option>)}
-          </select>
-        </label>
+          <KeyButton />
+          {!mobile && <button className="icon-btn" onClick={() => seekTo(0)} aria-label="Voltar ao início" title="Voltar ao início">⏮</button>}
+          <button className="icon-btn" onClick={() => useStore.getState().undo()} disabled={!canUndo} aria-label="Desfazer" title="Desfazer (Ctrl+Z)"><IconUndo size={20} /></button>
+          <button className="icon-btn" onClick={() => useStore.getState().redo()} disabled={!canRedo} aria-label="Refazer" title="Refazer (Ctrl+Shift+Z)"><IconRedo size={20} /></button>
         </div>
       </div>
     </section>
@@ -335,5 +340,87 @@ function InlineText({ id, sizePx, onDone }: { id: string; sizePx: number; onDone
       onPointerDown={(e) => e.stopPropagation()}
       onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); save(); } if (e.key === 'Escape') onDone(); }}
       style={{ fontSize: Math.max(16, sizePx), fontFamily: `"${item.style.font}", Sora, sans-serif`, fontWeight: item.style.weight, color: item.style.color, textAlign: item.style.align }} />
+  );
+}
+
+/**
+ * Sobreposições no vídeo parado: cada uma vira uma caixa. Tocar escolhe; arrastar move; a bolinha do canto muda o
+ * tamanho; ✕ apaga. Um passo de desfazer por arraste.
+ */
+function LayerBoxes({ canvas }: { canvas: React.RefObject<HTMLCanvasElement> }) {
+  const layers = useStore((s) => s.recipe.layers ?? []);
+  const time = useStore((s) => (s.playing ? -1 : s.time));
+  const playing = useStore((s) => s.playing);
+  const sel = useStore((s) => s.selectedLayerId);
+  const [rect, setRect] = useState<{ l: number; t: number; w: number; h: number } | null>(null);
+  useEffect(() => {
+    const c = canvas.current;
+    const host = c?.closest('.stage') as HTMLElement | null;
+    if (!c || !host) return;
+    const upd = () => { const a = contentRect(c), b = host.getBoundingClientRect(); setRect({ l: a.left - b.left, t: a.top - b.top, w: a.width, h: a.height }); };
+    upd();
+    const ro = new ResizeObserver(upd);
+    ro.observe(c); ro.observe(host);
+    return () => ro.disconnect();
+  }, [canvas]);
+  if (!rect || !canvas.current || playing) return null;
+  const W = canvas.current.width, H = canvas.current.height;
+  const shown = layers.filter((L) => time >= L.start && time < L.end);
+  if (!shown.length) return null;
+
+  function drag(e: React.PointerEvent, id: string, mode: 'move' | 'size') {
+    e.stopPropagation(); e.preventDefault();
+    useStore.getState().selectLayer(id);
+    const L0 = useStore.getState().recipe.layers?.find((x) => x.id === id);
+    if (!L0 || !rect) return;
+    const x0 = e.clientX, y0 = e.clientY;
+    const host = (e.currentTarget as HTMLElement).closest('.ly-layer')!.getBoundingClientRect();
+    const b = layerBox(L0, time - L0.start, W, H);
+    const cx = host.left + b.cx * host.width, cy = host.top + b.cy * host.height;
+    const d0 = Math.max(8, Math.hypot(x0 - cx, y0 - cy));
+    const move = (ev: PointerEvent) => {
+      if (mode === 'move') setLayer(id, { x: L0.x + ((ev.clientX - x0) / rect.w) * 2, y: L0.y + ((ev.clientY - y0) / rect.h) * 2 });
+      else setLayer(id, { scale: Math.max(0.05, Math.min(4, L0.scale * (Math.hypot(ev.clientX - cx, ev.clientY - cy) / d0))) });
+    };
+    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); endLayerEdit(); };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  }
+
+  return (
+    <div className="tx-layer ly-layer" style={{ left: rect.l, top: rect.t, width: rect.w, height: rect.h }}>
+      {shown.map((L) => {
+        const b = layerBox(L, time - L.start, W, H);
+        const on = sel === L.id;
+        return (
+          <div key={L.id} className={`tx-box ly-box${on ? ' on' : ''}`} onPointerDown={(e) => drag(e, L.id, 'move')}
+            role="button" tabIndex={0} aria-label={`Sobreposição ${L.name}. Arraste pra mover.`}
+            style={{ left: `${(b.cx - b.w / 2) * 100}%`, top: `${(b.cy - b.h / 2) * 100}%`, width: `${b.w * 100}%`, height: `${b.h * 100}%`, transform: b.rot ? `rotate(${b.rot}deg)` : undefined }}>
+            {on && (
+              <>
+                <button className="tx-act del" aria-label="Apagar sobreposição" onPointerDown={(e) => e.stopPropagation()} onClick={() => deleteLayer(L.id)}>✕</button>
+                <span className="tx-size" aria-label="Arraste pra mudar o tamanho" onPointerDown={(e) => drag(e, L.id, 'size')} />
+              </>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Botão ◇ do CapCut: com um corte escolhido, põe (◆) ou tira o losango na agulha. */
+function KeyButton() {
+  const slot = useStore((s) => s.recipe.slots.find((x) => x.id === s.selectedSlotId));
+  const time = useStore((s) => (s.playing ? -1 : s.time));
+  if (!slot || time < 0) return null;
+  const inside = time >= slot.start - 0.001 && time <= slot.end + 0.001;
+  const here = inside && keyIndexAt(slot, localOf(slot, time)) >= 0;
+  return (
+    <button className={`icon-btn key-btn${here ? ' on' : ''}`} disabled={!inside} onClick={() => toggleKey(slot.id)}
+      aria-label={here ? 'Tirar o losango (keyframe) da agulha' : 'Pôr um losango (keyframe) na agulha'} aria-pressed={here}
+      title="Keyframe: marca como a imagem está aqui (zoom, posição, giro, opacidade)">
+      <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l9 9-9 9-9-9z" fill={here ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2" strokeLinejoin="round" /><path d={here ? 'M8 12h8' : 'M12 8v8M8 12h8'} stroke={here ? 'var(--bg)' : 'currentColor'} strokeWidth="2" strokeLinecap="round" /></svg>
+    </button>
   );
 }

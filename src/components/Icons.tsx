@@ -26,3 +26,7 @@ export const IconFrame = (p: P) => <S {...p}><path d="M4 8V5a1 1 0 0 1 1-1h3M16 
 export const IconTransition = (p: P) => <S {...p}><rect x="3" y="6" width="8" height="12" rx="2" /><rect x="13" y="6" width="8" height="12" rx="2" /><path d="M10 12h4" /></S>;
 export const IconFilter = (p: P) => <S {...p}><circle cx="9" cy="10" r="5" /><circle cx="15" cy="10" r="5" /><circle cx="12" cy="15" r="5" /></S>;
 export const IconCopy = (p: P) => <S {...p}><rect x="8" y="8" width="12" height="12" rx="2.5" /><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" /></S>;
+export const IconKey = (p: P) => <S {...p}><path d="M12 3l9 9-9 9-9-9z" /></S>;
+export const IconLayer = (p: P) => <S {...p}><rect x="3" y="4" width="18" height="16" rx="3" /><rect x="11" y="11" width="8" height="7" rx="1.5" /></S>;
+export const IconRatio = (p: P) => <S {...p}><rect x="4" y="3" width="16" height="18" rx="2.5" /><path d="M8 8h4M8 8v4M16 16h-4M16 16v-4" /></S>;
+export const IconCompare = (p: P) => <S {...p}><rect x="3" y="5" width="18" height="14" rx="2.5" /><path d="M12 3v18" /></S>;
