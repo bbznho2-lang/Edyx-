@@ -62,11 +62,8 @@ export async function readTransitions(ref: Blob, recipe: Recipe, fps: number, ai
     } else if (confirmed) {
       s.transitionOut = confirmed.id; s.trDur = dur; s.trReview = undefined;
       report.byAI++;
-    } else if (flash(s.transitionOut)) {
-      // o flash foi medido no brilho dos quadros (reference.ts): fica, com a duração do trecho
-      s.trDur = dur; s.trReview = undefined;
-      report.measured++;
     } else {
+      // nem o flash lido no brilho vale sem a comparação confirmar (escuro borrado/glitch virava "flash preto")
       s.transitionOut = 'cut';
       s.trReview = { frames: m.ref, guess: ais[0] ?? best?.id, score: best?.score ?? 0 };
       report.review++;

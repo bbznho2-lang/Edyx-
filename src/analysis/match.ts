@@ -133,12 +133,11 @@ export function shotDistance(r: ShotFeatures, s: ShotFeatures) {
   if (r.faceOk && s.faceOk) {
     // tipo de plano pesa mais: close com close, plano aberto com plano aberto
     const fr = r.face, fs = s.face;
-    if ((fr > 0) !== (fs > 0)) {
-      d += 1.2;
-      // corte da referência sem rosto achado (de lado, borrado, olhando pra baixo) num edit de closes: quase sempre
-      // é close também. Entre as cenas com rosto, a mais fechada ganha (antes todas empatavam e vinha plano aberto)
-      if (fr === 0 && fs > 0 && refTypicalFace > 0.3) d += Math.max(0, refTypicalFace - fs) * 2.5;
-    }
+    // edit de closes (mediana dos rostos > 0,3): corte da referência sem rosto achado (de lado, borrado) quase sempre é
+    // close também; cena sem ninguém (mão, chão, paisagem) não é cena boa ali. Entre as com rosto, a mais fechada ganha.
+    const closeEdit = refTypicalFace > 0.3;
+    if (closeEdit && fr === 0) d += fs > 0 ? Math.max(0, refTypicalFace - fs) * 2.5 : 1.8;
+    else if ((fr > 0) !== (fs > 0)) d += closeEdit ? 1.8 : 1.2;
     else d += Math.abs(Math.log((fr + 0.04) / (fs + 0.04))) * 1.1;
     // cena BOA, não cena igual à da referência: rosto perto do meio do quadro e boca fechada (falando fica feio no edit)
     if (fs > 0 && (s.fx ?? -1) >= 0) d += Math.abs(s.fx! - 0.5) * 1.2 + Math.abs((s.fy ?? 0.45) - 0.45) * 0.5;

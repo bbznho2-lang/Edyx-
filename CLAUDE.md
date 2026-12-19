@@ -521,3 +521,7 @@ exatamente na dobra (top: 50%). Componente: src/components/Logo.tsx (`animate` =
   (nenhuma da biblioteca) → Pra conferir.
 - Edit3K (github.com/GX77/Edit3K): código MIT; o dataset (huggingface Gstar666/Edit3K) NÃO tem licença declarada
   e é feito com material de terceiros: não usar pra treinar sem confirmar com os autores.
+- Flash preto/branco lido no brilho (reference.ts) só fica se a comparação com a biblioteca (`matchTransition`)
+  confirmar; senão vai pra "Pra conferir" (escuro borrado e glitch viravam "flash preto" em 11 de 19 passagens).
+- Edit de closes (`refTypicalFace` > 0,3): cena sem rosto (mão, chão) custa 1,8 em qualquer corte. Teste ref2 +
+  honey2: 5 cortes sem rosto → 0.
