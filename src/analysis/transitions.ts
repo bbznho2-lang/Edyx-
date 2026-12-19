@@ -58,9 +58,11 @@ export async function readTransitions(ref: Blob, recipe: Recipe, fps: number, ai
       // medição manda; se a IA disse uma quase tão boa quanto, fica a dela (desempata o que a medida não separa)
       const pick = confirmed && confirmed.score >= best.score - 0.03 ? confirmed : best;
       s.transitionOut = pick.id; s.trDur = dur; s.trReview = undefined;
+      s.trSeq = pick.id === 'glitch_color' ? m.seq : undefined; // glitch colorido: cores medidas quadro a quadro
       report.measured++;
     } else if (confirmed) {
       s.transitionOut = confirmed.id; s.trDur = dur; s.trReview = undefined;
+      s.trSeq = confirmed.id === 'glitch_color' ? m.seq : undefined;
       report.byAI++;
     } else {
       // nem o flash lido no brilho vale sem a comparação confirmar (escuro borrado/glitch virava "flash preto")

@@ -8,7 +8,12 @@ export type TransitionId =
   | 'cut' | 'flash_white' | 'flash_black' | 'double_flash' | 'exposure'
   | 'whip_left' | 'whip_right' | 'whip_up' | 'whip_down'
   | 'push_left' | 'push_right' | 'push_up' | 'push_down'
-  | 'zoom_thru' | 'zoom_back' | 'spin' | 'shake' | 'blur' | 'glitch' | 'dissolve';
+  | 'zoom_thru' | 'zoom_back' | 'spin' | 'shake' | 'blur' | 'glitch' | 'glitch_color' | 'rgb_blur' | 'dissolve';
+
+/** Um quadro do glitch colorido: faixa de cima até y (0–1) e a de baixo; ganho por canal [r,g,b] de cada faixa
+ * (null = imagem limpa), se a faixa usa a imagem do corte anterior (snap) e o deslocamento (fração da largura). */
+export type GlitchBand = { g: [number, number, number] | null; snap?: boolean; dx?: number };
+export type GlitchFrame = { k: number; y: number; top: GlitchBand; bot: GlitchBand };
 
 export type ColorGrade = 'none' | 'teal_orange' | 'bw' | 'vintage' | 'high_contrast';
 
@@ -84,6 +89,8 @@ export type Slot = {
   mismatch?: string;
   /** transição da referência que nenhuma da biblioteca explicou (comparação quadro a quadro): fica corte seco e
    *  vai pra "Pra conferir" com os quadros da referência; `guess` = a mais perto (ou a que a IA disse) */
+  /** glitch colorido medido na referência, quadro a quadro (k = quadro em relação ao corte; k < 0 antes) */
+  trSeq?: GlitchFrame[];
   trReview?: { frames: string[]; guess?: string; score: number };
   /** cor do corte ajustada pra ficar igual ao plano da referência */
   look?: Look;

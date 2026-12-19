@@ -555,6 +555,7 @@ export class Engine {
       if (outT === 'zoom_back') { scale *= 1 - 0.3 * e; zblur = Math.max(zblur, outP * 0.6); tile = true; }
       if (outT === 'spin') { rot += e * 0.5; scale *= 1 + 0.15 * outP; zblur = Math.max(zblur, outP * 0.5); tile = true; }
       if (outT === 'blur') blur = Math.max(blur, 16 * outP);
+      if (outT === 'rgb_blur') { mblur = [0.5 * outP, 0]; blur = Math.max(blur, 6 * outP); }
       if (outT === 'exposure') bright *= 1 + 2.2 * outP * outP;
       if (outT === 'shake') { dx += Math.sin(t * 67) * 6 * k * outP; dy += Math.cos(t * 53) * 6 * k * outP; }
     }
@@ -567,6 +568,7 @@ export class Engine {
       if (inT === 'zoom_back') { scale *= 1 - 0.3 * r; zblur = Math.max(zblur, (1 - inP) * 0.6); tile = true; }
       if (inT === 'spin') { rot -= r * 0.5; scale *= 1 + 0.15 * (1 - inP); zblur = Math.max(zblur, (1 - inP) * 0.5); tile = true; }
       if (inT === 'blur') blur = Math.max(blur, 16 * (1 - inP));
+      if (inT === 'rgb_blur') { mblur = [0.5 * (1 - inP), 0]; blur = Math.max(blur, 6 * (1 - inP)); }
       if (inT === 'exposure') bright *= 1 + 2.2 * (1 - inP) * (1 - inP);
       if (inT === 'shake') {
         const a = 18 * k * (1 - inP) * (1 - inP);
@@ -775,11 +777,13 @@ export class Engine {
     // RGB split medido em fração da largura da referência → pixels da saída (mesma altura de imagem)
     const rgbKey = kf?.rgb && Math.abs(kf.rgb) > 0.0015 ? -(kf.rgb * (recipe.refAr ?? W / H) * H) / 2 : 0;
     const rgbI = fxI('rgb_split');
-    if (rgbI || glitchNow || rgbKey) {
+    // RGB borrado (transição): canais se afastam e a imagem escurece até o corte, e volta depois
+    const rb = outT === 'rgb_blur' && outP >= 0 ? outP : inT === 'rgb_blur' && inP >= 0 ? 1 - inP : 0;
+    if (rgbI || glitchNow || rgbKey || rb) {
       this.tmp.width = W; this.tmp.height = H;
       const tctx = this.tmp.getContext('2d')!;
       tctx.drawImage(this.canvas, 0, 0);
-      const off = rgbKey && !rgbI && !glitchNow ? rgbKey
+      const off = rb ? rb * 0.05 * W : rgbKey && !rgbI && !glitchNow ? rgbKey
         : (rgbI && !glitchNow ? 3.5 : 6) * (rgbI || fxI('glitch') || 1) * k * (glitchNow ? 1 + Math.sin(t * 70) : 1);
       // aberração cromática de verdade: separa os canais vermelho, verde e azul e desloca vermelho e azul
       const chan = (i: number, color: string) => {
@@ -812,6 +816,16 @@ export class Engine {
       }
     }
 
+    if (rb) { ctx.save(); ctx.globalAlpha = 0.55 * rb * rb; ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H); ctx.restore(); }
+    // glitch colorido (transição): o quadro em 2 faixas, cada uma pintada de uma cor viva (magenta, ciano, amarelo…),
+    // às vezes deslocada ou com a imagem do corte anterior; muda a cada quadro
+    const gc = outT === 'glitch_color' && outP >= 0 ? 0 : inT === 'glitch_color' && inP >= 0 ? 1 : -1;
+    if (gc >= 0) {
+      const seq = gc === 1 ? prev?.trSeq : slot.trSeq, cutT = gc === 1 ? slot.start : slot.end;
+      if (seq?.length) this.measuredGlitch(seq, Math.floor((t - cutT) * (recipe.fps || 30) + 1e-6), gc === 1 && this.snapKey === prev?.id, W, H);
+      else this.colorGlitch(t, gc === 1 && this.snapKey === prev?.id, W, H);
+    }
+
     // sobreposições (vídeo/foto da pessoa por cima do edit)
     if (recipe.layers?.length) this.drawLayers(t, W, H);
     // overlays da faixa (blocos que podem cobrir vários cortes)
@@ -839,6 +853,61 @@ export class Engine {
     if (inP >= 0) { const f0 = flash; flash = 0; flashOf(inT, inP, true); flash = Math.max(f0, flash * (prev?.trStrength ?? 1)); }
     if (flash > 0) { ctx.globalAlpha = clamp(flash, 0, 1); ctx.fillStyle = flashColor; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; }
     ctx.restore();
+  }
+
+  /** Glitch colorido medido na referência: em cada quadro, as 2 faixas com o ganho de cor medido em cada canal. */
+  private measuredGlitch(seq: import('../types').GlitchFrame[], k: number, snapOk: boolean, W: number, H: number) {
+    const fr = seq.find((x) => x.k === k);
+    if (!fr) return;
+    this.tmp.width = W; this.tmp.height = H;
+    this.tmp.getContext('2d')!.drawImage(this.canvas, 0, 0);
+    const ctx = this.ctx;
+    const split = Math.round(H * fr.y);
+    for (const [y, h, b] of [[0, split, fr.top], [split, H - split, fr.bot]] as const) {
+      if (h <= 0) continue;
+      const src = b.snap && snapOk ? this.snap : this.tmp;
+      const dx = Math.round((b.dx ?? 0) * W);
+      ctx.save();
+      ctx.beginPath(); ctx.rect(0, y, W, h); ctx.clip();
+      const m = b.g ? Math.max(1, ...b.g) : 1;
+      if (m > 1.01) ctx.filter = `brightness(${m.toFixed(3)})`;
+      ctx.drawImage(src, dx, 0, W, H);
+      if (dx) ctx.drawImage(src, dx - Math.sign(dx) * W, 0, W, H);
+      ctx.filter = 'none';
+      if (b.g) {
+        const c = b.g.map((v) => Math.round(Math.max(0, Math.min(1, v / m)) * 255));
+        ctx.globalCompositeOperation = 'multiply'; ctx.fillStyle = `rgb(${c[0]},${c[1]},${c[2]})`; ctx.fillRect(0, y, W, h);
+      }
+      ctx.restore();
+    }
+  }
+
+  /** Glitch colorido: faixas horizontais com cor de canal (como o "color glitch" dos edits). */
+  private colorGlitch(t: number, withSnap: boolean, W: number, H: number) {
+    const n = Math.floor(t * 30 + 1e-6);
+    let seed = (n * 7919 + 104729) % 233280;
+    const r = () => ((seed = (seed * 9301 + 49297) % 233280) / 233280);
+    if (r() < 0.15) return; // quadro limpo no meio (o glitch pisca)
+    const COLORS = ['#ff00ff', '#00ffff', '#ffff00', '#ff2020', '#8000ff', '#2060ff'];
+    this.tmp.width = W; this.tmp.height = H;
+    this.tmp.getContext('2d')!.drawImage(this.canvas, 0, 0);
+    const ctx = this.ctx;
+    const split = Math.round(H * (0.4 + r() * 0.22));
+    const bands: [number, number][] = [[0, split], [split, H - split]];
+    for (const [y, h] of bands) {
+      const src = withSnap && r() < 0.45 ? this.snap : this.tmp;
+      const dx = r() < 0.4 ? Math.round((r() - 0.5) * 0.08 * W) : 0;
+      const color = r() < 0.2 ? null : COLORS[Math.floor(r() * COLORS.length)];
+      ctx.save();
+      ctx.beginPath(); ctx.rect(0, y, W, h); ctx.clip();
+      ctx.drawImage(src, dx, 0, W, H);
+      if (dx) ctx.drawImage(src, dx - Math.sign(dx) * W, 0, W, H);
+      if (color) {
+        ctx.globalCompositeOperation = 'multiply'; ctx.fillStyle = color; ctx.fillRect(0, y, W, h);
+        ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.22; ctx.fillRect(0, y, W, h);
+      }
+      ctx.restore();
+    }
   }
 
   /** Desfoque de movimento numa direção (whip): cópias do quadro arrastadas e transparentes. */

@@ -55,6 +55,8 @@ export const TRANSITIONS: { id: TransitionId; name: string; group: TrGroup }[] =
   { id: 'spin', name: 'Giro', group: 'Zoom e giro' },
   { id: 'shake', name: 'Impacto', group: 'Outras' },
   { id: 'glitch', name: 'Glitch', group: 'Outras' },
+  { id: 'glitch_color', name: 'Glitch colorido', group: 'Outras' },
+  { id: 'rgb_blur', name: 'RGB borrado', group: 'Outras' },
   { id: 'blur', name: 'Desfoque', group: 'Outras' },
 ];
 
@@ -78,12 +80,14 @@ export const TRANS_DUR: Record<TransitionId, { out: number; in: number }> = {
   spin: { out: 0.12, in: 0.18 },
   shake: { out: 0.04, in: 0.28 },
   glitch: { out: 0.1, in: 0.12 },
+  glitch_color: { out: 0.1, in: 0.1 },
+  rgb_blur: { out: 0.16, in: 0.12 },
   blur: { out: 0.12, in: 0.14 },
   dissolve: { out: 0, in: 0.3 },
 };
 
 /** Transições que mostram as duas imagens ao mesmo tempo: precisam do último quadro do corte que sai. */
-export const NEEDS_SNAP = new Set<TransitionId>(['push_left', 'push_right', 'push_up', 'push_down', 'dissolve']);
+export const NEEDS_SNAP = new Set<TransitionId>(['push_left', 'push_right', 'push_up', 'push_down', 'dissolve', 'glitch_color']);
 
 export const DIR: Partial<Record<TransitionId, [number, number]>> = {
   whip_left: [-1, 0], whip_right: [1, 0], whip_up: [0, -1], whip_down: [0, 1],

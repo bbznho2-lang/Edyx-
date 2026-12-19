@@ -525,3 +525,9 @@ exatamente na dobra (top: 50%). Componente: src/components/Logo.tsx (`animate` =
   confirmar; senão vai pra "Pra conferir" (escuro borrado e glitch viravam "flash preto" em 11 de 19 passagens).
 - Edit de closes (`refTypicalFace` > 0,3): cena sem rosto (mão, chão) custa 1,8 em qualquer corte. Teste ref2 +
   honey2: 5 cortes sem rosto → 0.
+- Transições novas (fx.ts/engine): `glitch_color` (glitch colorido: quadro em 2 faixas horizontais, cada uma com cor de
+  canal viva, magenta/ciano/amarelo; usa o snap do corte anterior) e `rgb_blur` (canais se afastam com borrão e
+  escurece até o corte). O glitch colorido é MEDIDO (`measureGlitch` em trMatch.ts): em cada quadro da referência, a
+  linha que divide as faixas e o ganho por canal de cada faixa contra o quadro limpo (A antes; B ou A depois); só
+  conta cor forte (um canal ≥ 1,8x outro). Fica em `slot.trSeq` (k = quadro em relação ao corte) e o engine repete
+  (`measuredGlitch`); sem `trSeq` sorteia. ref2 9,94 s: glitch_color 0,45 (antes 0,14 → Pra conferir).

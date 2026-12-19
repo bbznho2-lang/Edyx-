@@ -23,6 +23,8 @@ const DESC: Record<string, string> = {
   spin: 'giro (a imagem gira rápido no corte, borrão rotacional)',
   shake: 'impacto/tremor forte bem no corte',
   glitch: 'glitch (RGB separado, faixas deslocadas, ruído digital)',
+  glitch_color: 'glitch colorido (o quadro em faixas horizontais pintadas de magenta, ciano, amarelo ou vermelho, piscando)',
+  rgb_blur: 'RGB borrado (canais vermelho/azul se afastam com borrão e a imagem escurece até a próxima)',
   blur: 'desfoque (as imagens ficam desfocadas no corte, sem direção)',
 };
 
