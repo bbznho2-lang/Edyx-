@@ -307,7 +307,15 @@ export function StartScreen() {
           const al = await alignSlots(ref, recipe.slots, scenes, clips, async (c) => files[clips.indexOf(c)],
             recipe.aspect, (p) => s.setProgress('Achando cada corte nos seus vídeos…', 0.93 + p * 0.035), alive,
             recipe.fps ?? 30, (p) => s.setProgress('Medindo movimento, luz, desfoque e cor de cada quadro…', 0.965 + p * 0.03));
-          recipe.slots = applyRepeats(al.slots);
+          // a busca quadro a quadro junta/ajusta cortes: a repetição é refeita com os cortes finais (antes, cortes
+          // novos ficavam marcados como "repetição" de outro e copiavam a cena dele: cena repetida no edit)
+          let sl = al.slots;
+          const again = findRepeats(sl, refSamples);
+          if (again.some((x, i) => (x.repeatOf ?? '') !== (sl[i].repeatOf ?? ''))) {
+            sl = again.map((x, i) => (sl[i].repeatOf && !x.repeatOf ? { ...x, aligned: undefined, keys: undefined, keysOn: undefined, manual: false, mismatch: undefined } : x));
+            sl = distribute(sl, scenes, 'manual', recipe);
+          }
+          recipe.slots = applyRepeats(sl);
           showPlaced(recipe.slots, scenes);
           // outra série: refaz a escolha das cenas trocando o elenco (casal da referência → casal dos vídeos)
           if (al.otherShow && recipe.people?.length) {

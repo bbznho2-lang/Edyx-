@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore, uid } from '../store';
+import { lyricPhrases, placeLyrics } from '../lyricsOverlay';
 import { detectScenes, placeScene, readClip } from '../analysis/analyze';
 import { distribute, lookFor } from '../analysis/match';
 import { OVERLAYS, OVERLAY_CATEGORIES } from '../render/overlays';
@@ -587,6 +588,39 @@ export function TextEditor({ id }: { id: string }) {
   );
 }
 
+/** Letra da música: a pessoa cola a letra (uma frase por linha) e ela entra no edit, no ritmo dele. */
+function LyricsBox() {
+  const texts = useStore((s) => s.recipe.texts ?? []);
+  const [open, setOpen] = useState(false);
+  const [txt, setTxt] = useState('');
+  const [msg, setMsg] = useState('');
+  const refPhrases = lyricPhrases(texts).length;
+  const go = () => {
+    const st = useStore.getState();
+    const res = placeLyrics(st.recipe, txt);
+    if (!res.placed) { setMsg('Cole a letra: uma frase por linha.'); return; }
+    st.commit((r) => ({ ...r, texts: res.texts }));
+    st.selectText(undefined);
+    setMsg(res.mode === 'ref'
+      ? `${res.placed} frase(s) no lugar da letra da referência: mesmo tempo, mesmo jeito de aparecer palavra por palavra.`
+      : `${res.placed} frase(s) espalhadas pelo edit, trocando junto com os cortes, palavra por palavra.`);
+    seekTo(0.01);
+  };
+  return (
+    <div className="lyrics-box">
+      <button className="btn" aria-expanded={open} onClick={() => setOpen(!open)}>♪ Letra da música</button>
+      {open && <>
+        <p className="hint">{refPhrases
+          ? `Cole a sua letra, uma frase por linha. Cada linha toma o lugar de uma das ${refPhrases} frases da referência (mesmo tempo e estilo).`
+          : 'Cole a letra, uma frase por linha. Ela entra no edit palavra por palavra, trocando junto com os cortes.'}</p>
+        <textarea className="lyrics-input" rows={5} value={txt} placeholder={'and he\'s got my name\nhis lucky charm'} onChange={(e) => setTxt(e.target.value)} />
+        <button className="btn primary" disabled={!txt.trim()} onClick={go}>Colocar no edit</button>
+        {msg && <p className="hint">{msg}</p>}
+      </>}
+    </div>
+  );
+}
+
 export function TextPanel() {
   const texts = useStore((s) => s.recipe.texts ?? []);
   const drafts = useStore((s) => s.recipe.textDrafts ?? []);
@@ -603,6 +637,7 @@ export function TextPanel() {
       </Head>
       <div className="panel-body">
         {/* texto escolhido: o editor dele primeiro (antes ficava no fim, depois da lista toda) */}
+        {!editing && <LyricsBox />}
         {editing && <TextEditor id={sel!} />}
         {editing && <button className="btn small ghost" aria-expanded={showAll} onClick={() => setShowAll(!showAll)}>{showAll ? '▾' : '▸'} Todos os textos ({texts.length})</button>}
         {(!editing || showAll) && <>

@@ -19,8 +19,9 @@ import { slotAt } from '../render/engine';
 import { currentTarget, runCommand, suggestions, targetLabel } from '../command';
 import { hasAI, viaClaude } from '../ai';
 import { chatTurn, type ChatMsg } from '../editChat';
+import { ClipViewer } from './ClipViewer';
 
-type SheetId = 'ai' | 'scenes' | 'audio' | 'text' | 'overlays' | 'effects' | 'transitions' | 'filters' | 'adjust' | 'speed' | 'overlay-adjust';
+type SheetId = 'ai' | 'scenes' | 'audio' | 'text' | 'overlays' | 'effects' | 'transitions' | 'filters' | 'adjust' | 'speed' | 'overlay-adjust' | 'clip';
 
 const SHEETS: Record<SheetId, { title: string; body: () => ReactNode }> = {
   ai: { title: 'IA', body: () => <AiPanel /> },
@@ -34,6 +35,7 @@ const SHEETS: Record<SheetId, { title: string; body: () => ReactNode }> = {
   adjust: { title: 'Corte: cena, duração e enquadramento', body: () => <Inspector initial={'video' as Tab} /> },
   speed: { title: 'Velocidade e slowed', body: () => <Inspector initial={'speed' as Tab} /> },
   'overlay-adjust': { title: 'Overlay', body: () => <Inspector /> },
+  clip: { title: 'Cena do clipe', body: () => <ClipViewer /> },
 };
 
 type Tool = { id: string; name: string; Icon: (p: { size?: number }) => JSX.Element; run: () => void; danger?: boolean };
@@ -108,7 +110,7 @@ export function MobileEditor() {
 
   // gaveta de ajuste fecha ao trocar de seleção pra não mostrar ajuste de outro item
   useEffect(() => { if (sheet === 'overlay-adjust' && !selOv) setSheet(undefined); }, [selOv, sheet]);
-  useEffect(() => { if ((sheet === 'adjust' || sheet === 'speed') && !selSlot) setSheet(undefined); }, [selSlot, sheet]);
+  useEffect(() => { if ((sheet === 'adjust' || sheet === 'speed' || sheet === 'clip') && !selSlot) setSheet(undefined); }, [selSlot, sheet]);
 
   const open = (id: SheetId) => () => { useStore.getState().setPlaying(false); setSheet(id); };
   const slotId = () => useStore.getState().selectedSlotId;
@@ -130,6 +132,7 @@ export function MobileEditor() {
   // corte selecionado
   const cut: Tool[] = [
     ai,
+    { id: 'open', name: 'Abrir clipe', Icon: IconMedia, run: open('clip') },
     { id: 'fix', name: 'Trocar cena', Icon: IconMagic, run: () => { const id = slotId(); if (id) void runFix(id); } },
     { id: 'scene', name: 'Escolher cena', Icon: IconMedia, run: open('scenes') },
     { id: 'adjust', name: 'Duração e quadro', Icon: IconFrame, run: open('adjust') },
@@ -218,7 +221,7 @@ export function MobileEditor() {
 
 const SHEET_OF: Record<string, SheetId> = {
   ai: 'ai', scenes: 'scenes', scene: 'scenes', text: 'text', 'tx-edit': 'text', effects: 'effects', fx: 'effects', transitions: 'transitions', tr: 'transitions',
-  overlays: 'overlays', 'ov-swap': 'overlays', audio: 'audio', filters: 'filters', adjust: 'adjust', speed: 'speed', 'ov-adjust': 'overlay-adjust',
+  overlays: 'overlays', 'ov-swap': 'overlays', audio: 'audio', filters: 'filters', adjust: 'adjust', speed: 'speed', open: 'clip', 'ov-adjust': 'overlay-adjust',
 };
 
 /** A conversa do chat continua ao fechar e abrir a gaveta (some ao trocar de projeto). */

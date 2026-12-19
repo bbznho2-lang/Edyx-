@@ -297,7 +297,9 @@ export function cutsWithin(samples: Sample[], threshold = 0.42, minGap = 0.25): 
         hd /= 64 * 36 * 3;
         // volta pra mesma imagem e tudo no meio foi luz pura (branco/preto): é flash, não corte
         const flash = samples.slice(i, j).every((x) => x.luma > 0.75 || x.luma < 0.1);
-        if (hd < 0.12 && flash) { back = j; break; }
+        // e a forma volta também: em cena escura (tudo < 0,1) o histograma não separa um plano do outro
+        const same = shapeCorr(samples[i - 1].gray, samples[j].gray);
+        if (hd < 0.12 && flash && (same === null || same > 0.8)) { back = j; break; }
       }
       if (back > 0) { i = back; continue; }
     }

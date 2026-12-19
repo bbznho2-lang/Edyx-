@@ -398,3 +398,14 @@ exatamente na dobra (top: 50%). Componente: src/components/Logo.tsx (`animate` =
   fantasma e a timeline parava de responder).
 - Gaveta aberta no celular: player menor, timeline continua visível (24dvh) e o painel fica embaixo (40dvh), como
   no CapCut; antes a timeline sumia e não dava pra mexer nos clipes com o painel aberto.
+- Repetição refeita depois do `alignSlots` (`findRepeats` com os cortes finais): a 1ª busca roda antes do ajuste
+  quadro a quadro e deixava cortes novos marcados como "repetição" de outro (copiavam a cena: 7 cortes repetidos).
+  Corte que deixou de ser repetição perde `aligned`/`keys` copiados e ganha cena nova (`distribute` 'manual').
+- `cutsWithin`: "flash que volta pra mesma imagem" exige a forma voltar também (`shapeCorr` > 0,8). Em cena escura
+  (tudo < 0,1) o corte de verdade parecia flash e a cena ficava com 2 planos (loiro → bigode no meio do corte).
+- Abrir clipe (src/components/ClipViewer.tsx, gaveta 'clip', ferramenta "Abrir clipe" do corte): a cena inteira em
+  até 30 quadros (`framesAt`), trecho usado marcado; tocar num quadro faz o corte começar ali (`manual`).
+- Letra da música colada (src/lyricsOverlay.ts, `placeLyrics`, "♪ Letra da música" no painel Texto): uma frase por
+  linha. Com letra na referência, cada linha toma o lugar de uma frase dela (`rewriteLyric`, etapas só andam pra
+  frente, `forward`); frase da referência que sobra sai. Sem letra: linhas espalhadas pelo edit terminando em corte,
+  palavra por palavra (`LYRIC_STYLE`: Arimo estreita amarela com brilho).
