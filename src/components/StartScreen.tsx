@@ -15,7 +15,8 @@ import { hasAudioTrack } from '../analysis/audio';
 import { fixLyricsByEar, hearWords } from '../analysis/hearLyrics';
 import { lyricPhrases } from '../lyricsOverlay';
 import { applyBrief, readBrief } from '../brief';
-import { readTransitionsAI } from '../analysis/transAI';
+import { readTransitions } from '../analysis/transitions';
+import { geminiOn } from '../ai';
 import { editEnd, findRepeats, framesAt } from '../analysis/analyze';
 import { applyRepeats } from '../analysis/match';
 import { convertForBrowser } from '../analysis/convert';
@@ -255,17 +256,19 @@ export function StartScreen() {
       const local = await readReferenceLocal(ref, recipe.slots, (p) => s.setProgress('Lendo zoom, tremor e slowed de cada corte…', 0.82 + p * 0.04));
       alive();
       recipe.slots = recipe.slots.map((sl, i) => ({ ...sl, ...local.perSlot[i] }));
-      // com IA: a Claude olha a passagem de cada corte quadro a quadro e diz a transição (glitch, whip, zoom, giro,
-      // desfoque, dissolver…). Vale mais que a leitura por números, menos quando ela diz corte seco e o flash foi medido
-      if (ai) try {
-        const seen = await readTransitionsAI(ref, recipe.slots, recipe.fps ?? 30, (p) => s.setProgress('A IA está olhando cada transição quadro a quadro…', 0.86 + p * 0.02));
-        const flash = (t?: string) => t === 'flash_white' || t === 'flash_black' || t === 'double_flash';
-        recipe.slots = recipe.slots.map((sl, i) => {
-          const t = seen[i];
-          if (!t || (t === 'cut' && flash(sl.transitionOut))) return sl;
-          return { ...sl, transitionOut: t, ...(flash(t) && flash(sl.transitionOut) ? {} : { trDur: undefined }) };
-        });
-      } catch (e) { console.warn('[edyx] transições pela IA', e); }
+      // transições medidas: TransNetV2 acha o trecho, cada transição da biblioteca é comparada quadro a quadro com a
+      // referência; a IA (Claude/Gemini) só confirma. Nada bate = corte seco + "Pra conferir"
+      let trNote = '';
+      try {
+        const tr = await readTransitions(ref, recipe, recipe.fps ?? 30, { claude: ai, gemini: ai && geminiOn() }, (label, p) => s.setProgress(label, 0.86 + p * 0.02));
+        if (tr) {
+          recipe.slots = tr.slots;
+          const r = tr.report;
+          trNote = `Transições medidas quadro a quadro (TransNetV2 + comparação com a biblioteca): ${r.measured} bateram`
+            + (r.byAI ? `, ${r.byAI} pela IA confirmada na medição` : '') + `, ${r.hard} cortes secos`
+            + (r.review ? `, ${r.review} sem transição parecida na biblioteca (em "Pra conferir")` : '') + '.';
+        }
+      } catch (e) { console.warn('[edyx] transições', e); }
       if (local.bw) recipe.colorGrade = 'bw';
       // movimento de câmera da referência (pan, zoom, giro quadro a quadro): a cena mexe no mesmo ritmo do edit
       let camN = 0;
@@ -318,8 +321,11 @@ export function StartScreen() {
         if (asked !== 1) recipe.slots = recipe.slots.map((x) => (x.flat ? x : { ...x, speed: asked, smooth: asked < 1 ? true : x.smooth }));
         recipe.slots = distribute(recipe.slots, scenes, 'none', recipe);
         showPlaced(recipe.slots, scenes);
-        // cada corte procurado quadro a quadro nos seus vídeos: momento exato, velocidade, zoom, espelho e cor
-        try {
+        // As cenas vêm dos SEUS vídeos, escolhidas por serem boas (rosto no meio, boca fechada, sem repetir), não
+        // procuradas iguais às da referência. A busca do mesmo plano quadro a quadro só com EDYX_ALIGN (teste).
+        const searchSame = (() => { try { return !!localStorage.getItem('EDYX_ALIGN'); } catch { return false; } })();
+        if (!searchSame) alignNote = 'As cenas vêm dos seus vídeos, escolhidas pelo tipo de plano, rosto no meio e boca fechada, sem repetir; o estilo (tempo, slowed, transições, efeitos e letras) é o da referência.';
+        else try {
           const al = await alignSlots(ref, recipe.slots, scenes, clips, async (c) => files[clips.indexOf(c)],
             recipe.aspect, (p) => s.setProgress('Achando cada corte nos seus vídeos…', 0.93 + p * 0.035), alive,
             recipe.fps ?? 30, (p) => s.setProgress('Medindo movimento, luz, desfoque e cor de cada quadro…', 0.965 + p * 0.03));
@@ -373,7 +379,7 @@ export function StartScreen() {
         const sameCast = !!rule && [...rule.allowed].some((id) => recipe.people!.find((p) => p.id === id)?.inRef);
         const what = !recipe.people?.length ? 'tipo de plano, movimento e cor' : sameCast ? 'mesmas pessoas, tipo de plano, movimento e cor' : 'tipo de plano, movimento e cor';
         const withLook = recipe.slots.some((x) => x.refFeat?.emb);
-        matchNote = `Cada corte recebeu a cena mais parecida (${withLook ? 'pose, lugar, ' : ''}${what})`
+        matchNote = `Cada corte recebeu uma cena boa dos seus vídeos (${what}, rosto no meio, boca fechada)`
           + (recipe.people?.length && !sameCast && rule?.allowed.size ? '. Ninguém da referência aparece nos seus vídeos: usei a pessoa que mais aparece neles' : '')
           + (weak ? `. ${weak} corte(s) sem cena parecida, marcados com ! na timeline` : '') + '.';
       } catch (e: any) {
@@ -422,7 +428,7 @@ export function StartScreen() {
       // 4. o pedido: slowed, cor e, com IA, personagens e efeitos da referência
       try {
         const report = await applyBrief({ refFrames: ai ? aiFrames : undefined, onProgress: (label, p) => s.setProgress(label, 0.95 + p * 0.04) });
-        s.setNotice([localNote, ...(tailNote ? [tailNote] : []), ...(alignNote ? [alignNote] : []), ...(matchNote ? [matchNote] : []), ...report, ...(textNote ? [textNote] : [])]);
+        s.setNotice([localNote, ...(trNote ? [trNote] : []), ...(tailNote ? [tailNote] : []), ...(alignNote ? [alignNote] : []), ...(matchNote ? [matchNote] : []), ...report, ...(textNote ? [textNote] : [])]);
       } catch (e: any) {
         s.setNotice([localNote, `A IA não funcionou agora (${e?.message ?? 'erro'}). O edit foi montado sem ela.`]);
       }

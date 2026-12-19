@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useStore } from '../store';
 import { PROMPT_SUGGESTIONS, applyBrief, readBrief } from '../brief';
-import { hasAI, getKey, setKey, viaClaude } from '../ai';
+import { hasAI, getKey, setKey, viaClaude , geminiOn, setGemini, serverAI } from '../ai';
 import { IconMagic, IconClose } from './Icons';
 
 /** Campo do pedido com prompts recomendados. Com `withApply`, mostra o botão que aplica o pedido no edit. */
@@ -61,6 +61,7 @@ export function BriefBox({ withApply, id = 'brief' }: { withApply?: boolean; id?
 export function AiModal() {
   const open = useStore((s) => s.aiOpen);
   const [val, setVal] = useState(getKey());
+  const [gem, setGem] = useState(geminiOn());
   if (!open) return null;
   const close = () => useStore.getState().setAiOpen(false);
   return (
@@ -84,6 +85,12 @@ export function AiModal() {
           <button className="btn primary" disabled={!val.trim().startsWith('sk-')} onClick={() => { setKey(val); close(); }}>Salvar</button>
         </div>
         </>}
+        {serverAI() && (
+          <label className="switch">
+            <input type="checkbox" checked={gem} onChange={(e) => { setGemini(e.target.checked); setGem(e.target.checked); }} />
+            <span>Gemini como 2ª opinião nas transições (só sugere; entra só se a medição quadro a quadro confirmar)</span>
+          </label>
+        )}
       </div>
     </div>
   );

@@ -11,6 +11,8 @@ import { createClient } from 'npm:@supabase/supabase-js@2';
 
 // Sonnet: lê letra pequena, fonte, cor e transição nos quadros bem melhor que o Haiku
 const MODEL = 'claude-sonnet-5-5';
+// Gemini (2ª opinião, opcional): secret GEMINI_API_KEY; modelo trocável no secret GEMINI_MODEL
+const GEMINI_MODEL = () => Deno.env.get('GEMINI_MODEL') || 'gemini-2.5-flash';
 const MAX_BODY = 6_000_000; // ~6 MB de quadros por chamada
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -30,7 +32,7 @@ Deno.serve(async (req) => {
 
   const raw = await req.text();
   if (raw.length > MAX_BODY) return json({ error: 'pedido grande demais' }, 413);
-  let body: { system?: string; content?: unknown[]; max_tokens?: number };
+  let body: { system?: string; content?: unknown[]; max_tokens?: number; provider?: string };
   try { body = JSON.parse(raw); } catch { return json({ error: 'json inválido' }, 400); }
   if (typeof body.system !== 'string' || !Array.isArray(body.content)) return json({ error: 'formato' }, 400);
 
@@ -42,7 +44,9 @@ Deno.serve(async (req) => {
   if (!user) return json({ error: 'faça login pra usar a IA' }, 401);
 
   // cache: mesmo pedido, mesma resposta, sem gastar crédito
-  const hash = await sha256(JSON.stringify({ m: MODEL, s: body.system, c: body.content, t: body.max_tokens }));
+  const gemini = body.provider === 'gemini';
+  if (gemini && !Deno.env.get('GEMINI_API_KEY')) return json({ error: 'Gemini não configurado no servidor' }, 501);
+  const hash = await sha256(JSON.stringify({ m: gemini ? GEMINI_MODEL() : MODEL, s: body.system, c: body.content, t: body.max_tokens }));
   const { data: hit } = await admin.from('ai_cache').select('response').eq('hash', hash).maybeSingle();
   if (hit) return json({ text: hit.response, cached: true });
 
@@ -52,14 +56,29 @@ Deno.serve(async (req) => {
   if (!boss && (!prof || prof.plan === 'free')) return json({ error: 'a IA faz parte do plano pago' }, 402);
   if (!boss && (prof!.credits ?? 0) <= 0) return json({ error: 'sem créditos de IA neste período' }, 402);
 
-  const res = await fetch('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-api-key': Deno.env.get('ANTHROPIC_API_KEY')!, 'anthropic-version': '2023-06-01' },
-    body: JSON.stringify({ model: MODEL, max_tokens: Math.min(4000, body.max_tokens ?? 2000), system: body.system, messages: [{ role: 'user', content: body.content }] }),
-  });
-  if (!res.ok) return json({ error: `IA respondeu ${res.status}` }, 502);
-  const data = await res.json();
-  const text: string = (data.content ?? []).map((c: { text?: string }) => c.text ?? '').join('');
+  let text = '';
+  if (gemini) {
+    // mesmo pedido no formato do Gemini (texto + imagens JPEG em base64)
+    const parts = (body.content as { type: string; text?: string; source?: { media_type: string; data: string } }[]).map((p) =>
+      p.type === 'image' && p.source ? { inline_data: { mime_type: p.source.media_type, data: p.source.data } } : { text: p.text ?? '' });
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL()}:generateContent`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-goog-api-key': Deno.env.get('GEMINI_API_KEY')! },
+      body: JSON.stringify({ system_instruction: { parts: [{ text: body.system }] }, contents: [{ role: 'user', parts }], generationConfig: { maxOutputTokens: Math.min(4000, body.max_tokens ?? 2000), responseMimeType: 'application/json' } }),
+    });
+    if (!res.ok) return json({ error: `Gemini respondeu ${res.status}` }, 502);
+    const data = await res.json();
+    text = (data.candidates?.[0]?.content?.parts ?? []).map((c: { text?: string }) => c.text ?? '').join('');
+  } else {
+    const res = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-api-key': Deno.env.get('ANTHROPIC_API_KEY')!, 'anthropic-version': '2023-06-01' },
+      body: JSON.stringify({ model: MODEL, max_tokens: Math.min(4000, body.max_tokens ?? 2000), system: body.system, messages: [{ role: 'user', content: body.content }] }),
+    });
+    if (!res.ok) return json({ error: `IA respondeu ${res.status}` }, 502);
+    const data = await res.json();
+    text = (data.content ?? []).map((c: { text?: string }) => c.text ?? '').join('');
+  }
   // só JSON
   const m = text.match(/\{[\s\S]*\}/);
   if (!m) return json({ error: 'resposta fora do formato' }, 502);

@@ -34,6 +34,7 @@ export function Result() {
   const slow = slots.filter((s) => s.speed !== 'auto' && (s.speed as number) < 0.95).length;
   const fx = slots.filter((s) => s.effect !== 'none').length;
   const mismatch = slots.map((s, i) => ({ s, i })).filter((x) => x.s.mismatch);
+  const trChecks = slots.map((s, i) => ({ s, i })).filter((x) => x.s.trReview?.frames.length);
   const review = texts.filter((t) => t.review);
   const drafts = recipe.textDrafts?.length ?? 0;
   const empty = slots.filter((s) => !s.clipId).length;
@@ -96,7 +97,7 @@ export function Result() {
             <span>Puxar a cor de cada corte pra cor da referência (suave)</span>
           </label>
 
-          {(mismatch.length > 0 || review.length > 0 || empty > 0 || drafts > 0 || notFound.length > 0) && (
+          {(mismatch.length > 0 || trChecks.length > 0 || review.length > 0 || empty > 0 || drafts > 0 || notFound.length > 0) && (
             <div className="checks">
               <h3>Pra conferir</h3>
               {empty > 0 && <p className="hint">{empty} corte(s) sem cena: adicione mais vídeos.</p>}
@@ -114,6 +115,14 @@ export function Result() {
                     <span className="tag warn">!</span> Corte {i + 1}: {s.mismatch}
                   </button>
                   <button className="btn small" onClick={() => { seekTo(s.start + 0.01); void runFix(s.id); }} aria-label={`Corrigir o corte ${i + 1} com IA`}>Corrigir com IA</button>
+                </div>
+              ))}
+              {trChecks.map(({ s, i }) => (
+                <div key={'tr' + s.id} className="check-line tr-check">
+                  <button className="check-row" onClick={() => adjust(s.id)}>
+                    <span className="tag warn">!</span> Passagem do corte {i + 1} pro {i + 2}: nenhuma transição da biblioteca bateu{s.trReview!.guess ? ` (a mais perto: ${s.trReview!.guess})` : ''}. Ficou corte seco.
+                  </button>
+                  <div className="tr-frames" aria-label="Quadros da referência na passagem">{s.trReview!.frames.map((f, k) => <img key={k} src={f} alt="" />)}</div>
                 </div>
               ))}
               {review.map((t) => (

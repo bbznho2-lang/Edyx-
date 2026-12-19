@@ -82,6 +82,9 @@ export type Slot = {
   manual?: boolean;
   /** a cena escolhida não parece com o corte da referência (motivo) */
   mismatch?: string;
+  /** transição da referência que nenhuma da biblioteca explicou (comparação quadro a quadro): fica corte seco e
+   *  vai pra "Pra conferir" com os quadros da referência; `guess` = a mais perto (ou a que a IA disse) */
+  trReview?: { frames: string[]; guess?: string; score: number };
   /** cor do corte ajustada pra ficar igual ao plano da referência */
   look?: Look;
   /** corte de cor pura (flash de poucos quadros medido na referência): pinta essa cor em vez de cena */
@@ -240,6 +243,8 @@ export type ShotFeatures = {
   emb?: number[] | null;
   /** onde está o rosto (0 a 1), -1 sem rosto */
   fx?: number; fy?: number;
+  /** abertura da boca do rosto principal (0 = fechada; > 0,06 = falando/aberta) */
+  mouth?: number;
   /** contraste (desvio do brilho) */
   con?: number;
   /** quem aparece (ids de `recipe.people`) */

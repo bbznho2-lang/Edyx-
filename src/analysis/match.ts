@@ -119,9 +119,9 @@ export async function sceneFeatures(scenes: Scene[], onProgress: (p: number) => 
       } catch { faces = false; }
     }
     sceneHits.set(sc.id, hits);
-    const fi = biggest(hits) ?? { size: 0, x: -1, y: -1 };
+    const fi: { size: number; x: number; y: number; mouth?: number } = biggest(hits) ?? { size: 0, x: -1, y: -1 };
     const [emb] = await embed([imgs[0]]);
-    out.push({ ...sc, features: { face: fi.size, fx: fi.x, fy: fi.y, faceOk: faces, motion, bright: a.bright, sat: a.sat, warm: a.warm, con: a.con, emb } });
+    out.push({ ...sc, features: { face: fi.size, fx: fi.x, fy: fi.y, mouth: fi.mouth, faceOk: faces, motion, bright: a.bright, sat: a.sat, warm: a.warm, con: a.con, emb } });
     onProgress((k + 1) / scenes.length);
   }
   return out;
@@ -140,8 +140,9 @@ export function shotDistance(r: ShotFeatures, s: ShotFeatures) {
       if (fr === 0 && fs > 0 && refTypicalFace > 0.3) d += Math.max(0, refTypicalFace - fs) * 2.5;
     }
     else d += Math.abs(Math.log((fr + 0.04) / (fs + 0.04))) * 1.1;
-    // personagem no mesmo lugar do quadro (esquerda, meio, direita; em cima ou embaixo)
-    if (fr > 0 && fs > 0 && (r.fx ?? -1) >= 0 && (s.fx ?? -1) >= 0) d += Math.abs(r.fx! - s.fx!) * 0.8 + Math.abs((r.fy ?? 0.5) - (s.fy ?? 0.5)) * 0.5;
+    // cena BOA, não cena igual à da referência: rosto perto do meio do quadro e boca fechada (falando fica feio no edit)
+    if (fs > 0 && (s.fx ?? -1) >= 0) d += Math.abs(s.fx! - 0.5) * 1.2 + Math.abs((s.fy ?? 0.45) - 0.45) * 0.5;
+    if (fs > 0 && (s.mouth ?? 0) > 0.06) d += Math.min(1, ((s.mouth ?? 0) - 0.06) / 0.06) * 0.9;
   }
   if (r.motion >= 0 && s.motion >= 0) d += Math.abs(r.motion - s.motion) * 1.4;
   d += Math.abs(r.bright - s.bright) * 1.2;
@@ -150,12 +151,13 @@ export function shotDistance(r: ShotFeatures, s: ShotFeatures) {
   // cena quase preta e sem ninguém (escuro entre planos, faixa preta): só serve pra corte da referência igual
   if (s.bright < 0.08 && !(s.face > 0) && (r.bright > 0.15 || r.face > 0)) d += 1.5;
   // jeito da imagem (pose, enquadramento, lugar, clima): pesa mais que cor e brilho
+  // clima da imagem (pose, luz) pesa pouco: não é pra achar a mesma cena da referência
   const sim = similarity(r.emb, s.emb);
   if (sim != null) d += (1 - sim) * EMB_W;
   return d;
 }
 /** peso da IA de imagem na escolha da cena */
-export const EMB_W = 3;
+export const EMB_W = 1;
 /** abaixo disso a cena escolhida não tem o jeito do corte da referência */
 export const SIM_BAD = 0.5;
 
@@ -259,8 +261,8 @@ export function matchScenesToReference(slots: Slot[], scenes: Scene[], keep: Kee
         // o aviso olha o mesmo de antes (plano, movimento, cor, pessoa) e, à parte, o jeito da imagem
         const sim = similarity(sl.refFeat!.emb, sc.features!.emb);
         const base = best.cost - (sim != null ? (1 - sim) * EMB_W : 0);
-        if (base > 1.1) return castCost(rule, sl.refFeat!, sc.features!) >= 1.6 ? 'sem a mesma pessoa da referência' : mismatchReason(sl.refFeat!, sc.features!);
-        if (sim != null && sim < SIM_BAD) return 'pose e lugar diferentes da referência';
+        // a cena não precisa ser igual à da referência: "!" só quando é bem diferente no tipo de plano/pessoa
+        if (base > 1.6) return castCost(rule, sl.refFeat!, sc.features!) >= 1.6 ? 'sem a mesma pessoa da referência' : mismatchReason(sl.refFeat!, sc.features!);
         return undefined;
       })(),
       look: lookFor(sl.refFeat!, sc.features!),

@@ -499,3 +499,25 @@ exatamente na dobra (top: 50%). Componente: src/components/Logo.tsx (`animate` =
 - `alignSlots`: velocidade > 2,2 com nota < 0,9 também não vale (outra série "achava" plano parecido corrido 3,5x).
 - Descrição que escolhe pessoa ("só o homem sem bigode"): corte preso (achado/manual) numa cena que a IA tirou volta
   pra escolha (perde `aligned`/`keys`). Teste: ref2 (Finnick) + honey cenas 2 (outra série): 20/20 cortes com ele.
+- OBJETIVO (pedido da pessoa, 2026-12-19): o Edyx copia só o ESTILO da referência (tempo dos cortes, slowed,
+  transições, efeitos, letras) nas cenas dos vídeos DELA. Não procura a mesma cena da referência: `alignSlots` só roda
+  com `EDYX_ALIGN` no localStorage (teste). Cena boa = tipo de plano do corte + rosto perto do meio (`fx/fy`) + boca
+  fechada (`features.mouth`, lábios de dentro 62–66 dos 68 pontos ÷ altura do rosto; > 0,06 custa até 0,9), sem
+  repetir; IA de imagem (`EMB_W`) caiu de 3 pra 1 (só clima, não "mesma cena").
+- Transições medidas (src/analysis/transitions.ts, `readTransitions`, na análise):
+  1. TransNetV2 (src/analysis/transnet.ts; MIT, ONNX de huggingface.co/elya5/transnetv2, 31 MB, em
+     public/transnet/transnet.onnx.gz.{0,1}.txt; mesmo onnxruntime-web da IA de imagem via `ortModule()` em clip.ts).
+     Entrada [1,100,27,48,3] RGB 0–255; saídas já em 0–1 (sigmoide na exportação): "534" = quadro da troca,
+     "535" = todos os quadros da transição. Janelas de 100, passo 50, miolo 25..75. ref2: 494 quadros em ~58 s.
+     Edit estilizado quase não passa de 0,5: o corte vem do `scanFile` e `spanAround` (≥ 0,12, até 8 quadros de cada
+     lado) diz até onde a passagem vai; pico de 1 quadro = corte seco.
+  2. `matchTransition` (src/analysis/trMatch.ts): quadro limpo antes (A) e depois (B) da passagem; cada transição de
+     fx.ts desenhada entre A e B pelo próprio Engine (`frameOverride`, recipe de 2 cortes, `trDur` = duração medida)
+     e comparada quadro a quadro (RGB 64 px). Nota = 1 − erro/erro do corte seco. Aceita ≥ 0,3 (`ACCEPT`).
+  3. IA só 2ª opinião (`readTransitionsAI` com `which` = passagens graduais; Claude e, ligado no painel da IA, Gemini
+     pelo servidor com secret GEMINI_API_KEY/GEMINI_MODEL): a sugestão entra se a medição der ≥ 0,2 (`CONFIRM`) e
+     ficar perto da melhor. Nada bate: corte seco + `slot.trReview` (quadros da referência) em "Pra conferir".
+  ref2: corte seco 0,27 s certo; escurecidos 4,50/5,91 s = flash_black 0,33/0,55; glitch de cor 9,94 s = 0,14
+  (nenhuma da biblioteca) → Pra conferir.
+- Edit3K (github.com/GX77/Edit3K): código MIT; o dataset (huggingface Gstar666/Edit3K) NÃO tem licença declarada
+  e é feito com material de terceiros: não usar pra treinar sem confirmar com os autores.

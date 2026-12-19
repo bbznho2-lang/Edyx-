@@ -14,7 +14,7 @@ let session: Promise<InferenceSession | null> | null = null;
 let failed = false;
 
 /** Um arquivo pode vir em partes (texto base64 cortado): as hospedagens limitam cada arquivo a 25 MB. */
-async function unpack(...urls: string[]): Promise<Uint8Array> {
+export async function unpack(...urls: string[]): Promise<Uint8Array> {
   const parts = await Promise.all(urls.map(async (url) => {
     const r = await fetch(url);
     if (!r.ok) throw new Error(`${url}: ${r.status}`);
@@ -27,19 +27,26 @@ async function unpack(...urls: string[]): Promise<Uint8Array> {
   return new Uint8Array(await out.arrayBuffer());
 }
 
+let ortP: Promise<typeof import('onnxruntime-web/wasm')> | null = null;
+/** onnxruntime-web pronto (wasm de public/clip, 1 thread): usado pela IA de imagem e pelo TransNetV2. */
+export function ortModule() {
+  ortP ??= (async () => {
+    const base = new URL('clip/', document.baseURI).href;
+    const [ort, wasm] = await Promise.all([import('onnxruntime-web/wasm'), unpack(base + 'ort.wasm.gz.txt')]);
+    ort.env.wasm.numThreads = 1; // sem isolamento entre origens não há threads
+    ort.env.wasm.proxy = false;
+    ort.env.wasm.wasmPaths = { wasm: URL.createObjectURL(new Blob([wasm as BlobPart], { type: 'application/wasm' })) };
+    return ort;
+  })();
+  return ortP;
+}
+
 function load() {
   if (session) return session;
   session = (async () => {
     try {
       const base = new URL('clip/', document.baseURI).href;
-      const [ort, wasm, model] = await Promise.all([
-        import('onnxruntime-web/wasm'),
-        unpack(base + 'ort.wasm.gz.txt'),
-        unpack(base + 'vision.onnx.gz.1.txt', base + 'vision.onnx.gz.2.txt'),
-      ]);
-      ort.env.wasm.numThreads = 1; // sem isolamento entre origens não há threads
-      ort.env.wasm.proxy = false;
-      ort.env.wasm.wasmPaths = { wasm: URL.createObjectURL(new Blob([wasm as BlobPart], { type: 'application/wasm' })) };
+      const [ort, model] = await Promise.all([ortModule(), unpack(base + 'vision.onnx.gz.1.txt', base + 'vision.onnx.gz.2.txt')]);
       return await ort.InferenceSession.create(model, { executionProviders: ['wasm'], graphOptimizationLevel: 'all' });
     } catch (e) {
       console.warn('[edyx] IA de imagem indisponível', e);

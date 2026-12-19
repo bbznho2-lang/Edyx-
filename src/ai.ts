@@ -112,7 +112,12 @@ export type Part = { type: 'text'; text: string } | { type: 'image'; source: { t
 export const img = (dataUrl: string): Part => ({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: dataUrl.split(',')[1] } });
 export const txt = (text: string): Part => ({ type: 'text', text });
 
-export async function ask(system: string, content: Part[], maxTokens = 2000): Promise<any> {
+/** Gemini como 2ª opinião (só pelo servidor, com GEMINI_API_KEY lá): a pessoa liga no painel da IA. */
+export const geminiOn = () => { try { return localStorage.getItem('edyx-gemini') === '1'; } catch { return false; } };
+export const setGemini = (on: boolean) => { try { if (on) localStorage.setItem('edyx-gemini', '1'); else localStorage.removeItem('edyx-gemini'); } catch { /* sem armazenamento */ } };
+
+export async function ask(system: string, content: Part[], maxTokens = 2000, provider: 'claude' | 'gemini' = 'claude'): Promise<any> {
+  if (provider === 'gemini' && !(serverAI() && sessionToken())) throw new Error('Gemini só pelo servidor (faça login).');
   // dentro do Claude: pela conta da pessoa (sem chave; a página não pode sair pra internet)
   if (viaClaude()) return askClaude(system, content);
   // app publicado: pelo servidor (chave guardada lá, crédito do plano, cache)
@@ -120,7 +125,7 @@ export async function ask(system: string, content: Part[], maxTokens = 2000): Pr
     const r = await fetch(SERVER_URL, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${sessionToken()}` },
-      body: JSON.stringify({ system, content, max_tokens: maxTokens }),
+      body: JSON.stringify({ system, content, max_tokens: maxTokens, provider }),
     });
     const out = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(out.error ? `IA: ${out.error}.` : `A IA não respondeu (${r.status}).`);

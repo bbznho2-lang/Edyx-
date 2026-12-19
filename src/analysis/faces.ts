@@ -112,7 +112,8 @@ export async function faceInfo(img: HTMLImageElement | HTMLCanvasElement): Promi
 }
 
 /** Um rosto achado num quadro: quem é (descritor), tamanho e lugar no quadro, e o recorte pra mostrar. */
-export type FaceHit = { d: number[]; size: number; x: number; y: number; crop: string };
+/** `mouth`: abertura da boca (lábios de dentro, pontos 62–66 dos 68) ÷ altura do rosto; ~0 = fechada, > 0,06 = aberta */
+export type FaceHit = { d: number[]; size: number; x: number; y: number; crop: string; mouth?: number };
 
 /**
  * Todos os rostos de um quadro, com descritor (pra saber quem é). Cena escura (carro à noite, contraluz):
@@ -130,7 +131,9 @@ export async function facesIn(img: HTMLImageElement | HTMLCanvasElement, minConf
       .filter((f: any) => f.detection.box.height / h > 0.05 && f.detection.box.height / h < 0.8)
       .map((f: any) => {
         const b = f.detection.box;
-        return { d: Array.from(f.descriptor as Float32Array, (v) => +v.toFixed(4)), size: b.height / h, x: (b.x + b.width / 2) / w, y: (b.y + b.height / 2) / h, crop: cropFace(src as any, b) } as FaceHit;
+        const L = f.landmarks?.positions;
+        const mouth = L && L.length >= 67 ? +Math.max(0, (L[66].y - L[62].y) / b.height).toFixed(3) : undefined;
+        return { d: Array.from(f.descriptor as Float32Array, (v) => +v.toFixed(4)), size: b.height / h, x: (b.x + b.width / 2) / w, y: (b.y + b.height / 2) / h, crop: cropFace(src as any, b), mouth } as FaceHit;
       });
   };
   let hits = await read(img);

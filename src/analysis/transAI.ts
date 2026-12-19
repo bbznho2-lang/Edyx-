@@ -47,12 +47,14 @@ async function strip(ref: Blob, at: number, fps: number): Promise<string> {
   return out.toDataURL('image/jpeg', 0.8);
 }
 
-export async function readTransitionsAI(ref: Blob, slots: Slot[], fps: number, onProgress: (p: number) => void): Promise<(TransitionId | undefined)[]> {
+export async function readTransitionsAI(ref: Blob, slots: Slot[], fps: number, onProgress: (p: number) => void, provider: 'claude' | 'gemini' = 'claude', which?: number[]): Promise<(TransitionId | undefined)[]> {
   const ids = Object.keys(DESC) as TransitionId[];
   const out: (TransitionId | undefined)[] = slots.map(() => undefined);
   const BATCH = 6;
-  for (let i = 0; i < slots.length - 1; i += BATCH) {
-    const idx = Array.from({ length: Math.min(BATCH, slots.length - 1 - i) }, (_, k) => i + k);
+  // só as passagens pedidas (as que o TransNetV2 viu como transição gradual); sem lista, todas
+  const list = which ?? Array.from({ length: Math.max(0, slots.length - 1) }, (_, k) => k);
+  for (let i = 0; i < list.length; i += BATCH) {
+    const idx = list.slice(i, i + BATCH);
     const content: Part[] = [];
     const shown: number[] = [];
     for (const k of idx) {
@@ -72,14 +74,14 @@ export async function readTransitionsAI(ref: Blob, slots: Slot[], fps: number, o
     try {
       const sys = 'Você é editor de vídeo e reconhece transições quadro a quadro. Seja rigoroso: só diga o que vê nos quadros.';
       // uma 2ª tentativa: o servidor às vezes demora/falha numa chamada
-      const res = await ask(sys, content, 600).catch(() => ask(sys, content, 600));
+      const res = await ask(sys, content, 600, provider).catch(() => ask(sys, content, 600, provider));
       const got: unknown[] = Array.isArray(res.passagens) ? res.passagens : [];
       got.forEach((p, j) => {
         const id = (typeof p === 'string' ? p : (p as { transicao?: string })?.transicao) as TransitionId;
         if (j < shown.length && ids.includes(id)) out[shown[j]] = id;
       });
     } catch (e) { console.warn('[edyx] IA não leu as transições', e); }
-    onProgress(Math.min(1, (i + BATCH) / Math.max(1, slots.length - 1)));
+    onProgress(Math.min(1, (i + BATCH) / Math.max(1, list.length)));
   }
   return out;
 }

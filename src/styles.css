@@ -877,3 +877,7 @@ details.more[open] > summary { margin-bottom: 6px; }
 .m-editor:not(.wide) .m-tool.back { border-right: 1px solid var(--border); border-radius: 0; margin-right: 4px; color: var(--accent); }
 /* o aviso fica em cima do vídeo: o botão da referência vai pro canto de baixo (logo acima da barra do play) */
 .m-editor:not(.wide) .cmp-fab { top: auto; bottom: 62px; }
+/* "Pra conferir": quadros da referência na passagem que nenhuma transição explicou */
+.tr-check { flex-direction: column; align-items: stretch; }
+.tr-frames { display: flex; gap: 2px; overflow-x: auto; padding: 4px 0; }
+.tr-frames img { width: 56px; height: auto; border-radius: 4px; flex: none; border: 1px solid var(--line); }
