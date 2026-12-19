@@ -23,6 +23,8 @@ type ProjectData = {
   audio: { kind: 'none' } | { kind: 'reference' } | { kind: 'file'; name: string };
   brief: string;
   people: Person[];
+  /** vídeo/música do projeto → arquivo guardado UMA vez pra todos os projetos (assinatura do conteúdo) */
+  files?: Record<string, string>;
 };
 type ProjectRecord = ProjectMeta & { data: ProjectData };
 
@@ -86,6 +88,49 @@ async function writeFile(projectId: string, key: string, blob: Blob) {
   }
   await tx('files', 'readwrite', (s) => s.put(blob, `${projectId}/${key}`));
 }
+/* ---------- arquivos compartilhados entre projetos ----------
+ * Antes cada projeto guardava a sua cópia do vídeo (395 MB num episódio em 2560): poucos projetos com o mesmo vídeo
+ * enchiam o espaço do navegador e ele apagava TUDO do Edyx de uma vez. Agora o mesmo arquivo é guardado uma vez só
+ * (pasta edyx/shared, nome = tamanho + resumo do começo e do fim) e cada projeto só aponta pra ele. */
+async function sigOf(blob: Blob): Promise<string> {
+  const MB = 1 << 20;
+  const head = await blob.slice(0, MB).arrayBuffer();
+  const tail = await blob.slice(Math.max(0, blob.size - MB)).arrayBuffer();
+  const all = new Uint8Array(head.byteLength + tail.byteLength);
+  all.set(new Uint8Array(head), 0); all.set(new Uint8Array(tail), head.byteLength);
+  const h = new Uint8Array(await crypto.subtle.digest('SHA-256', all));
+  return `${blob.size}-${[...h.slice(0, 10)].map((b) => b.toString(16).padStart(2, '0')).join('')}`;
+}
+async function readShared(sig: string): Promise<Blob | undefined> {
+  const dir = await opfsDir('shared', false);
+  if (dir) { try { return await (await dir.getFileHandle(sig)).getFile(); } catch { /* tenta no IndexedDB */ } }
+  try { return (await tx<Blob | undefined>('files', 'readonly', (s) => s.get(`shared/${sig}`))) ?? undefined; } catch { return undefined; }
+}
+async function writeShared(sig: string, blob: Blob) {
+  const have = await readShared(sig);
+  if (have && have.size === blob.size) return; // já guardado (outro projeto com o mesmo vídeo)
+  await writeFile('shared', sig, blob);
+}
+async function removeShared(sig: string) {
+  const dir = await opfsDir('shared', false);
+  try { await dir?.removeEntry(sig); } catch { /* não estava */ }
+  try { await tx('files', 'readwrite', (s) => s.delete(`shared/${sig}`)); } catch { /* nada */ }
+}
+async function removeOwn(projectId: string, key: string) {
+  const dir = await opfsDir(projectId, false);
+  try { await dir?.removeEntry(key); } catch { /* não tinha */ }
+  try { await tx('files', 'readwrite', (s) => s.delete(`${projectId}/${key}`)); } catch { /* nada */ }
+}
+/** Apaga os arquivos que nenhum projeto usa mais. */
+async function sweepShared() {
+  const all = await tx<ProjectRecord[]>('projects', 'readonly', (s) => s.getAll()).catch(() => [] as ProjectRecord[]);
+  const used = new Set(all.flatMap((r) => Object.values(r.data.files ?? {})));
+  const dir = await opfsDir('shared', false);
+  if (dir) for await (const name of (dir as any).keys()) if (!used.has(name)) await removeShared(name);
+  const keys = await tx<IDBValidKey[]>('files', 'readonly', (s) => s.getAllKeys(IDBKeyRange.bound('shared/', 'shared/\uffff'))).catch(() => [] as IDBValidKey[]);
+  for (const k of keys) { const sig = String(k).slice(7); if (!used.has(sig)) await removeShared(sig); }
+}
+
 async function readFile(projectId: string, key: string): Promise<Blob | undefined> {
   const dir = await opfsDir(projectId, false);
   if (dir) {
@@ -125,20 +170,22 @@ export async function saveCurrent(): Promise<void> {
   const id = st.projectId;
   const done = savedFiles.get(id) ?? new Set<string>();
   savedFiles.set(id, done);
-  // vídeos e música: uma vez só por projeto
+  const old = await tx<ProjectRecord | undefined>('projects', 'readonly', (s) => s.get(id)).catch(() => undefined);
+  // vídeos e música: a assinatura de cada um (o arquivo em si é gravado depois do projeto)
   const pending: [string, string][] = st.clips.map((c) => [c.id, c.url]);
   if (st.reference) pending.push(['reference', st.reference.url]);
   if (st.audio.kind === 'file') pending.push([fileKeyOfAudio(st.audio), st.audio.url]);
+  const files: Record<string, string> = { ...(old?.data.files ?? {}) };
+  const toWrite: [string, Blob][] = [];
   for (const [key, url] of pending) {
-    if (done.has(key)) continue;
     const blob = blobs.get(url);
     if (!blob) continue;
-    await writeFile(id, key, blob);
-    done.add(key);
+    // sem assinatura ainda (projeto novo ou do jeito antigo, com cópia própria): calcula e grava no compartilhado
+    if (!files[key]) { files[key] = await sigOf(blob); toWrite.push([key, blob]); }
+    else if (!done.has(key)) toWrite.push([key, blob]);
   }
   const first = st.recipe.slots[0];
   const thumb = st.scenes.find((s) => s.id === first?.sceneId)?.thumb ?? st.clips[0]?.thumb ?? '';
-  const old = await tx<ProjectRecord | undefined>('projects', 'readonly', (s) => s.get(id)).catch(() => undefined);
   const rec: ProjectRecord = {
     id,
     name: st.projectName || old?.name || 'Edit sem nome',
@@ -155,9 +202,24 @@ export async function saveCurrent(): Promise<void> {
       audio: st.audio.kind === 'file' ? { kind: 'file', name: st.audio.name } : st.audio,
       brief: st.brief,
       people: st.people,
+      files,
     },
   };
+  // o projeto entra na lista na hora (antes só depois de copiar o vídeo inteiro: saiu antes disso, sumia)
   await tx('projects', 'readwrite', (s) => s.put(rec));
+  for (const [key, blob] of toWrite) {
+    try {
+      await writeShared(files[key], blob);
+      done.add(key);
+      // a cópia antiga só deste projeto (jeito anterior) não precisa mais
+      await removeOwn(id, key);
+    } catch (e) {
+      console.warn('Edyx: vídeo não guardado', e);
+      const name = key === 'reference' ? 'o edit de referência' : st.clips.find((c) => c.id === key)?.name ?? 'um vídeo';
+      st.setNotice([...st.notice.filter((n) => !n.startsWith('Sem espaço')), `Sem espaço no aparelho pra guardar ${name}. O edit ficou salvo; ao abrir de novo, adicione esse vídeo outra vez (ou apague projetos antigos).`]);
+      break;
+    }
+  }
 }
 
 /** Começa um projeto novo pro edit que acabou de ser montado. */
@@ -190,7 +252,8 @@ export async function openProject(id: string): Promise<string[]> {
   if (!rec) throw new Error('Projeto não encontrado.');
   const missing: string[] = [];
   const urlOf = async (key: string, name: string) => {
-    const b = await readFile(id, key);
+    const sig = rec.data.files?.[key];
+    const b = (sig ? await readShared(sig) : undefined) ?? await readFile(id, key);
     if (!b) { missing.push(name); return ''; }
     const url = URL.createObjectURL(b);
     keepFile(url, b);
@@ -236,14 +299,18 @@ export async function deleteProject(id: string) {
   await tx('projects', 'readwrite', (s) => s.delete(id));
   savedFiles.delete(id);
   await removeFiles(id);
+  await sweepShared();
 }
 
 export async function duplicateProject(id: string) {
   const rec = await tx<ProjectRecord | undefined>('projects', 'readonly', (s) => s.get(id));
   if (!rec) return;
   const nid = uid();
-  const keys = [...rec.data.clips.map((c) => c.id), 'reference', 'audio'];
-  for (const k of keys) { const b = await readFile(id, k); if (b) await writeFile(nid, k, b); }
+  // projeto novo já aponta pros arquivos compartilhados; o antigo (cópia por projeto) é copiado como antes
+  if (!rec.data.files) {
+    const keys = [...rec.data.clips.map((c) => c.id), 'reference', 'audio'];
+    for (const k of keys) { const b = await readFile(id, k); if (b) await writeFile(nid, k, b); }
+  }
   await tx('projects', 'readwrite', (s) => s.put({ ...rec, id: nid, name: `${rec.name} (cópia)`, createdAt: Date.now(), updatedAt: Date.now() }));
 }
 

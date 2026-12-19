@@ -383,3 +383,9 @@ exatamente na dobra (top: 50%). Componente: src/components/Logo.tsx (`animate` =
 - Escolha de cena: corte da referência sem rosto achado num edit de closes (mediana dos rostos > 0,3) prefere a
   cena com o rosto mais fechado (`refTypicalFace`). Elenco: rosto vai pro principal com distância < 0,53 e folga
   0,04 (antes 0,5 e 0,08 deixavam de fora o close do loiro e ele com a moça).
+- Projetos sumindo: cada projeto guardava a própria cópia do vídeo (395 MB do episódio em 2560); poucos projetos
+  enchiam o espaço do navegador (3,2 GB, sem `persist`) e ele apagava TUDO do Edyx. Agora os vídeos ficam em
+  edyx/shared (OPFS, ou IndexedDB 'shared/<sig>'), uma vez só pra todos os projetos (`sigOf` = tamanho + SHA-256 do
+  1º e do último MB); `data.files` liga chave → assinatura. O projeto é gravado ANTES dos vídeos (aparece na lista
+  na hora); vídeo que não cabe vira aviso "Sem espaço…". Apagar varre o que ninguém usa (`sweepShared`); duplicar
+  não copia. Projeto do jeito antigo migra pro compartilhado no próximo salvamento (e a cópia própria sai).
