@@ -272,9 +272,9 @@ export function StartScreen() {
       if (local.bw) recipe.colorGrade = 'bw';
       // movimento de câmera da referência (pan, zoom, giro quadro a quadro): a cena mexe no mesmo ritmo do edit
       let camN = 0;
-      // lido sempre (EDYX_NOCAM no localStorage desliga); liga só nos cortes em que a câmera da referência anda de
-      // verdade (pan ≥ 5%, zoom ≥ 6%, giro ≥ 2°): movimento pequeno parecia um balanço inventado
-      if (!localStorage.getItem('EDYX_NOCAM')) try {
+      // vem DESLIGADO e lia ~2,5 min em toda análise: agora o painel do corte lê só quando a pessoa liga (CamSwitch).
+      // EDYX_CAM no localStorage lê aqui de novo (teste).
+      if (localStorage.getItem('EDYX_CAM')) try {
         const cams = await readRefCamera(ref, recipe.slots, recipe.fps ?? 30, (p) => s.setProgress('Copiando o movimento de câmera de cada corte…', 0.86 + p * 0.02));
         recipe.slots = recipe.slots.map((sl, i) => {
           if (!cams[i]) return sl;

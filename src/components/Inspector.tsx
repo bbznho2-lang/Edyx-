@@ -10,6 +10,7 @@ import { CURVES, curvePath, type CurveId } from '../render/speed';
 
 const fmtT = (t: number) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`;
 import type { Slot } from '../types';
+import { readRefCamera } from '../analysis/refCamera';
 
 
 export function splitAt(id: string, t: number) {
@@ -241,13 +242,8 @@ export function Inspector({ initial = 'video' }: { initial?: Tab } = {}) {
               )}
             </div>
             {slot.keys && slot.keys.length > 1 && <MeasuredKeys slot={slot} set={set} />}
-            {slot.cam && slot.cam.length > 1 && !(slot.keys && slot.keys.length > 1 && slot.keysOn !== false) && (
-              <div className="field">
-                <label className="switch">
-                  <input type="checkbox" checked={slot.camOn === true} onChange={(e) => set({ camOn: e.target.checked })} />
-                  <span>Imitar o movimento de câmera da referência (desligado: a cena fica como foi filmada)</span>
-                </label>
-              </div>
+            {!slot.flat && slot.end - slot.start >= 0.2 && !(slot.keys && slot.keys.length > 1 && slot.keysOn !== false) && (
+              <CamSwitch slot={slot} set={set} />
             )}
             {clip && (
               <div className="field">
@@ -315,6 +311,36 @@ export function Inspector({ initial = 'video' }: { initial?: Tab } = {}) {
  * Keyframes medidos quadro a quadro na referência: resumo do que foi achado, gráfico do zoom, giro e luz ao longo
  * do corte, e um botão pra usar ou não (desligado volta pro enquadramento simples).
  */
+/** Movimento de câmera da referência: lido só quando a pessoa liga (lia em toda análise, ~2,5 min, pra uma opção
+ * que vem desligada). Projeto antigo já tem o caminho guardado em slot.cam. */
+function CamSwitch({ slot, set }: { slot: Slot; set: (p: Partial<Slot>) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const toggle = async (on: boolean) => {
+    setMsg('');
+    if (!on || (slot.cam && slot.cam.length > 1)) { set({ camOn: on }); return; }
+    const st = useStore.getState();
+    const ref = st.reference?.url;
+    if (!ref) { setMsg('A referência não está neste aparelho.'); return; }
+    setBusy(true);
+    try {
+      const [c] = await readRefCamera(ref, [slot], st.recipe.fps ?? 30);
+      if (c && c.length > 1) set({ cam: c, camOn: true });
+      else setMsg('A câmera da referência fica parada neste corte.');
+    } catch (e) { setMsg('Não consegui ler o movimento da referência.'); console.warn('[edyx] câmera', e); }
+    finally { setBusy(false); }
+  };
+  return (
+    <div className="field">
+      <label className="switch">
+        <input type="checkbox" checked={slot.camOn === true} disabled={busy} onChange={(e) => void toggle(e.target.checked)} />
+        <span>{busy ? 'Lendo o movimento da referência…' : 'Imitar o movimento de câmera da referência (desligado: a cena fica como foi filmada)'}</span>
+      </label>
+      {msg && <span className="hint">{msg}</span>}
+    </div>
+  );
+}
+
 function MeasuredKeys({ slot, set }: { slot: import('../types').Slot; set: (p: Partial<import('../types').Slot>) => void }) {
   const keys = slot.keys!;
   const on = slot.keysOn !== false;

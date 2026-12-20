@@ -599,3 +599,10 @@ exatamente na dobra (top: 50%). Componente: src/components/Logo.tsx (`animate` =
   IA só com id da biblioteca e confiança ≥ 0,5, senão nota), videoAnalysis (etapas), editMap (`validateMap`: id fora
   da biblioteca vira 'unknown'/'none' com nota). App: src/services/aiJobs.ts (envio, criar, acompanhar, cancelar);
   a biblioteca vai na tarefa (`DESC` de transAI + `EFFECTS`). Janela da IA mostra o estado real de cada IA do servidor.
+- Análise sem travar a tela (medido com ref2 + honey2 2560 de 6 min): antes 15 min de análise com a tela travada
+  534 s (77% no corte das cenas, até 0,44 s por vez). Corte das cenas num Worker (src/analysis/scanWorker.ts; medida
+  em scanCore.ts: `measurePixels`, `grayOf`, `sceneKeeper`, a mesma na tela e no Worker): 91/91 cenas iguais,
+  travada 190 s → 5 s nessa etapa; ref2: cenas, quadros e miniaturas idênticos. Sem Worker/OffscreenCanvas/
+  VideoDecoder ou se falhar → `scanByDecode` na tela (`EDYX_SCAN_MAIN` força). Movimento de câmera não é mais lido
+  na análise (~2,5 min pra uma opção que vem desligada): o painel do corte (`CamSwitch` em Inspector) lê aquele corte
+  quando a pessoa liga; `EDYX_CAM` no localStorage lê na análise.

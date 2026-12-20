@@ -75,39 +75,13 @@ export type Sample = { t: number; diff: number; layout: number; luma: number; fr
 export const THUMB_W = 64, THUMB_H = 36;
 export const videoIndex = new Map<string, { t: number; g: Uint8Array }[]>();
 
-const BINS = 16;
+import { measurePixels, BINS } from './scanCore';
 /**
  * Mede a troca de plano por dois jeitos: as cores (histograma) e a posição das coisas (imagem em blocos 8x8).
  * Só as cores não bastam: plano e contraplano na mesma sala têm as mesmas cores.
  */
 function measure(ctx: CanvasRenderingContext2D, w: number, h: number, prev: Float32Array | null) {
-  const d = ctx.getImageData(0, 0, w, h).data;
-  const hist = new Float32Array(BINS * 3 + 64);
-  let lum = 0;
-  const bw = w / 8, bh = h / 8;
-  for (let i = 0, p = 0; i < d.length; i += 4, p++) {
-    hist[(d[i] * BINS) >> 8]++;
-    hist[BINS + ((d[i + 1] * BINS) >> 8)]++;
-    hist[2 * BINS + ((d[i + 2] * BINS) >> 8)]++;
-    const l = 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
-    lum += l;
-    const x = p % w, y = (p / w) | 0;
-    hist[BINS * 3 + ((y / bh) | 0) * 8 + ((x / bw) | 0)] += l;
-  }
-  const n = w * h;
-  const per = n / 64;
-  let diff = 0;
-  if (prev) {
-    let hd = 0;
-    for (let i = 0; i < BINS * 3; i++) hd += Math.abs(hist[i] - prev[i]);
-    hd /= n * 3; // 0..2
-    let bd = 0;
-    for (let i = BINS * 3; i < hist.length; i++) bd += Math.abs(hist[i] - prev[i]) / per;
-    bd /= 64 * 255; // 0..1: quanto a imagem mudou de lugar
-    diff = hd;
-    return { hist, diff, layout: bd, luma: lum / n / 255 };
-  }
-  return { hist, diff, layout: 0, luma: lum / n / 255 };
+  return measurePixels(ctx.getImageData(0, 0, w, h).data, w, h, prev);
 }
 
 /**
@@ -583,6 +557,28 @@ async function scanByDecode(clip: Clip, step: number, keep: (t: number, diff: nu
   } finally { (input as any).dispose?.(); }
 }
 
+const canScanInWorker = () =>
+  typeof Worker !== 'undefined' && typeof OffscreenCanvas !== 'undefined' && typeof VideoDecoder !== 'undefined' && !localStorage.getItem('EDYX_SCAN_MAIN');
+
+/** Mesma leitura do scanByDecode, num Worker (scanWorker.ts). */
+async function scanInWorker(clip: Clip, step: number, onProgress: (p: number) => void): Promise<Sample[]> {
+  const blob = await (await fetch(clip.url)).blob();
+  const worker = new Worker(new URL('./scanWorker.ts', import.meta.url), { type: 'module' });
+  try {
+    return await new Promise<Sample[]>((ok, bad) => {
+      worker.onmessage = (ev) => {
+        const m = ev.data;
+        if (m.type === 'progress') onProgress(m.p);
+        else if (m.type === 'frame') { if (m.first) feed.scene(m.url, m.t); }
+        else if (m.type === 'done') { onProgress(1); ok(m.samples as Sample[]); }
+        else if (m.type === 'error') bad(new Error(m.message));
+      };
+      worker.onerror = (e) => bad(new Error(e.message || 'Worker parou'));
+      worker.postMessage({ blob, step, width: clip.width, height: clip.height });
+    });
+  } finally { worker.terminate(); }
+}
+
 export async function detectScenes(clip: Clip, onProgress: (p: number) => void): Promise<Scene[]> {
   const step = clip.duration > 600 ? 0.25 : clip.duration > 120 ? 0.15 : 0.1;
   // guarda 2 quadros de cada cena (0,4 s e 1,6 s depois do corte): miniatura, rostos e IA
@@ -602,7 +598,13 @@ export async function detectScenes(clip: Clip, onProgress: (p: number) => void):
   let samples: Sample[] = [];
   // a tela de espera mostra cada cena nova assim que ela aparece (1º quadro guardado de cada plano)
   const shown = (t: number, url: string) => { if (firstOfScene) feed.scene(url, t); };
-  try { samples = await scanByDecode(clip, step, keep, onProgress, shown); } catch (e) { console.warn('[edyx] leitura por decodificação falhou', e); samples = []; }
+  // no Worker (a tela não trava); sem Worker/OffscreenCanvas/WebCodecs ou se falhar, na tela como antes
+  let viaWorker = false;
+  if (canScanInWorker()) {
+    try { samples = await scanInWorker(clip, step, onProgress); viaWorker = samples.length > 0; }
+    catch (e) { console.warn('[edyx] corte das cenas no Worker falhou, lendo na tela', e); samples = []; }
+  }
+  if (!viaWorker) try { samples = await scanByDecode(clip, step, keep, onProgress, shown); } catch (e) { console.warn('[edyx] leitura por decodificação falhou', e); samples = []; }
   if (samples.length < 3 && (!clip.width || !clip.height)) samples = []; // o navegador nem abriu a imagem
   else if (samples.length < 3) {
     lastCut = 0; wants = [0.4, 1.6];
