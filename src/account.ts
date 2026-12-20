@@ -11,6 +11,8 @@ export const ADMIN_EMAIL = 'lukacaldass@gmail.com';
 
 let sb: SupabaseClient | null = null;
 export const accountsOn = () => !!(URL_ && KEY);
+/** Cliente do Supabase (null sem contas). */
+export const supabase = () => client();
 function client(): SupabaseClient | null {
   if (!accountsOn()) return null;
   sb ??= createClient(URL_!, KEY!, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });

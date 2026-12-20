@@ -589,3 +589,13 @@ exatamente na dobra (top: 50%). Componente: src/components/Logo.tsx (`animate` =
     "Recriar edit" preso embaixo quando dá pra criar.
   - Celular deitado (`orientation: landscape` e altura ≤ 520): player à esquerda, timeline e ferramentas à direita;
     gaveta abre à direita na altura toda.
+- Camada de IA no servidor (plano em docs/PLANO_IA.md; decisão da pessoa: só a REFERÊNCIA sobe, export fica no aparelho):
+  migration 0003 (`jobs` com estado/etapa/progresso/erro e `providers` por IA, `analyses` com o mapa, bucket privado
+  `refs` de 50 MB com pasta por conta). Função `edyx-jobs` (health/create/status/cancel/result; tarefa roda com
+  `EdgeRuntime.waitUntil`; parada há 7 min vira "falhou"; até 2 por vez; 5 créditos com IA) e `edyx-webhook`
+  (Replicate, assinatura conferida, `--no-verify-jwt`). Serviços em supabase/functions/_shared: env (secret que falta
+  → `MissingKey`, nunca simula), gemini (File API: envio retomável → ACTIVE → pergunta com `video_metadata.fps` ≤ 24
+  e schema → apaga), replicate, huggingface, recognition (cenas/transições/efeitos: medido no aparelho vale mais;
+  IA só com id da biblioteca e confiança ≥ 0,5, senão nota), videoAnalysis (etapas), editMap (`validateMap`: id fora
+  da biblioteca vira 'unknown'/'none' com nota). App: src/services/aiJobs.ts (envio, criar, acompanhar, cancelar);
+  a biblioteca vai na tarefa (`DESC` de transAI + `EFFECTS`). Janela da IA mostra o estado real de cada IA do servidor.

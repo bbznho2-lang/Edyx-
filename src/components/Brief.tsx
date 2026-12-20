@@ -1,8 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useStore } from '../store';
 import { PROMPT_SUGGESTIONS, applyBrief, readBrief } from '../brief';
 import { hasAI, getKey, setKey, viaClaude , geminiOn, setGemini, serverAI } from '../ai';
 import { IconMagic, IconClose } from './Icons';
+import { accountsOn, useAccount } from '../account';
+import { health, type Health } from '../services/aiJobs';
 
 /** Campo do pedido com prompts recomendados. Com `withApply`, mostra o botão que aplica o pedido no edit. */
 export function BriefBox({ withApply, id = 'brief' }: { withApply?: boolean; id?: string }) {
@@ -57,6 +59,36 @@ export function BriefBox({ withApply, id = 'brief' }: { withApply?: boolean; id?
   );
 }
 
+const PROVIDER_NAME: Record<string, string> = { claude: 'Claude', gemini: 'Gemini (análise do vídeo)', replicate: 'Replicate (TransVLM)', huggingface: 'Hugging Face' };
+
+/** Estado real das IAs do servidor: pronta ou qual secret falta (nunca mostra chave). */
+function IntegrationsStatus() {
+  const acc = useAccount();
+  const [h, setH] = useState<Health | null>(null);
+  const [err, setErr] = useState('');
+  useEffect(() => {
+    if (!acc) return;
+    let live = true;
+    health().then((x) => live && setH(x)).catch((e) => live && setErr(e instanceof Error ? e.message : String(e)));
+    return () => { live = false; };
+  }, [acc?.id]);
+  if (!accountsOn()) return null;
+  if (!acc) return <p className="hint">Entre na sua conta pra ver o estado das IAs do servidor.</p>;
+  if (err) return <p className="hint"><span className="dot" /> Servidor de IA fora do ar: {err}</p>;
+  if (!h) return <p className="hint">Conferindo as IAs do servidor…</p>;
+  return (
+    <div className="ai-status">
+      <b>IAs do servidor</b>
+      {Object.entries(h.integrations).map(([p, v]) => (
+        <div key={p} className="ai-status-row">
+          <span className={v.ready ? 'dot on' : 'dot'} /> {PROVIDER_NAME[p] ?? p}:{' '}
+          {v.ready ? 'configurada' : <>falta configurar <code>{v.missing.join(', ')}</code></>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 /** Janela pra colar a chave da IA (fica só neste navegador). */
 export function AiModal() {
   const open = useStore((s) => s.aiOpen);
@@ -85,6 +117,7 @@ export function AiModal() {
           <button className="btn primary" disabled={!val.trim().startsWith('sk-')} onClick={() => { setKey(val); close(); }}>Salvar</button>
         </div>
         </>}
+        <IntegrationsStatus />
         {serverAI() && (
           <label className="switch">
             <input type="checkbox" checked={gem} onChange={(e) => { setGemini(e.target.checked); setGem(e.target.checked); }} />

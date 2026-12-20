@@ -7,7 +7,7 @@ import type { Slot, TransitionId } from '../types';
  * antes e os 4 depois do corte (quadro a quadro, no fps da referência), numerados. A IA vê o que a leitura por
  * números não separa (zoom, giro, whip, desfoque, glitch, dissolver, flash). O que ela não vê com clareza = "cut".
  */
-const DESC: Record<string, string> = {
+export const DESC: Record<string, string> = {
   cut: 'corte seco (a imagem troca de um quadro pro outro, sem nada no meio)',
   flash_white: 'flash branco (1–3 quadros brancos ou estourados no corte)',
   flash_black: 'escurece pro preto (fade/flash preto) e volta na outra cena',
