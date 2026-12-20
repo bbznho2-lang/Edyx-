@@ -272,14 +272,17 @@ export function StartScreen() {
       if (local.bw) recipe.colorGrade = 'bw';
       // movimento de câmera da referência (pan, zoom, giro quadro a quadro): a cena mexe no mesmo ritmo do edit
       let camN = 0;
-      // desligado por padrão e lento: só lê se a pessoa já pediu (`EDYX_CAM` no localStorage, pra teste)
-      if (localStorage.getItem('EDYX_CAM')) try {
+      // lido sempre (EDYX_NOCAM no localStorage desliga); liga só nos cortes em que a câmera da referência anda de
+      // verdade (pan ≥ 5%, zoom ≥ 6%, giro ≥ 2°): movimento pequeno parecia um balanço inventado
+      if (!localStorage.getItem('EDYX_NOCAM')) try {
         const cams = await readRefCamera(ref, recipe.slots, recipe.fps ?? 30, (p) => s.setProgress('Copiando o movimento de câmera de cada corte…', 0.86 + p * 0.02));
         recipe.slots = recipe.slots.map((sl, i) => {
           if (!cams[i]) return sl;
           camN++;
-          // guardado, mas desligado: só entra se a pessoa ligar no corte (sozinho parecia um balanço inventado)
-          return { ...sl, cam: cams[i] };
+          const c = cams[i]!, rg = (k: 'x' | 'y' | 'z' | 'r') => Math.max(...c.map((q) => q[k])) - Math.min(...c.map((q) => q[k]));
+          const zs = c.map((q) => q.z);
+          const strong = rg('x') >= 0.05 || rg('y') >= 0.05 || Math.max(...zs) / Math.max(0.01, Math.min(...zs)) >= 1.06 || rg('r') >= 0.035;
+          return { ...sl, cam: c, camOn: strong ? true : sl.camOn };
         });
       } catch (e) { console.warn('[edyx] movimento de câmera não lido', e); }
       alive();
@@ -319,6 +322,10 @@ export function StartScreen() {
         // senão normal). Antes todo corte saía 0,5x: referência com ação em velocidade normal virava câmera lenta.
         const asked = readBrief(useStore.getState().brief).speed;
         if (asked !== undefined) recipe.slots = recipe.slots.map((x) => (x.flat ? x : { ...x, speed: asked, smooth: asked < 1 ? true : x.smooth }));
+        // Sem a busca da mesma cena (padrão), os vídeos são tratados como de outra série no elenco: a pessoa principal é
+        // quem mais aparece nos SEUS vídeos. Antes um rosto parecido com o da referência (engano entre atores) virava
+        // "a mesma pessoa" e só ela podia entrar (ref2 + honey2: o de bigode no lugar do sem bigode, 30 cenas).
+        if (!localStorage.getItem('EDYX_ALIGN') && recipe.people?.length) recipe.otherShow = true;
         recipe.slots = distribute(recipe.slots, scenes, 'none', recipe);
         showPlaced(recipe.slots, scenes);
         // As cenas vêm dos SEUS vídeos, escolhidas por serem boas (rosto no meio, boca fechada, sem repetir), não

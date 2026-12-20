@@ -33,6 +33,12 @@ function motionOf(a: Uint8ClampedArray, b: Uint8ClampedArray) {
   for (let i = 0; i < a.length; i += 4) s += Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]);
   return Math.min(1, s / (a.length / 4) / 3 / 60); // 0 parado … 1 muito movimento
 }
+/** diferença média de cinza (0–255) entre 2 quadros RGBA do mesmo tamanho */
+function grayDiff(a: Uint8ClampedArray, b: Uint8ClampedArray) {
+  let s = 0;
+  for (let i = 0; i < a.length; i += 4) s += Math.abs((a[i] * 0.299 + a[i + 1] * 0.587 + a[i + 2] * 0.114) - (b[i] * 0.299 + b[i + 1] * 0.587 + b[i + 2] * 0.114));
+  return s / (a.length / 4);
+}
 const loadImg = (src: string) => new Promise<HTMLImageElement>((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
 
 /** Mede os cortes da referência (quadro do meio pra rosto e cor; 25% e 75% pra movimento). */
@@ -46,7 +52,9 @@ export async function referenceFeatures(src: Blob | string, slots: Slot[], onPro
   // (e a 30% se no meio não tiver rosto)
   const plan = slots.map((s) => {
     const d = s.end - s.start, iv = Math.min(1.2, d * 0.8), t1 = s.start + (d - iv) / 2;
-    return { a: t1, b: t1 + iv, m: s.start + d * 0.5, f: s.start + d * 0.3, d, iv };
+    // r0/r1: 0,15 s no meio do corte (dentro dele), pra comparar com o movimento dos trechos das cenas
+    const h = Math.min(0.075, d * 0.3);
+    return { a: t1, b: t1 + iv, m: s.start + d * 0.5, f: s.start + d * 0.3, d, iv, r0: s.start + d * 0.5 - h, r1: s.start + d * 0.5 + h };
   });
   const k4 = (t: number) => (+Math.max(0, t).toFixed(4)).toString();
   const BATCH = 10;
@@ -57,7 +65,7 @@ export async function referenceFeatures(src: Blob | string, slots: Slot[], onPro
     const need: number[] = [], faceT = new Set<string>();
     for (let k = k0; k < k1; k++) {
       const p = plan[k];
-      need.push(p.a, p.b, p.m);
+      need.push(p.a, p.b, p.m, p.r0, p.r1);
       faceT.add(k4(p.m)); // o quadro do meio fica guardado sempre: rosto e IA de imagem
       if (faces) { need.push(p.f); if (p.d > 0.5) faceT.add(k4(p.f)); }
     }
@@ -90,7 +98,9 @@ export async function referenceFeatures(src: Blob | string, slots: Slot[], onPro
       }
       refHits[k] = hits;
       const fi = biggest(hits) ?? { size: 0, x: -1, y: -1 };
-      out.push({ face: fi.size, fx: fi.x, fy: fi.y, faceOk: faces, motion: Math.min(1, motionOf(a.px, b.px) * Math.sqrt(1.2 / Math.max(0.1, p.iv))), bright: m.bright, sat: m.sat, warm: m.warm, con: m.con, emb: embOf.get(k) ?? null });
+      const q0 = stats.get(k4(p.r0)), q1 = stats.get(k4(p.r1));
+      const rate = q0 && q1 ? grayDiff(q0.px, q1.px) / ((p.r1 - p.r0) / 0.15) : undefined;
+      out.push({ face: fi.size, fx: fi.x, fy: fi.y, faceOk: faces, rate, motion: Math.min(1, motionOf(a.px, b.px) * Math.sqrt(1.2 / Math.max(0.1, p.iv))), bright: m.bright, sat: m.sat, warm: m.warm, con: m.con, emb: embOf.get(k) ?? null });
       onProgress((k + 1) / slots.length);
     }
   }
@@ -202,6 +212,8 @@ export function matchScenesToReference(slots: Slot[], scenes: Scene[], keep: Kee
   // trechos de cada cena já usados (cena longa dá vários cortes, cada um num momento bem longe do outro)
   const usedWins = new Map<string, [number, number][]>();
   const motion = motionTrack(pool);
+  const rates = slots.map((s) => s.refFeat?.rate).filter((v): v is number => v !== undefined).sort((a, b) => a - b);
+  const refMid = rates.length ? rates[rates.length >> 1] : 0;
   // trecho da cena: o momento que mais mexe (a referência é um edit: câmera e gente andando no ritmo), longe dos
   // trechos já usados (2º uso de uma cena tem que parecer outro plano, não o mesmo 1 s depois). w = início (0,1 s)
   const windowOf = (sc: Scene, need: number) => {
@@ -239,11 +251,12 @@ export function matchScenesToReference(slots: Slot[], scenes: Scene[], keep: Kee
         const sc = free[j], len = sc.end - sc.start;
         const win = windowOf(sc, need);
         if (!win) continue;
-        const short = len < need ? (refSlow ? Math.min(1.5, (need - len) / need * 1.5) : 4) : 0;
+        // cena mais curta que o corte: o engine desacelera ela (sourceTime). Custa pouco: com 4 (antes), sem slowed na
+        // referência, os closes curtos do personagem saíam e sobravam planos longos (chão, costas, outra pessoa)
+        const short = len < need ? Math.min(refSlow ? 1.5 : 1.2, (need - len) / need * (refSlow ? 1.5 : 1.2)) : 0;
         const uses = usedWins.get(sc.id)?.length ?? 0;
         const cost = shotDistance(sl.refFeat!, sc.features!) + castCost(rule, sl.refFeat!, sc.features!) + short
-          // trecho parado num corte da referência que mexe custa (até 0,8)
-          + (win.m >= 0 ? 0.8 * Math.max(0, sl.refFeat!.motion) * (1 - Math.min(1, win.m / motion.high)) : 0)
+          + moveCost(sl.refFeat!, win.m, motion.high, refMid, motion.mid)
           // cena repetida só depois de usar todas as novas, e nunca no corte do lado
           + (uses ? 2.5 + uses * 0.5 : 0) + (near.has(sc.id) ? 6 : 0);
         if (cost < best.cost) best = { i, j, cost, w: win.w, off: win.off };
@@ -259,7 +272,8 @@ export function matchScenesToReference(slots: Slot[], scenes: Scene[], keep: Kee
       mismatch: (() => {
         // o aviso olha o mesmo de antes (plano, movimento, cor, pessoa) e, à parte, o jeito da imagem
         const sim = similarity(sl.refFeat!.emb, sc.features!.emb);
-        const base = best.cost - (sim != null ? (1 - sim) * EMB_W : 0);
+        // só o plano e a pessoa (sem o custo de movimento, repetição e trecho): o resto não é "cena errada"
+        const base = shotDistance(sl.refFeat!, sc.features!) + castCost(rule, sl.refFeat!, sc.features!) - (sim != null ? (1 - sim) * EMB_W : 0);
         // a cena não precisa ser igual à da referência: "!" só quando é bem diferente no tipo de plano/pessoa
         if (base > 1.6) return castCost(rule, sl.refFeat!, sc.features!) >= 1.6 ? 'sem a mesma pessoa da referência' : mismatchReason(sl.refFeat!, sc.features!);
         return undefined;
@@ -631,6 +645,21 @@ function castCost(rule: ReturnType<typeof castRule>, r: ShotFeatures, s: ShotFea
  * cortar as cenas: diferença média entre miniaturas seguidas. `at` = média no trecho (-1 sem índice);
  * `high` = 85% dos momentos das cenas mexem menos que isso (régua do que é mexer bastante).
  */
+/**
+ * Trecho da cena que mexe menos que o corte da referência custa (até 1,6); bem mais que uma referência parada, até 0,4.
+ * Os dois na mesma medida (cinza 64x36 em 0,15 s). Sem a medida nova (projeto antigo): o jeito antigo (até 0,8).
+ */
+function moveCost(rf: ShotFeatures, m: number, high: number, refMid: number, mid: number) {
+  if (m < 0) return 0;
+  if (rf.rate === undefined || refMid <= 0 || mid <= 0) return 0.8 * Math.max(0, rf.motion) * (1 - Math.min(1, m / high));
+  // relativo: o edit (com efeitos) mexe muito mais que cena de série; o que conta é mexer mais ou menos que o normal
+  // de cada lado. Só desempate (até 0,3): com 1,0 vinham plano aberto, chão e outra pessoa (teste ref2 + honey2); o
+  // movimento do edit vem da câmera medida (`camOn`), que mexe a cena boa sem trocar por uma pior.
+  const r = rf.rate / refMid, s = m / mid;
+  if (r > s) return 0.3 * Math.min(1, (r - s) / r);
+  return 0.1 * Math.min(1, (s - r) / s);
+}
+
 export function motionTrack(pool: Scene[]) {
   const per = new Map<string, { t: number; m: number }[]>();
   const all: number[] = [];
@@ -650,6 +679,7 @@ export function motionTrack(pool: Scene[]) {
   for (const sc of pool) for (const p of per.get(sc.clipId) ?? []) if (p.t > sc.start + 0.05 && p.t < sc.end - 0.05) all.push(p.m);
   all.sort((a, b) => a - b);
   const high = all.length ? Math.max(0.5, all[Math.floor(all.length * 0.85)]) : 1;
+  const mid = all.length ? Math.max(0.2, all[all.length >> 1]) : 1;
   const at = (sc: Scene, off: number, span: number) => {
     const list = per.get(sc.clipId);
     if (!list) return -1;
@@ -658,5 +688,5 @@ export function motionTrack(pool: Scene[]) {
     for (const p of list) if (p.t >= Math.max(sc.start + 0.05, off) && p.t <= end) { s += p.m; n++; }
     return n ? s / n : -1;
   };
-  return { at, high };
+  return { at, high, mid };
 }

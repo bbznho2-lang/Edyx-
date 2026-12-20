@@ -246,6 +246,8 @@ export type Clip = {
 /** Medidas de um plano pra comparar cortes da referência com cenas: rosto (tipo de plano), movimento e cor. */
 export type ShotFeatures = {
   face: number; faceOk: boolean; motion: number; bright: number; sat: number; warm: number;
+  /** movimento no miolo do corte: diferença média de cinza 64x36 em 0,15 s (mesma medida do `motionTrack` das cenas) */
+  rate?: number;
   /** "jeito" da imagem (MobileCLIP, 512 números de comprimento 1), quando a IA de imagem carregou */
   emb?: number[] | null;
   /** onde está o rosto (0 a 1), -1 sem rosto */

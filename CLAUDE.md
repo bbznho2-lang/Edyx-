@@ -539,3 +539,17 @@ exatamente na dobra (top: 50%). Componente: src/components/Logo.tsx (`animate` =
 - Comparação real ref2 × Edyx (honey2): tempo dos cortes igual; P&B, glitch colorido e flashes copiados. Continua
   diferente: a referência tem ação e câmera andando (corrida, água, whip borrado dentro do corte) e as cenas do honey2
   são conversa parada; o movimento de câmera medido (`camOn`) fica desligado.
+- Movimento na escolha do trecho: a medida antiga não servia (referência saturava em 1,0 com quadros a 1,2 s; cenas
+  com 1 quadro guardado ficavam −1). Agora `refFeat.rate` = diferença de cinza 64x36 em 0,15 s no meio do corte, a
+  mesma medida do `motionTrack` dos trechos das cenas (`videoIndex`). `moveCost`: trecho que mexe menos que o corte
+  é RELATIVO (corte/mediana da referência contra trecho/mediana das cenas) e só desempata (até 0,3): com peso
+  alto vinham plano aberto, chão e outra pessoa. O movimento do edit vem da câmera medida. O "!" olha só plano e pessoa.
+- Movimento de câmera da referência lido sempre na análise (`EDYX_NOCAM` desliga) e ligado (`camOn`) só nos cortes
+  em que a câmera anda de verdade: pan ≥ 5%, zoom ≥ 6% ou giro ≥ 2°.
+- Cena mais curta que o corte custa no máximo 1,2 (1,5 se a referência é slowed): o engine desacelera ela. Era 4 sem
+  slowed na referência; com a velocidade medida (normal) os closes curtos do personagem saíam e entravam chão, costas
+  e outra pessoa.
+- Elenco sem a busca da mesma cena (padrão): `recipe.otherShow = true` antes do `distribute` (StartScreen). Sem isso
+  um rosto da referência "batia" com um dos vídeos (engano entre atores, grupo misturado com o de bigode) e só ele podia
+  entrar. ref2 + honey2: antes 5 cortes sem rosto e o de bigode; depois 20/20 com rosto, 16 do sem bigode (#11, o que
+  mais aparece) e 4 da moça onde a referência mostra a Katniss.
