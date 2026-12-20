@@ -556,6 +556,7 @@ export class Engine {
       if (outT === 'spin') { rot += e * 0.5; scale *= 1 + 0.15 * outP; zblur = Math.max(zblur, outP * 0.5); tile = true; }
       if (outT === 'blur') blur = Math.max(blur, 16 * outP);
       if (outT === 'rgb_blur') { mblur = [0.5 * outP, 0]; blur = Math.max(blur, 6 * outP); }
+      if (outT === 'blur_dark') { blur = Math.max(blur, 14 * outP); bright *= 1 - 0.8 * outP; }
       if (outT === 'exposure') bright *= 1 + 2.2 * outP * outP;
       if (outT === 'shake') { dx += Math.sin(t * 67) * 6 * k * outP; dy += Math.cos(t * 53) * 6 * k * outP; }
     }
@@ -569,6 +570,7 @@ export class Engine {
       if (inT === 'spin') { rot -= r * 0.5; scale *= 1 + 0.15 * (1 - inP); zblur = Math.max(zblur, (1 - inP) * 0.5); tile = true; }
       if (inT === 'blur') blur = Math.max(blur, 16 * (1 - inP));
       if (inT === 'rgb_blur') { mblur = [0.5 * (1 - inP), 0]; blur = Math.max(blur, 6 * (1 - inP)); }
+      if (inT === 'blur_dark') { blur = Math.max(blur, 14 * (1 - inP)); bright *= 1 - 0.8 * (1 - inP) * (1 - inP); }
       if (inT === 'exposure') bright *= 1 + 2.2 * (1 - inP) * (1 - inP);
       if (inT === 'shake') {
         const a = 18 * k * (1 - inP) * (1 - inP);

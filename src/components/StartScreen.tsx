@@ -282,7 +282,8 @@ export function StartScreen() {
           const c = cams[i]!, rg = (k: 'x' | 'y' | 'z' | 'r') => Math.max(...c.map((q) => q[k])) - Math.min(...c.map((q) => q[k]));
           const zs = c.map((q) => q.z);
           const strong = rg('x') >= 0.05 || rg('y') >= 0.05 || Math.max(...zs) / Math.max(0.01, Math.min(...zs)) >= 1.06 || rg('r') >= 0.035;
-          return { ...sl, cam: c, camOn: strong ? true : sl.camOn };
+          void strong; // guardado; ligar é escolha da pessoa no painel do corte (sozinho parecia movimento aleatório)
+          return { ...sl, cam: c };
         });
       } catch (e) { console.warn('[edyx] movimento de câmera não lido', e); }
       alive();
@@ -326,6 +327,8 @@ export function StartScreen() {
         // quem mais aparece nos SEUS vídeos. Antes um rosto parecido com o da referência (engano entre atores) virava
         // "a mesma pessoa" e só ela podia entrar (ref2 + honey2: o de bigode no lugar do sem bigode, 30 cenas).
         if (!localStorage.getItem('EDYX_ALIGN') && recipe.people?.length) recipe.otherShow = true;
+        // descrição pede uma pessoa só: só a principal entra (antes, sem IA, a moça fazia o papel da 2ª da referência)
+        if (readBrief(useStore.getState().brief).solo && !recipe.cast?.length) { const main = castRule(recipe)?.main; if (main !== undefined) recipe.cast = [main]; }
         recipe.slots = distribute(recipe.slots, scenes, 'none', recipe);
         showPlaced(recipe.slots, scenes);
         // As cenas vêm dos SEUS vídeos, escolhidas por serem boas (rosto no meio, boca fechada, sem repetir), não

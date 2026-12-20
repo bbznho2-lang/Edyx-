@@ -8,7 +8,7 @@ export type TransitionId =
   | 'cut' | 'flash_white' | 'flash_black' | 'double_flash' | 'exposure'
   | 'whip_left' | 'whip_right' | 'whip_up' | 'whip_down'
   | 'push_left' | 'push_right' | 'push_up' | 'push_down'
-  | 'zoom_thru' | 'zoom_back' | 'spin' | 'shake' | 'blur' | 'glitch' | 'glitch_color' | 'rgb_blur' | 'dissolve';
+  | 'zoom_thru' | 'zoom_back' | 'spin' | 'shake' | 'blur' | 'glitch' | 'glitch_color' | 'rgb_blur' | 'blur_dark' | 'dissolve';
 
 /** Um quadro do glitch colorido: faixa de cima até y (0–1) e a de baixo; ganho por canal [r,g,b] de cada faixa
  * (null = imagem limpa), se a faixa usa a imagem do corte anterior (snap) e o deslocamento (fração da largura). */

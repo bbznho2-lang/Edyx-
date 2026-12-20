@@ -27,7 +27,9 @@ export function readBrief(brief: string) {
     : /vintage|antig|retr[oô]/.test(b) ? 'vintage' : /cinema|cinematogr/.test(b) ? 'teal_orange' : undefined;
   const plain = /igual [aà] refer|sem efeito/.test(b);
   const visual = /personag|homem|mulher|menin|garot|barba|cabel|loir|moren|ruiv|roupa|terno|vestido|close|rosto|plano|casal|beij|chor|sorri|sozinh|escur|triste|feliz|legenda|texto|noite|chuva|olhar|só cenas|sem cenas/.test(b);
-  return { speed, grade, plain, visual };
+  // uma pessoa só ("só o homem…", "apenas ele", "um personagem só"): sem IA, vale a pessoa principal dos vídeos
+  const solo = /\bs[oó] (o|a|ele|ela|esse|essa)\b|\bapenas (o|a|ele|ela)\b|um personagem s[oó]|s[oó] um personagem|sozinh/.test(b);
+  return { speed, grade, plain, visual, solo };
 }
 
 export type ApplyReport = string[];

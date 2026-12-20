@@ -57,6 +57,7 @@ export const TRANSITIONS: { id: TransitionId; name: string; group: TrGroup }[] =
   { id: 'glitch', name: 'Glitch', group: 'Outras' },
   { id: 'glitch_color', name: 'Glitch colorido', group: 'Outras' },
   { id: 'rgb_blur', name: 'RGB borrado', group: 'Outras' },
+  { id: 'blur_dark', name: 'Escurecer desfocando', group: 'Outras' },
   { id: 'blur', name: 'Desfoque', group: 'Outras' },
 ];
 
@@ -82,6 +83,7 @@ export const TRANS_DUR: Record<TransitionId, { out: number; in: number }> = {
   glitch: { out: 0.1, in: 0.12 },
   glitch_color: { out: 0.1, in: 0.1 },
   rgb_blur: { out: 0.16, in: 0.12 },
+  blur_dark: { out: 0.1, in: 0.16 },
   blur: { out: 0.12, in: 0.14 },
   dissolve: { out: 0, in: 0.3 },
 };

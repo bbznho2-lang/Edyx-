@@ -24,6 +24,7 @@ const DESC: Record<string, string> = {
   shake: 'impacto/tremor forte bem no corte',
   glitch: 'glitch (RGB separado, faixas deslocadas, ruído digital)',
   glitch_color: 'glitch colorido (o quadro em faixas horizontais pintadas de magenta, ciano, amarelo ou vermelho, piscando)',
+  blur_dark: 'escurecer desfocando (a imagem escurece e borra no fim do corte; a próxima entra escura e borrada e foca)',
   rgb_blur: 'RGB borrado (canais vermelho/azul se afastam com borrão e a imagem escurece até a próxima)',
   blur: 'desfoque (as imagens ficam desfocadas no corte, sem direção)',
 };

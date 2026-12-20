@@ -553,3 +553,9 @@ exatamente na dobra (top: 50%). Componente: src/components/Logo.tsx (`animate` =
   um rosto da referência "batia" com um dos vídeos (engano entre atores, grupo misturado com o de bigode) e só ele podia
   entrar. ref2 + honey2: antes 5 cortes sem rosto e o de bigode; depois 20/20 com rosto, 16 do sem bigode (#11, o que
   mais aparece) e 4 da moça onde a referência mostra a Katniss.
+- Transição `blur_dark` ("Escurecer desfocando": a imagem escurece e borra até o corte, a próxima entra escura e
+  borrada e foca). É a passagem mais comum do ref2 (ganhou de flash preto em 7 passagens na comparação ±3 quadros).
+- Movimento de câmera medido volta a ficar DESLIGADO por padrão (ligado em 19 cortes parecia efeito aleatório); fica
+  guardado (`cam`) pra ligar no painel do corte.
+- Descrição com "só o/a …", "apenas ele/ela", "um personagem só" (`readBrief().solo`): sem IA, `recipe.cast` = a
+  pessoa principal dos vídeos antes do `distribute`. ref2 + honey2 "só o homem sem bigode": 20/20 cortes com ele.
