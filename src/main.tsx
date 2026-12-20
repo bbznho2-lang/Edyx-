@@ -8,10 +8,14 @@ import { Result } from './components/Result';
 import { Admin } from './components/Admin';
 import { startAccount } from './account';
 import { startAutosave } from './projects';
+import { startPerf } from './perf';
 import { onAIReady } from './ai';
 import { installBack, onBack } from './back';
 import { goHome } from './components/Editor';
 import './styles.css';
+// ligações da página pro motor de desenho (cópia leve no player, div dos vídeos)
+import './proxy';
+import './analysis/analyze';
 
 function App() {
   const screen = useStore((s) => s.screen);
@@ -34,6 +38,7 @@ function App() {
 
 startAccount();
 startAutosave();
+startPerf();
 installBack();
 // IA pela conta do Claude fica pronta um pouco depois de abrir: avisa a tela pra mostrar "IA ligada"
 onAIReady(() => useStore.setState({ aiReady: true } as any));

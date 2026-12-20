@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useStore } from '../store';
 import { exportFast, NoWebCodecs } from '../render/exportFast';
 import { exportVideo, QUALITY_SHORT, type Quality } from '../render/engine';
+import { perfMark } from '../perf';
 import { frameSize } from '../types';
 
 export function ExportModal({ onClose }: { onClose: () => void }) {
@@ -35,6 +36,7 @@ export function ExportModal({ onClose }: { onClose: () => void }) {
     try {
       const snap = { recipe: st.recipe, clips: st.clips, audio: st.audio, referenceUrl: st.reference?.url };
       let out;
+      const began = performance.now();
       try {
         // quadro a quadro (liso, nunca perde quadro); sem WebCodecs, volta pro export em tempo real
         out = await exportFast(snap, quality, setProgress, signal.current);
@@ -44,6 +46,7 @@ export function ExportModal({ onClose }: { onClose: () => void }) {
         out = { ...r, info: { ...r.info, mode: 'em tempo real (este navegador não monta quadro a quadro)' } };
       }
       const { blob, ext, info } = out;
+      perfMark('exportMs', performance.now() - began);
       setResult({ url: URL.createObjectURL(blob), ext, blob, info });
       setState('done');
     } catch (e: any) {

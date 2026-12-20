@@ -28,6 +28,9 @@ type ProjectData = {
   people: Person[];
   /** vídeo/música do projeto → arquivo guardado UMA vez pra todos os projetos (assinatura do conteúdo) */
   files?: Record<string, string>;
+  /** cenas e elenco gravados à parte (`<id>/__scenes` no store 'files'): só mudam na análise, e eram 6,6 MB
+   *  copiados a cada mudança do edit. Aqui ficam vazios. */
+  split?: boolean;
 };
 type ProjectRecord = ProjectMeta & { data: ProjectData };
 
@@ -183,13 +186,27 @@ const savedFiles = new Map<string, Set<string>>(); // projeto → arquivos já g
 function fileKeyOfAudio(a: AudioSource) { return a.kind === 'file' ? 'audio' : ''; }
 
 /** Grava o projeto aberto agora (e os vídeos que ainda não foram gravados). */
+/** O que já foi gravado de cada projeto (pra não ler o registro inteiro nem regravar as cenas a cada mudança). */
+const savedMeta = new Map<string, { createdAt: number; name: string; files: Record<string, string> }>();
+const savedScenes = new Map<string, { scenes: Scene[]; people: Person[] }>();
+const scenesKey = (id: string) => `${id}/__scenes`;
+async function readScenes(id: string): Promise<{ scenes: Scene[]; people: Person[] } | undefined> {
+  try { return (await tx<{ scenes: Scene[]; people: Person[] } | undefined>('files', 'readonly', (s) => s.get(scenesKey(id)))) ?? undefined; } catch { return undefined; }
+}
+
 export async function saveCurrent(): Promise<void> {
   const st = useStore.getState();
   if (!st.projectId || (st.screen !== 'editor' && st.screen !== 'review')) return;
   const id = st.projectId;
   const done = savedFiles.get(id) ?? new Set<string>();
   savedFiles.set(id, done);
-  const old = await tx<ProjectRecord | undefined>('projects', 'readonly', (s) => s.get(id)).catch(() => undefined);
+  let meta = savedMeta.get(id);
+  if (!meta) {
+    const o = await tx<ProjectRecord | undefined>('projects', 'readonly', (s) => s.get(id)).catch(() => undefined);
+    meta = { createdAt: o?.createdAt ?? Date.now(), name: o?.name ?? '', files: o?.data.files ?? {} };
+    savedMeta.set(id, meta);
+  }
+  const old = { name: meta.name, createdAt: meta.createdAt, data: { files: meta.files } };
   // vídeos e música: a assinatura de cada um (o arquivo em si é gravado depois do projeto)
   const pending: [string, string][] = st.clips.map((c) => [c.id, c.url]);
   if (st.reference) pending.push(['reference', st.reference.url]);
@@ -216,18 +233,26 @@ export async function saveCurrent(): Promise<void> {
     cuts: st.recipe.slots.length,
     data: {
       recipe: st.recipe,
-      scenes: st.scenes,
+      scenes: [],
       clips: st.clips.map(({ url: _u, ...c }) => c),
       reference: st.reference ? { name: st.reference.name, duration: st.reference.duration } : undefined,
       audio: st.audio.kind === 'file' ? { kind: 'file', name: st.audio.name } : st.audio,
       brief: st.brief,
-      people: st.people,
+      people: [],
       files,
+      split: true,
     },
   };
+  // cenas e elenco só quando mudam (antes iam junto em toda mudança do edit)
+  const ss = savedScenes.get(id);
+  if (!ss || ss.scenes !== st.scenes || ss.people !== st.people) {
+    await tx('files', 'readwrite', (s) => s.put({ scenes: st.scenes, people: st.people }, scenesKey(id)));
+    savedScenes.set(id, { scenes: st.scenes, people: st.people });
+  }
   // o projeto entra na lista na hora (antes só depois de copiar o vídeo inteiro: saiu antes disso, sumia)
   await tx('projects', 'readwrite', (s) => s.put(rec));
-  cloudSoon(rec);
+  savedMeta.set(id, { createdAt: rec.createdAt, name: rec.name, files });
+  cloudSoon({ ...rec, data: { ...rec.data, scenes: st.scenes, people: st.people, split: false } });
   for (const [key, blob] of toWrite) {
     try {
       await writeShared(files[key], blob);
@@ -287,6 +312,7 @@ export async function openProject(id: string): Promise<string[]> {
     }
   }
   if (!rec) throw new Error('Projeto não encontrado.');
+  if (rec.data.split) { const sp = await readScenes(id); rec.data.scenes = sp?.scenes ?? []; rec.data.people = sp?.people ?? []; }
   const missing: string[] = [];
   const missingKeys: { key: string; name: string; sig?: string }[] = [];
   const urlOf = async (key: string, name: string) => {
@@ -327,6 +353,7 @@ export async function openProject(id: string): Promise<string[]> {
   });
   st.setRecipe(rec.data.recipe);
   st.setTime(0);
+  { const now = useStore.getState(); if (rec.data.split) savedScenes.set(id, { scenes: now.scenes, people: now.people }); savedMeta.set(id, { createdAt: rec.createdAt, name: rec.name, files: rec.data.files ?? {} }); if (!rec.data.split) void saveSoon(0); }
   st.setScreen('editor'); // como o CapCut: o projeto abre no editor
   return missing;
 }
@@ -342,7 +369,7 @@ export async function renameProject(id: string, name: string) {
 export async function deleteProject(id: string) {
   await tx('projects', 'readwrite', (s) => s.delete(id));
   await cloudDelete(id).catch(() => {});
-  savedFiles.delete(id);
+  savedFiles.delete(id); savedMeta.delete(id); savedScenes.delete(id);
   await removeFiles(id);
   await sweepShared();
 }
@@ -356,6 +383,7 @@ export async function duplicateProject(id: string) {
     const keys = [...rec.data.clips.map((c) => c.id), 'reference', 'audio'];
     for (const k of keys) { const b = await readFile(id, k); if (b) await writeFile(nid, k, b); }
   }
+  if (rec.data.split) { const sp = await readScenes(id); if (sp) await tx('files', 'readwrite', (s) => s.put(sp, scenesKey(nid))); }
   await tx('projects', 'readwrite', (s) => s.put({ ...rec, id: nid, name: `${rec.name} (cópia)`, createdAt: Date.now(), updatedAt: Date.now() }));
 }
 

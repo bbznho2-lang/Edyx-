@@ -1,3 +1,4 @@
+import { mkCanvas } from './canvas';
 // Câmera lenta lisa (como o "fluxo óptico" do CapCut ou o minterpolate do ffmpeg): entre dois quadros do vídeo,
 // calcula pra onde cada pedaço da imagem andou e desenha os quadros do meio movendo a imagem, em vez de repetir
 // o quadro ou só misturar um no outro (que dá rastro). O movimento é medido em miniatura (rápido, em JS) e a
@@ -97,13 +98,13 @@ void main() {
 }`;
 
 export class Interp {
-  readonly canvas = document.createElement('canvas');
+  readonly canvas = mkCanvas();
   private gl: WebGL2RenderingContext;
   private prog: WebGLProgram;
   private tex: WebGLTexture[];
   private uPh: WebGLUniformLocation;
   private uToUv: WebGLUniformLocation;
-  private small = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
+  private small = mkCanvas().getContext('2d', { willReadFrequently: true })!;
   private pairKey = '';
 
   constructor() {

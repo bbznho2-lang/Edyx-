@@ -5,6 +5,7 @@
 import { useStore } from './store';
 import { fileOf, readSharedFile, sigOfFile, writeSharedFile } from './projects';
 import type { Clip } from './types';
+import { hooks } from './render/canvas';
 
 const PROXY_H = 540;
 const urls = new Map<string, string>();   // clip.id → blob: URL do proxy
@@ -14,6 +15,7 @@ const listeners = new Set<() => void>();
 
 /** URL que o player usa pra esse clipe (o proxy, quando pronto). */
 export const playUrl = (clip: Clip) => urls.get(clip.id) ?? clip.url;
+hooks.playUrl = playUrl;
 /** Arquivo pra ler quadros na prévia lisa (o proxy, quando pronto). */
 export const proxyBlob = (clipId: string) => blobs.get(clipId);
 export const onProxy = (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn); }; };

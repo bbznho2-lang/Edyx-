@@ -1,3 +1,4 @@
+import { mkCanvas } from './canvas';
 // Overlays desenhados por código: sem arquivo, sem licença, leves e escaláveis.
 // Cada overlay recebe o contexto, o tamanho, o tempo (s) e a força (0..1).
 
@@ -16,7 +17,7 @@ const rand = (seed: number) => {
 
 let noiseCanvas: HTMLCanvasElement | null = null;
 function noise(t: number) {
-  if (!noiseCanvas) { noiseCanvas = document.createElement('canvas'); noiseCanvas.width = 160; noiseCanvas.height = 284; }
+  if (!noiseCanvas) { noiseCanvas = mkCanvas(); noiseCanvas.width = 160; noiseCanvas.height = 284; }
   const nctx = noiseCanvas.getContext('2d')!;
   const img = nctx.createImageData(160, 284);
   const r = rand(t * 24);

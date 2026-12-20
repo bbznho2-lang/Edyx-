@@ -6,6 +6,10 @@ import { useSyncExternalStore } from 'react';
 
 import { useStore } from '../store';
 import { exportFast } from './exportFast';
+import { renderTrack } from './sound';
+import { fileOf } from '../projects';
+import { proxyBlob } from '../proxy';
+import { perfMark } from '../perf';
 
 type Snap = ReturnType<typeof snapOf>;
 const snapOf = () => {
@@ -19,8 +23,9 @@ let job: { snap: Snap; signal: { cancelled: boolean } } | null = null;
 let progress: number | null = null;
 let timer = 0;
 let held = 0;
+let cur: { cancel: () => void } | null = null;
 /** Segura a prévia enquanto outra leitura pesada roda (letras): as duas juntas faltavam memória e travavam. */
-export function holdSmooth(on: boolean) { held = Math.max(0, held + (on ? 1 : -1)); if (on && job) job.signal.cancelled = true; if (!on) scheduleSmooth(300); }
+export function holdSmooth(on: boolean) { held = Math.max(0, held + (on ? 1 : -1)); if (on && job) { job.signal.cancelled = true; cur?.cancel(); } if (!on) scheduleSmooth(300); }
 const subs = new Set<() => void>();
 const emit = () => subs.forEach((f) => f());
 
@@ -42,12 +47,16 @@ async function build() {
   if (!snap.recipe.slots.length || !snap.clips.length || same(made?.snap ?? null, snap) || same(job?.snap ?? null, snap)) return;
   // não disputa a máquina com o player tocando nem com a leitura das letras
   if (useStore.getState().playing || held) { scheduleSmooth(1500); return; }
-  if (job) job.signal.cancelled = true;
+  if (job) { job.signal.cancelled = true; cur?.cancel(); }
   const me = { snap, signal: { cancelled: false, gate } };
   job = me;
   progress = 0; emit();
   try {
-    const r = await exportFast(snap, '720p', (p) => { if (job === me) { progress = p; emit(); } }, me.signal, phone() ? 360 : 540);
+    const short = phone() ? 360 : 540, began = performance.now();
+    // num Worker (não trava a tela); sem suporte ou se o Worker falhar, na página como antes
+    const r = (await viaWorker(snap, short, me)) ?? (await exportFast(snap, '720p', (p) => { if (job === me) { progress = p; emit(); } }, me.signal, short));
+    if (me.signal.cancelled) return;
+    perfMark('smoothMs', performance.now() - began);
     if (job !== me) return;
     if (made) URL.revokeObjectURL(made.url);
     made = { snap, url: URL.createObjectURL(r.blob) };
@@ -129,4 +138,70 @@ if (typeof window !== 'undefined') {
 async function gate() {
   await new Promise((r) => setTimeout(r, 0));
   while (performance.now() - lastInput < 1500 || useStore.getState().playing) await new Promise((r) => setTimeout(r, 250));
+}
+
+/* ---------- prévia lisa num Worker ---------- */
+let worker: Worker | null | undefined;
+let wid = 0;
+let fontCss: Promise<string> | undefined;
+const canWorker = () => typeof Worker !== 'undefined' && typeof OffscreenCanvas !== 'undefined' && typeof VideoEncoder !== 'undefined'
+  && !localStorage.getItem('EDYX_SMOOTH_MAIN');
+function getWorker() {
+  if (worker === undefined) {
+    try {
+      worker = new Worker(new URL('./smoothWorker.ts', import.meta.url), { type: 'module' });
+      worker.addEventListener('error', () => { worker?.terminate(); worker = null; }); // quebrou: fica na página
+      worker.postMessage({ type: 'pause', on: useStore.getState().playing });
+    } catch { worker = null; }
+  }
+  return worker;
+}
+// tocando ao vivo, a prévia espera (os dois juntos disputam o decodificador no celular)
+useStore.subscribe((s, p) => { if (s.playing !== p.playing) worker?.postMessage({ type: 'pause', on: s.playing }); });
+
+/** CSS das fontes da página (Google Fonts): o Worker carrega dali só as famílias que as letras usam. */
+function fontsCss() {
+  const href = (document.querySelector('link[href*="fonts.googleapis.com/css"]') as HTMLLinkElement | null)?.href;
+  return (fontCss ??= href ? fetch(href).then((r) => r.text()).catch(() => '') : Promise.resolve(''));
+}
+
+async function viaWorker(snap: Snap, short: number, me: { signal: { cancelled: boolean } }): Promise<{ blob: Blob } | null> {
+  if (!canWorker()) return null;
+  const w = getWorker();
+  if (!w) return null;
+  const clips: Record<string, Blob> = {};
+  for (const c of snap.clips) if (snap.recipe.slots.some((s) => s.clipId === c.id)) clips[c.id] = proxyBlob(c.id) ?? await fileOf(c.url);
+  const files: Record<string, Blob> = {};
+  for (const L of snap.recipe.layers ?? []) { const b = await fileOf(L.url).catch(() => null); if (b) files[L.url] = b; }
+  const audioUrl = snap.audio.kind === 'reference' ? snap.referenceUrl : snap.audio.kind === 'file' ? snap.audio.url : undefined;
+  const dur = snap.recipe.slots.length ? snap.recipe.slots[snap.recipe.slots.length - 1].end : 0;
+  let music: { channels: Float32Array[]; sampleRate: number } | null = null;
+  if (audioUrl) {
+    const buf = await renderTrack(audioUrl, dur, snap.recipe); // mesma trilha (com fade/slowed/reverb) do player
+    if (buf) music = { channels: Array.from({ length: buf.numberOfChannels }, (_, k) => buf.getChannelData(k).slice()), sampleRate: buf.sampleRate };
+  }
+  const texts = snap.recipe.texts ?? [];
+  const families = texts.length ? [...new Set([...texts.map((t) => t.style.font), 'Sora'])] : [];
+  const css = families.length ? await fontsCss() : '';
+  if (me.signal.cancelled) return { blob: new Blob() };
+  const id = ++wid;
+  return new Promise((resolve) => {
+    const done = (v: { blob: Blob } | null) => { w.removeEventListener('message', on); w.removeEventListener('error', crash); clearInterval(poll); if (cur === ctl) cur = null; resolve(v); };
+    const on = (e: MessageEvent) => {
+      const d = e.data;
+      if (d?.id !== id) return;
+      if (d.type === 'progress') { if (job === me) { progress = d.p; emit(); } return; }
+      if (d.type === 'done') return done({ blob: d.blob });
+      // cancelado: nada; outro erro (sem fonte no Worker, sem OffscreenCanvas 2D…): faz na página daqui pra frente
+      if (!me.signal.cancelled) { console.warn('[edyx] prévia lisa no Worker falhou, fica na página:', d.message); worker?.terminate(); worker = null; return done(null); }
+      done({ blob: new Blob() });
+    };
+    const ctl = { cancel: () => w.postMessage({ type: 'cancel', id }) };
+    cur = ctl;
+    const poll = setInterval(() => { if (me.signal.cancelled) ctl.cancel(); }, 250);
+    const crash = () => done(null); // o Worker caiu (ex.: módulo não abre neste navegador): faz na página
+    w.addEventListener('message', on);
+    w.addEventListener('error', crash);
+    w.postMessage({ type: 'run', id, snap: { recipe: snap.recipe, clips: snap.clips, audio: snap.audio, referenceUrl: snap.referenceUrl }, short, clips, files, music, hasMusic: !!audioUrl, fontCss: css, families });
+  });
 }

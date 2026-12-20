@@ -1,8 +1,7 @@
 import { frameSize, type Layer, type AudioSource, type CamKey, type Clip, type ColorGrade, type EffectId, type Key, type Recipe, type Slot, type TextItem, type TransitionId } from '../types';
 import { overlayById } from './overlays';
 import { curveAt } from './speed';
-import { holder } from '../analysis/analyze';
-import { playUrl } from '../proxy';
+import { hooks, mkCanvas } from './canvas';
 import { Interp } from './interp';
 import { renderTrack, soundIsPlain, soundOf } from './sound';
 import { keyValues } from './userKeys';
@@ -72,9 +71,9 @@ type Snapshot = { recipe: Recipe; clips: Clip[]; audio: AudioSource; referenceUr
 export class Engine {
   canvas: HTMLCanvasElement;
   ctx: CanvasRenderingContext2D;
-  private tmp = document.createElement('canvas');
+  private tmp = mkCanvas();
   // câmera lenta suave: guarda o quadro anterior pra misturar com o atual (frame blending)
-  private blendA = document.createElement('canvas');
+  private blendA = mkCanvas();
   private blendKey = '';
   private blendT = -1;
   private decks: HTMLVideoElement[] = [];
@@ -84,13 +83,13 @@ export class Engine {
   private seekAt = new WeakMap<HTMLVideoElement, { t: number; to: number }>();
   private holdSince = 0;
   // último quadro do corte que sai (transições de duas imagens: empurrar, dissolver)
-  private snap = document.createElement('canvas');
+  private snap = mkCanvas();
   /** última imagem desenhada (sem letra): fica na tela enquanto o próximo quadro carrega */
-  private lastGood = document.createElement('canvas');
+  private lastGood = mkCanvas();
   private hasGood = false;
   private snapKey = '';
   // travadinha: quadro segurado
-  private stutter = document.createElement('canvas');
+  private stutter = mkCanvas();
   private stutterKey = '';
   /** Interpolação por movimento (WebGL2). null se o navegador não tiver: aí mistura os quadros. */
   private interp?: Interp | null;
@@ -106,7 +105,7 @@ export class Engine {
     if (!want) { if (tr) tr.want = false; return undefined; }
     if (!('requestVideoFrameCallback' in v)) return undefined;
     if (!tr) {
-      tr = { a: document.createElement('canvas'), b: document.createElement('canvas'), ta: -1, tb: -1, n: 0, on: false, want: true };
+      tr = { a: mkCanvas(), b: mkCanvas(), ta: -1, tb: -1, n: 0, on: false, want: true };
       this.tracks.set(v, tr);
     }
     tr.want = true;
@@ -128,7 +127,7 @@ export class Engine {
     }
     return tr;
   }
-  private chans = [document.createElement('canvas'), document.createElement('canvas'), document.createElement('canvas')];
+  private chans = [mkCanvas(), mkCanvas(), mkCanvas()];
   audioEl?: HTMLAudioElement;
   /**
    * No export a música toca pelo Web Audio (relógio exato, começa na hora). Com o <audio> do preview, voltar a
@@ -237,12 +236,12 @@ export class Engine {
       v.setAttribute('playsinline', ''); v.setAttribute('muted', '');
       v.style.cssText = 'width:2px;height:2px';
       v.dataset.keep = '1';
-      holder().appendChild(v); // celular só decodifica direito vídeo que está na página
+      hooks.holder().appendChild(v); // celular só decodifica direito vídeo que está na página
       v.addEventListener('loadeddata', () => !this.playing && this.drawStill(this.lastT));
       this.decks.push(v);
     }
     // deck com um vídeo que saiu do projeto: esvazia
-    for (const v of this.decks) if (v.dataset.url && !clips.find((c) => playUrl(c) === v.dataset.url)) { v.removeAttribute('src'); v.dataset.url = ''; v.load(); }
+    for (const v of this.decks) if (v.dataset.url && !clips.find((c) => hooks.playUrl(c) === v.dataset.url)) { v.removeAttribute('src'); v.dataset.url = ''; v.load(); }
     const url = audio.kind === 'reference' ? referenceUrl : audio.kind === 'file' ? audio.url : undefined;
     const key = url ?? '';
     if (key !== this.audioKey) {
@@ -263,7 +262,7 @@ export class Engine {
   private deck(i: number, clip: Clip) {
     const v = this.decks[i % DECKS];
     // cópia leve pra editar (proxy) quando pronta: pular entre cortes fica instantâneo
-    const url = playUrl(clip);
+    const url = hooks.playUrl(clip);
     if (v.dataset.url !== url) { v.dataset.url = url; v.src = url; }
     return v;
   }
@@ -313,16 +312,29 @@ export class Engine {
   holdForFrames = false;
   onHold?: (holding: boolean) => void;
 
+  /** último tempo lido do <audio> e quando ele mudou: o currentTime anda aos pulos (15–250 ms, Safari mais) */
+  private aT = -1;
+  private aAt = 0;
+  private lastNow = 0;
   private now() {
     if (this.holding || this.resuming) return this.startAt;
     if (this.waSrc && this.webAudio) return this.startAt + (this.webAudio.ctx.currentTime - this.waStartedAt);
-    if (this.audioEl && !this.audioEl.paused) return this.audioEl.currentTime;
+    if (this.audioEl && !this.audioEl.paused) {
+      // relógio = música, liso entre as atualizações dela (sem isso a imagem tremia e o vídeo era corrigido à toa)
+      const el = this.audioEl, p = performance.now();
+      if (el.currentTime !== this.aT) { this.aT = el.currentTime; this.aAt = p; }
+      let t = this.aT + Math.min(0.3, (p - this.aAt) / 1000) * (el.playbackRate || 1);
+      if (t < this.lastNow && this.lastNow - t < 0.05) t = this.lastNow; // nunca anda pra trás por arredondamento
+      this.lastNow = t;
+      return t;
+    }
     return this.startAt + (performance.now() - this.t0) / 1000;
   }
 
   play(from: number) {
     this.sync();
     if (from >= this.duration - 0.05) from = 0;
+    this.aT = -1; this.lastNow = 0;
     this.playing = true;
     this.holding = false;
     this.resuming = false;
@@ -332,7 +344,7 @@ export class Engine {
     const loop = () => {
       if (!this.playing) return;
       const t = this.now();
-      if (this.audioEl) this.audioEl.volume = clamp(this.get().recipe.volume ?? 1, 0, 1);
+      if (this.audioEl) { const vol = clamp(this.get().recipe.volume ?? 1, 0, 1); if (this.audioEl.volume !== vol) this.audioEl.volume = vol; }
       if (t >= this.duration) { this.stop(); this.lastT = this.duration; this.onTime?.(this.duration); this.onEnd?.(); return; }
       if (this.resuming) { this.raf = requestAnimationFrame(loop); return; }
       // segurando há muito tempo (vídeo com defeito): segue mesmo assim pra não travar o edit
@@ -435,13 +447,14 @@ export class Engine {
     const v = this.deck(i, clip);
     const { src, rate } = sourceTime(slot, clip, t - slot.start);
     const drift = src - v.currentTime;
+    const setRate = (r: number) => { if (Math.abs(v.playbackRate - r) > 0.01 * r) v.playbackRate = r; };
     if (Math.abs(drift) > 0.25 || (!playing && Math.abs(drift) > 0.02) || v.seeking) {
       this.seekTo(v, src);
-      v.playbackRate = rate;
-    } else {
-      // corrige pequenos atrasos sem pular: acelera ou freia um pouco o vídeo
-      v.playbackRate = clamp(rate * (1 + clamp(drift * 3, -0.35, 0.35)), 0.0625, 8);
-    }
+      setRate(rate);
+    } else if (Math.abs(drift) > 0.045) {
+      // atraso de mais de 1 quadro: acelera ou freia um pouco (em degraus de 5%, sem mexer a cada quadro)
+      setRate(clamp(rate * (1 + Math.round(clamp(drift * 3, -0.35, 0.35) * 20) / 20), 0.0625, 8));
+    } else if (Math.abs(drift) < 0.015) setRate(rate); // alcançou: volta pra velocidade certa
     if (playing && v.paused) v.play().catch(() => {});
     if (!playing && !v.paused) v.pause();
     return v.readyState >= 2 && !v.seeking && Math.abs(src - v.currentTime) < (playing ? 0.22 : 0.06);
@@ -1018,7 +1031,7 @@ export class Engine {
       v.style.cssText = 'width:2px;height:2px';
       v.dataset.url = L.url;
       v.src = L.url;
-      holder().appendChild(v);
+      hooks.holder().appendChild(v);
       const redraw = () => { if (!this.playing) this.drawStill(this.lastT); };
       v.addEventListener('loadeddata', redraw);
       v.addEventListener('seeked', redraw);
@@ -1094,7 +1107,7 @@ export function textBox(item: TextItem, W: number, H: number) {
   const st = item.style;
   const shown = st.upper ? item.content.toUpperCase() : item.content;
   const size = st.size * H;
-  measureCtx ??= document.createElement('canvas').getContext('2d');
+  measureCtx ??= mkCanvas().getContext('2d');
   const ctx = measureCtx!;
   ctx.font = `${st.weight} ${Math.round(size)}px "${st.font}", Sora, sans-serif`;
   const lines = shown.split('\n');
@@ -1162,7 +1175,7 @@ export async function exportVideo(
   onProgress: (p: number) => void,
   signal: { cancelled: boolean },
 ): Promise<{ blob: Blob; ext: string; info: { codec: string; width: number; height: number; duration: number; warn: string } }> {
-  const canvas = document.createElement('canvas');
+  const canvas = mkCanvas();
   const size = frameSize(snap.recipe.aspect, QUALITY_SHORT[quality]);
   canvas.width = size.w;
   canvas.height = size.h;

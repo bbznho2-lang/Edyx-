@@ -3,6 +3,7 @@ import type { Aspect, Clip, Recipe, Scene, Slot, TransitionId } from '../types';
 import { uid } from '../store';
 import { decodeAudio } from './audio';
 import { feed } from './feed';
+import { hooks } from '../render/canvas';
 
 /** Celular/tablet: decodifica vídeo mais devagar e tem regras próprias pra vídeo fora da tela. */
 export const isMobile = () => /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent));
@@ -11,7 +12,7 @@ export const isMobile = () => /Android|iPhone|iPad|iPod/i.test(navigator.userAge
  * Os vídeos de leitura ficam num cantinho invisível da página: celular (principalmente iPhone) não
  * decodifica direito vídeo que não está na página.
  */
-export function holder() {
+export function holder(): HTMLElement {
   let h = document.getElementById('edyx-videos');
   if (!h) {
     h = document.createElement('div');
@@ -24,6 +25,7 @@ export function holder() {
   for (const el of Array.from(h.querySelectorAll('video'))) if (!el.getAttribute('src') && !el.dataset.keep) el.remove();
   return h;
 }
+hooks.holder = holder;
 
 /** Carrega um vídeo local e espera os metadados (com limite de tempo: nunca fica esperando pra sempre). */
 export function loadVideo(url: string): Promise<HTMLVideoElement> {

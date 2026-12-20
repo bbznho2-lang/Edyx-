@@ -559,3 +559,21 @@ exatamente na dobra (top: 50%). Componente: src/components/Logo.tsx (`animate` =
   guardado (`cam`) pra ligar no painel do corte.
 - Descrição com "só o/a …", "apenas ele/ela", "um personagem só" (`readBrief().solo`): sem IA, `recipe.cast` = a
   pessoa principal dos vídeos antes do `distribute`. ref2 + honey2 "só o homem sem bigode": 20/20 cortes com ele.
+- Fase 2 da auditoria (docs/AUDITORIA.md):
+  - Projeto salvo em 2 partes: o edit (`projects`, pequeno) a cada mudança; cenas e elenco (`<id>/__scenes` no store
+    'files', 6,6 MB com os quadros) só quando mudam (`data.split`). Projeto antigo migra no 1º salvamento. Antes os
+    6,6 MB eram copiados a cada mudança do edit.
+  - Relógio do player = música (<audio> currentTime alisado entre as atualizações, nunca volta por arredondamento);
+    vídeo só muda de velocidade se atrasar > 1 quadro (degraus de 5%). Antes: 20 trocas de velocidade em 4 s; agora 2
+    em 6 s, imagem a 5 ms da música (p90 12 ms).
+  - Prévia lisa num Worker (src/render/smoothWorker.ts): o miolo do export está em src/render/renderCore.ts (sem
+    nada da página; `RenderDeps` entrega arquivos e som). A página manda os vídeos (cópia leve), o som já montado
+    (`renderTrack`, canais crus: Worker não tem OfflineAudioContext) e o CSS do Google Fonts (o Worker carrega as
+    fontes das letras com FontFace). Canvas por `mkCanvas` (OffscreenCanvas no Worker) e `hooks` (playUrl/holder)
+    em src/render/canvas.ts. `setRefRatio` é chamado no render (no Worker o formato "igual à referência" saía 9:16).
+    Worker falhou ou sem OffscreenCanvas/WebCodecs → página, como antes (`EDYX_SMOOTH_MAIN` força). Tela durante a
+    prévia: 708 ms de script e travadas de até 240 ms → 23 ms em 5,6 s.
+  - Medidor (src/perf.ts, `EDYX_PERF` no localStorage ou ?perf): qps, travadas em 10 s, mudança→tela, memória,
+    duração da prévia e do export; `window.__edyxPerf`.
+  - O painel de navegador do app (onde o Claude testa) limita a 3–6 qps qualquer página que muda a tela: medir qps
+    de verdade no Chrome normal/celular.
