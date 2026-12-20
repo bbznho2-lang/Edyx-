@@ -9,5 +9,7 @@ export default defineConfig(({ mode }) => ({
   // host: o celular na mesma rede Wi-Fi abre pelo endereço "Network" que aparece na janela do atalho
   server: { host: true },
   plugins: [react(), ...(mode === 'single' ? [viteSingleFile()] : [])],
+  // Workers em módulo ES: os da análise (TransNetV2, IA de imagem, rosto) carregam bibliotecas sob demanda
+  worker: { format: 'es' },
   build: { outDir: mode === 'single' ? 'dist-single' : 'dist' },
 }));

@@ -1,4 +1,5 @@
-import { ortModule, unpack } from './clip';
+import { ortModule, siteBase, unpack } from './clip';
+import { mkCanvas } from '../render/canvas';
 
 /**
  * TransNetV2 (Souček & Lokoč, MIT; ONNX de huggingface.co/elya5/transnetv2) no navegador, com o mesmo
@@ -16,7 +17,7 @@ let sess: Promise<import('onnxruntime-web/wasm').InferenceSession | null> | null
 function model() {
   sess ??= (async () => {
     try {
-      const base = new URL('transnet/', document.baseURI).href;
+      const base = new URL('transnet/', siteBase()).href;
       const [ort, bytes] = await Promise.all([ortModule(), unpack(base + 'transnet.onnx.gz.0.txt', base + 'transnet.onnx.gz.1.txt')]);
       return await ort.InferenceSession.create(bytes, { executionProviders: ['wasm'], graphOptimizationLevel: 'all' });
     } catch (e) { console.warn('[edyx] TransNetV2 indisponível', e); return null; }
@@ -27,7 +28,32 @@ function model() {
 // a exportação ONNX já termina com sigmoide: as saídas são chances de 0 a 1
 const sig = (x: number) => Math.min(1, Math.max(0, x));
 
+/** Pode rodar num Worker (transnetWorker.ts): a tela travava ~89% do tempo durante essa leitura. */
+const canRunInWorker = () => typeof document !== 'undefined' && typeof Worker !== 'undefined' && typeof OffscreenCanvas !== 'undefined' && typeof VideoDecoder !== 'undefined' && !localStorage.getItem('EDYX_TN_MAIN');
+
 export async function transnetFrames(src: Blob, onProgress: (p: number) => void = () => {}): Promise<TnFrame[] | null> {
+  if (canRunInWorker()) {
+    const worker = new Worker(new URL('./transnetWorker.ts', import.meta.url), { type: 'module' });
+    try {
+      const out = await new Promise<TnFrame[] | null>((ok, bad) => {
+        worker.onmessage = (ev) => {
+          const m = ev.data;
+          if (m.type === 'progress') onProgress(m.p);
+          else if (m.type === 'done') ok(m.frames);
+          else bad(new Error(m.message));
+        };
+        worker.onerror = (e) => bad(new Error(e.message || 'Worker parou'));
+        worker.postMessage({ blob: src, base: document.baseURI });
+      });
+      if (out) return out;
+    } catch (e) { console.warn('[edyx] TransNetV2 no Worker falhou, lendo na tela', e); }
+    finally { worker.terminate(); }
+  }
+  return transnetFramesHere(src, onProgress);
+}
+
+/** A leitura de verdade (na tela ou dentro do Worker). */
+export async function transnetFramesHere(src: Blob, onProgress: (p: number) => void = () => {}): Promise<TnFrame[] | null> {
   const s = await model();
   if (!s) return null;
   const ort = await ortModule();
@@ -39,7 +65,7 @@ export async function transnetFrames(src: Blob, onProgress: (p: number) => void 
     if (!track) return null;
     const dur = await track.computeDuration();
     const sink = new CanvasSink(track, { width: 48, height: 27, fit: 'fill' });
-    const c = document.createElement('canvas'); c.width = 48; c.height = 27;
+    const c = mkCanvas(48, 27);
     const x = c.getContext('2d', { willReadFrequently: true })!;
     for await (const w of sink.canvases()) {
       x.drawImage(w.canvas as CanvasImageSource, 0, 0, 48, 27);

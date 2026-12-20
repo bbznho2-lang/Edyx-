@@ -2,6 +2,7 @@
 // A pessoa marca o rosto do personagem numa cena; o Edyx compara com os rostos de todas as cenas.
 // Os modelos ficam em public/models e são carregados só quando essa função é usada.
 import type { Scene } from '../types';
+import { siteBase } from './clip';
 
 export type Face = { sceneId: string; descriptor: Float32Array; crop: string };
 
@@ -9,13 +10,25 @@ let api: any = null;
 let loading: Promise<void> | null = null;
 const index = new Map<string, Face[]>(); // cena → rostos encontrados
 
+/** Motor do TensorFlow em uso (webgl, wasm, cpu). */
+export const faceBackend = async () => { await loadFaceModels(); return api.tf.getBackend() as string; };
+
 export function loadFaceModels(): Promise<void> {
   if (!loading) {
     loading = (async () => {
       api = await import('@vladmandic/face-api');
+      // dentro de um Worker não há document: a biblioteca usa OffscreenCanvas
+      if (typeof document === 'undefined') {
+        class NoMedia {} // Worker não tem <img>/<video>: só OffscreenCanvas entra
+        api.env.setEnv({
+          Canvas: OffscreenCanvas, CanvasRenderingContext2D: OffscreenCanvasRenderingContext2D, Image: NoMedia, ImageData, Video: NoMedia,
+          createCanvasElement: () => new OffscreenCanvas(1, 1), createImageElement: () => { throw new Error('sem imagem no Worker'); },
+          createVideoElement: () => { throw new Error('sem vídeo no Worker'); }, fetch: self.fetch.bind(self), readFile: () => { throw new Error('sem arquivo no Worker'); },
+        });
+      }
       await api.tf.ready();
       // os pesos vêm em base64 (.bin.txt): todo lugar onde o Edyx é publicado serve .txt
-      const url = new URL('models/', document.baseURI).href;
+      const url = new URL('models/', siteBase()).href;
       const load = async (net: { loadFromWeightMap: (m: any) => void }, name: string) => {
         const manifest = await (await fetch(url + name + '-weights_manifest.json')).json();
         const bin = atob((await (await fetch(url + name + '.bin.txt')).text()).trim());
@@ -115,16 +128,23 @@ export async function faceInfo(img: HTMLImageElement | HTMLCanvasElement): Promi
 /** `mouth`: abertura da boca (lábios de dentro, pontos 62–66 dos 68) ÷ altura do rosto; ~0 = fechada, > 0,06 = aberta */
 export type FaceHit = { d: number[]; size: number; x: number; y: number; crop: string; mouth?: number };
 
-/**
- * Todos os rostos de um quadro, com descritor (pra saber quem é). Cena escura (carro à noite, contraluz):
- * se não achar nada, tenta de novo com o quadro clareado.
- */
-export async function facesIn(img: HTMLImageElement | HTMLCanvasElement, minConfidence = 0.4): Promise<FaceHit[]> {
+/** Rosto lido, sem o recorte de mostrar (o Worker devolve isto; a tela recorta). */
+export type RawFace = { d: number[]; size: number; x: number; y: number; mouth?: number; box: { x: number; y: number; width: number; height: number } };
+
+/** Quadro clareado (cena escura, contraluz) pra tentar de novo. */
+function brightened(img: CanvasImageSource, w: number, h: number) {
+  const c = typeof document !== 'undefined' ? Object.assign(document.createElement('canvas'), { width: w, height: h }) : new OffscreenCanvas(w, h);
+  const ctx = c.getContext('2d') as CanvasRenderingContext2D;
+  ctx.filter = 'brightness(2.2) contrast(1.15)';
+  ctx.drawImage(img, 0, 0, w, h);
+  return c;
+}
+
+/** Leitura crua: rostos do quadro e, se não achar nada, do quadro clareado. Roda na tela ou no Worker. */
+export async function facesRaw(img: any, w: number, h: number, minConfidence = 0.4): Promise<{ hits: RawFace[]; bright: boolean }> {
   await loadFaceModels();
-  const w = (img as HTMLImageElement).naturalWidth || img.width;
-  const h = (img as HTMLImageElement).naturalHeight || img.height;
   const opts = new api.SsdMobilenetv1Options({ minConfidence, maxResults: 5 });
-  const read = async (src: HTMLImageElement | HTMLCanvasElement) => {
+  const read = async (src: any): Promise<RawFace[]> => {
     const found = await api.detectAllFaces(src, opts).withFaceLandmarks().withFaceDescriptors();
     return found
       // caixa quase do tamanho do quadro é engano (imagem borrada), não rosto
@@ -133,19 +153,59 @@ export async function facesIn(img: HTMLImageElement | HTMLCanvasElement, minConf
         const b = f.detection.box;
         const L = f.landmarks?.positions;
         const mouth = L && L.length >= 67 ? +Math.max(0, (L[66].y - L[62].y) / b.height).toFixed(3) : undefined;
-        return { d: Array.from(f.descriptor as Float32Array, (v) => +v.toFixed(4)), size: b.height / h, x: (b.x + b.width / 2) / w, y: (b.y + b.height / 2) / h, crop: cropFace(src as any, b), mouth } as FaceHit;
+        return { d: Array.from(f.descriptor as Float32Array, (v) => +v.toFixed(4)), size: b.height / h, x: (b.x + b.width / 2) / w, y: (b.y + b.height / 2) / h, mouth, box: { x: b.x, y: b.y, width: b.width, height: b.height } };
       });
   };
-  let hits = await read(img);
-  if (!hits.length) {
-    const c = document.createElement('canvas');
-    c.width = w; c.height = h;
-    const ctx = c.getContext('2d')!;
-    ctx.filter = 'brightness(2.2) contrast(1.15)';
-    ctx.drawImage(img, 0, 0, w, h);
-    hits = await read(c);
+  const hits = await read(img);
+  if (hits.length) return { hits, bright: false };
+  return { hits: await read(brightened(img, w, h)), bright: true };
+}
+
+// Rosto num Worker (faceWorker.ts): na tela cada quadro travava ~0,1–0,5 s. Falhou uma vez → tela, como antes.
+let fw: Worker | null = null, fwDead = typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined' || typeof document === 'undefined';
+let fseq = 0;
+const fwait = new Map<number, { ok: (r: { hits: RawFace[]; bright: boolean }) => void; bad: (e: Error) => void }>();
+function faceWorker(): Worker | null {
+  try { if (localStorage.getItem('EDYX_FACE_MAIN')) return null; } catch { /* sem armazenamento */ }
+  if (fwDead) return null;
+  if (fw) return fw;
+  try {
+    fw = new Worker(new URL('./faceWorker.ts', import.meta.url), { type: 'module' });
+    fw.onmessage = (ev) => {
+      const { id, res, error } = ev.data;
+      const p = fwait.get(id);
+      if (!p) return;
+      fwait.delete(id);
+      if (error) p.bad(new Error(error)); else p.ok(res);
+    };
+    fw.onerror = (e) => { fwDead = true; fw = null; fwait.forEach((p) => p.bad(new Error(e.message || 'Worker parou'))); fwait.clear(); };
+    fw.postMessage({ base: siteBase() });
+    return fw;
+  } catch { fwDead = true; return null; }
+}
+
+
+/**
+ * Todos os rostos de um quadro, com descritor (pra saber quem é). Cena escura (carro à noite, contraluz):
+ * se não achar nada, tenta de novo com o quadro clareado.
+ */
+export async function facesIn(img: HTMLImageElement | HTMLCanvasElement, minConfidence = 0.4): Promise<FaceHit[]> {
+  const w = (img as HTMLImageElement).naturalWidth || img.width;
+  const h = (img as HTMLImageElement).naturalHeight || img.height;
+  let raw: { hits: RawFace[]; bright: boolean } | null = null;
+  const wk = faceWorker();
+  if (wk) {
+    try {
+      const bmp = await createImageBitmap(img);
+      raw = await new Promise((ok, bad) => { const id = ++fseq; fwait.set(id, { ok, bad }); wk.postMessage({ id, bmp, w, h, minConfidence }, [bmp]); });
+    } catch (e) {
+      console.warn('[edyx] rosto no Worker falhou, lendo na tela', e);
+      fwDead = true; fw?.terminate(); fw = null;
+    }
   }
-  return hits;
+  raw ??= await facesRaw(img, w, h, minConfidence);
+  const src = raw.bright && raw.hits.length ? brightened(img, w, h) as HTMLCanvasElement : img;
+  return raw.hits.map(({ box, ...f }) => ({ ...f, crop: cropFace(src, box) }));
 }
 
 export const faceDistance = (a: ArrayLike<number>, b: ArrayLike<number>) => dist(a, b);

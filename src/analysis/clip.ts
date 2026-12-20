@@ -10,6 +10,10 @@
 import type { InferenceSession } from 'onnxruntime-web';
 
 const SIZE = 256;
+/** Endereço do site (a página sabe pelo document; um Worker recebe da página com setBaseHref). */
+let baseHref = typeof document !== 'undefined' ? document.baseURI : '';
+export const setBaseHref = (b: string) => { baseHref = b; };
+export const siteBase = () => baseHref;
 let session: Promise<InferenceSession | null> | null = null;
 let failed = false;
 
@@ -31,7 +35,7 @@ let ortP: Promise<typeof import('onnxruntime-web/wasm')> | null = null;
 /** onnxruntime-web pronto (wasm de public/clip, 1 thread): usado pela IA de imagem e pelo TransNetV2. */
 export function ortModule() {
   ortP ??= (async () => {
-    const base = new URL('clip/', document.baseURI).href;
+    const base = new URL('clip/', baseHref).href;
     const [ort, wasm] = await Promise.all([import('onnxruntime-web/wasm'), unpack(base + 'ort.wasm.gz.txt')]);
     ort.env.wasm.numThreads = 1; // sem isolamento entre origens não há threads
     ort.env.wasm.proxy = false;
@@ -45,7 +49,7 @@ function load() {
   if (session) return session;
   session = (async () => {
     try {
-      const base = new URL('clip/', document.baseURI).href;
+      const base = new URL('clip/', baseHref).href;
       const [ort, model] = await Promise.all([ortModule(), unpack(base + 'vision.onnx.gz.1.txt', base + 'vision.onnx.gz.2.txt')]);
       return await ort.InferenceSession.create(model, { executionProviders: ['wasm'], graphOptimizationLevel: 'all' });
     } catch (e) {
@@ -80,21 +84,70 @@ function pixels(img: CanvasImageSource & { width: number; height: number }) {
   return x;
 }
 
+/** Roda o modelo aqui (na tela ou dentro do Worker). Devolve as saídas cruas, n x D. null = modelo não carregou. */
+export async function inferHere(data: Float32Array, n: number): Promise<Float32Array | null> {
+  const s = await load();
+  if (!s) return null;
+  const ort = await import('onnxruntime-web/wasm');
+  const res = await s.run({ [s.inputNames[0]]: new ort.Tensor('float32', data, [n, 3, SIZE, SIZE]) });
+  return res[s.outputNames[0]].data as Float32Array;
+}
+
+// O modelo roda num Worker (clipWorker.ts): na tela cada imagem travava ~220 ms (91 cenas = ~20 s de tela parada).
+// Sem Worker, ou se ele falhar uma vez, volta pra tela.
+let worker: Worker | null = null, workerDead = typeof Worker === 'undefined' || typeof document === 'undefined';
+let seq = 0;
+const waiting = new Map<number, { ok: (e: Float32Array | null) => void; bad: (e: Error) => void }>();
+function useWorker(): Worker | null {
+  try { if (localStorage.getItem('EDYX_CLIP_MAIN')) return null; } catch { /* sem armazenamento */ }
+  if (workerDead) return null;
+  if (worker) return worker;
+  try {
+    worker = new Worker(new URL('./clipWorker.ts', import.meta.url), { type: 'module' });
+    worker.onmessage = (ev) => {
+      const { id, out, error } = ev.data;
+      const w = waiting.get(id);
+      if (!w) return;
+      waiting.delete(id);
+      if (error) w.bad(new Error(error)); else w.ok(out);
+    };
+    worker.onerror = (e) => { workerDead = true; worker = null; waiting.forEach((w) => w.bad(new Error(e.message || 'Worker parou'))); waiting.clear(); };
+    worker.postMessage({ base: baseHref });
+    return worker;
+  } catch { workerDead = true; return null; }
+}
+async function infer(data: Float32Array, n: number): Promise<Float32Array | null> {
+  const w = useWorker();
+  if (w) {
+    try {
+      return await new Promise<Float32Array | null>((ok, bad) => {
+        const id = ++seq;
+        waiting.set(id, { ok, bad });
+        w.postMessage({ id, data, n }, [data.buffer]);
+      });
+    } catch (e) {
+      console.warn('[edyx] IA de imagem no Worker falhou, rodando na tela', e);
+      workerDead = true; worker?.terminate(); worker = null;
+      throw e; // os dados foram transferidos: quem chamou refaz esta parte na tela
+    }
+  }
+  return inferHere(data, n);
+}
+
 /** 512 números (comprimento 1) por imagem, na mesma ordem. null se a IA de imagem não carregou. */
 export async function embed(imgs: (CanvasImageSource & { width: number; height: number })[]): Promise<(number[] | null)[]> {
   if (!imgs.length) return [];
-  const s = await load();
-  if (!s) return imgs.map(() => null);
-  const ort = await import('onnxruntime-web/wasm');
   const out: (number[] | null)[] = [];
   const B = 4;
   for (let i = 0; i < imgs.length; i += B) {
     const part = imgs.slice(i, i + B);
-    const data = new Float32Array(part.length * 3 * SIZE * SIZE);
-    part.forEach((im, j) => data.set(pixels(im), j * 3 * SIZE * SIZE));
+    const pack = () => { const d = new Float32Array(part.length * 3 * SIZE * SIZE); part.forEach((im, j) => d.set(pixels(im), j * 3 * SIZE * SIZE)); return d; };
     try {
-      const res = await s.run({ [s.inputNames[0]]: new ort.Tensor('float32', data, [part.length, 3, SIZE, SIZE]) });
-      const e = res[s.outputNames[0]].data as Float32Array, D = e.length / part.length;
+      let e: Float32Array | null;
+      try { e = await infer(pack(), part.length); }
+      catch { e = await inferHere(pack(), part.length); }
+      if (!e) { failed = true; part.forEach(() => out.push(null)); continue; }
+      const D = e.length / part.length;
       for (let j = 0; j < part.length; j++) {
         const v = Array.from(e.subarray(j * D, (j + 1) * D));
         const len = Math.hypot(...v) || 1;

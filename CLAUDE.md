@@ -606,3 +606,19 @@ exatamente na dobra (top: 50%). Componente: src/components/Logo.tsx (`animate` =
   VideoDecoder ou se falhar → `scanByDecode` na tela (`EDYX_SCAN_MAIN` força). Movimento de câmera não é mais lido
   na análise (~2,5 min pra uma opção que vem desligada): o painel do corte (`CamSwitch` em Inspector) lê aquele corte
   quando a pessoa liga; `EDYX_CAM` no localStorage lê na análise.
+- Mais análise fora da tela (ref2 + honey2 2560 de 6 min, "só o homem sem bigode"): tela travada 272 s → ~4 s, análise
+  713 → 677 s, mesmo edit (20 cortes, 91 cenas, mesmas transições).
+  - TransNetV2 num Worker (src/analysis/transnetWorker.ts; `transnetFramesHere` é a leitura, na tela ou no Worker):
+    ref2 494 quadros com números idênticos, tela travada 72 s → 0. `EDYX_TN_MAIN` força a tela.
+  - IA de imagem num Worker que fica vivo (src/analysis/clipWorker.ts; `inferHere`): a tela só monta os pixels;
+    vetores idênticos. `EDYX_CLIP_MAIN` força a tela.
+  - Rosto num Worker (src/analysis/faceWorker.ts; `facesRaw`): a tela manda um ImageBitmap e recorta o rosto pra
+    mostrar com a caixa que volta. No Worker a face-api precisa de `env.setEnv` com OffscreenCanvas (sem isso dá
+    "environment is not defined" e caía pra tela sem avisar). Na tela a face-api NÃO repetia o resultado (mesmo
+    quadro, descritor até 0,125 diferente entre duas leituras); no Worker repete exato. `EDYX_FACE_MAIN` força a tela.
+  - Endereço do site num Worker: `setBaseHref`/`siteBase` (clip.ts) no lugar de `document.baseURI`.
+  - `worker: { format: 'es' }` no vite.config.ts (Workers que carregam bibliotecas sob demanda não montam em iife).
+  - Continuam na tela: comparação com a biblioteca de transições (`matchTransition`, desenha pelo Engine) e as
+    leituras da referência (zoom/tremor, medidas por corte).
+  - O painel de navegador do app desacelera a página sem foco (letras levaram 3 min parado e 1 min depois de um
+    clique): medir tempo de análise com o painel em foco.
