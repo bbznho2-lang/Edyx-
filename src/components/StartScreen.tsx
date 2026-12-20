@@ -328,7 +328,21 @@ export function StartScreen() {
         // "a mesma pessoa" e só ela podia entrar (ref2 + honey2: o de bigode no lugar do sem bigode, 30 cenas).
         if (!localStorage.getItem('EDYX_ALIGN') && recipe.people?.length) recipe.otherShow = true;
         // descrição pede uma pessoa só: só a principal entra (antes, sem IA, a moça fazia o papel da 2ª da referência)
-        if (readBrief(useStore.getState().brief).solo && !recipe.cast?.length) { const main = castRule(recipe)?.main; if (main !== undefined) recipe.cast = [main]; }
+        // Sem IA o Edyx não entende "sem bigode", "a loira"…: quem mais aparece era chute (ref2 + honey2 saiu o de bigode
+        // por 32 cenas a 31). Com 2+ pessoas que aparecem bastante, a pessoa toca no rosto de quem quer.
+        if (readBrief(useStore.getState().brief).solo && !recipe.cast?.length) {
+          const main = castRule(recipe)?.main;
+          const cands = (recipe.people ?? []).filter((p) => p.inScenes >= 3).sort((a, b) => b.inScenes - a.inScenes).slice(0, 6);
+          let pick: number[] | null = null;
+          if (cands.length > 1) {
+            const thumbOf = (id: number) => scenes.filter((c) => c.features?.people?.length === 1 && c.features.people[0] === id)
+              .sort((a, b) => (b.features?.face ?? 0) - (a.features?.face ?? 0))[0]?.thumb;
+            s.setProgress('Toque em quem você quer no edit…', 0.93);
+            pick = await feed.askCast(cands.map((p) => ({ id: p.id, crop: p.crop, thumb: thumbOf(p.id), n: p.inScenes })));
+            alive();
+          }
+          if (pick?.length) recipe.cast = pick; else if (main !== undefined) recipe.cast = [main];
+        }
         recipe.slots = distribute(recipe.slots, scenes, 'none', recipe);
         showPlaced(recipe.slots, scenes);
         // As cenas vêm dos SEUS vídeos, escolhidas por serem boas (rosto no meio, boca fechada, sem repetir), não

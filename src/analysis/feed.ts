@@ -15,7 +15,12 @@ export type FeedState = {
   letters?: number;
   /** vídeo sendo lido agora: onde está (s) e duração */
   reading?: { name: string; at: number; dur: number };
+  /** pergunta: quem é a pessoa do edit (rosto, uma cena dela e em quantas cenas aparece) */
+  ask?: { people: AskPerson[] };
 };
+
+export type AskPerson = { id: number; crop: string; thumb?: string; n: number };
+let answer: ((ids: number[] | null) => void) | null = null;
 
 let st: FeedState = { refCuts: [], scenes: [], sceneCount: 0, placed: [] };
 const subs = new Set<() => void>();
@@ -23,7 +28,7 @@ const emit = () => subs.forEach((f) => f());
 const set = (p: Partial<FeedState>) => { st = { ...st, ...p }; emit(); };
 
 export const feed = {
-  reset() { st = { refCuts: [], scenes: [], sceneCount: 0, placed: [] }; emit(); },
+  reset() { answer?.(null); answer = null; st = { refCuts: [], scenes: [], sceneCount: 0, placed: [] }; emit(); },
   refCuts(list: { url: string; dur: number }[]) { set({ refCuts: list, placed: list.map(() => null) }); },
   scene(url: string, t: number) {
     // guarda só as últimas 40 (a tela mostra uma grade que vai enchendo)
@@ -33,6 +38,12 @@ export const feed = {
   doneReading() { set({ reading: undefined }); },
   letters(p: number) { set({ letters: p }); },
   place(thumbs: (string | null)[]) { set({ placed: thumbs }); },
+  /** Mostra os rostos na tela de espera e espera a pessoa tocar num (null = deixou o Edyx escolher ou cancelou). */
+  askCast(people: AskPerson[]): Promise<number[] | null> {
+    answer?.(null);
+    return new Promise((ok) => { answer = ok; set({ ask: { people } }); });
+  },
+  answerCast(ids: number[] | null) { const a = answer; answer = null; set({ ask: undefined }); a?.(ids); },
 };
 
 export function useFeed() {

@@ -622,3 +622,7 @@ exatamente na dobra (top: 50%). Componente: src/components/Logo.tsx (`animate` =
     leituras da referência (zoom/tremor, medidas por corte).
   - O painel de navegador do app desacelera a página sem foco (letras levaram 3 min parado e 1 min depois de um
     clique): medir tempo de análise com o painel em foco.
+- Pessoa do edit escolhida pela pessoa (sem IA): descrição com "só o/a …" e 2+ pessoas em 3+ cenas → a análise para
+  antes de montar e a tela de espera pergunta "Quem você quer no edit?" (rosto + uma cena dela + em quantas cenas;
+  `feed.askCast`/`answerCast`; "Deixar o Edyx escolher" = a que mais aparece). Antes era sempre quem mais aparece:
+  ref2 + honey2 saiu o de bigode (32 cenas) no lugar do sem bigode (31). Cancelar responde null.

@@ -2,7 +2,7 @@
 // referência (miniaturas na largura de cada corte) e, embaixo de cada um, a cena escolhida entrando no lugar. No
 // meio, as cenas dos vídeos aparecendo conforme são cortadas. E o tempo desde o começo.
 import { useEffect, useState } from 'react';
-import { useFeed } from '../analysis/feed';
+import { feed, useFeed } from '../analysis/feed';
 import { Logo } from './Logo';
 
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
@@ -34,6 +34,25 @@ export function Analyzing({ label, value, onCancel }: { label: string; value: nu
           </p>
         </div>
       </div>
+
+      {f.ask && (
+        <section className="anz-sec anz-ask" aria-live="assertive">
+          <h3>Quem você quer no edit?</h3>
+          <p className="hint">Toque na pessoa. Só entram cenas com ela.</p>
+          <div className="anz-ask-row">
+            {f.ask.people.map((p) => (
+              <button key={p.id} className="anz-person" onClick={() => feed.answerCast([p.id])}>
+                <span className="anz-person-pics">
+                  <img src={p.crop} alt="" />
+                  {p.thumb && <img className="wide" src={p.thumb} alt="" />}
+                </span>
+                <span>em {p.n} cenas</span>
+              </button>
+            ))}
+          </div>
+          <button className="btn ghost" onClick={() => feed.answerCast(null)}>Deixar o Edyx escolher</button>
+        </section>
+      )}
 
       {f.refCuts.length > 0 && (
         <section className="anz-sec">
@@ -73,7 +92,7 @@ export function Analyzing({ label, value, onCancel }: { label: string; value: nu
       </section>
 
       <div className="anz-foot">
-        <button className="btn ghost" onClick={onCancel}>Cancelar</button>
+        <button className="btn ghost" onClick={() => { feed.answerCast(null); onCancel(); }}>Cancelar</button>
         <p className="hint">Tudo é lido no seu aparelho; os vídeos não saem dele. Pode deixar o Edyx aberto e voltar daqui a pouco.</p>
       </div>
     </div>
