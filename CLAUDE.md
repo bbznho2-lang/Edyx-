@@ -65,7 +65,7 @@ Web app (PWA no futuro) em português do Brasil, com público global. Fluxo:
 - Cortes da referência refinados quadro a quadro (`refineCuts`) depois da leitura acelerada.
 - Editor ÚNICO (src/components/MobileEditor.tsx, usado em qualquer tela; Editor.tsx só o chama): topo (voltar,
   nome, desfazer/refazer, tema no computador, ✦ IA, Exportar), player grande, barra de ferramentas que muda com a
-  seleção (nada / corte / texto / overlay; IA sempre a 1ª), timeline com faixas nomeadas. Cada ferramenta abre uma
+  seleção (nada / corte / texto / overlay; até 6 botões, o resto em "Mais"; IA só no topo), timeline com faixas nomeadas. Cada ferramenta abre uma
   gaveta: no celular sobe de baixo; no computador (classe `wide`) abre fixa ao lado do player. Atalhos de teclado
   em `useShortcuts`. Desfazer/refazer só no topo (a timeline não repete).
 - Botão de IA (src/command.ts, `runCommand`): pedido em português sobre o item selecionado (`currentTarget`) ou o
@@ -577,3 +577,15 @@ exatamente na dobra (top: 50%). Componente: src/components/Logo.tsx (`animate` =
     duração da prévia e do export; `window.__edyxPerf`.
   - O painel de navegador do app (onde o Claude testa) limita a 3–6 qps qualquer página que muda a tela: medir qps
     de verdade no Chrome normal/celular.
+- Fase 3 (celular primeiro), medido com auditoria automática em 375x812 com toque (o que sai da tela, alvos < 40 px,
+  letra < 11 px) em projetos, novo projeto, editor e gavetas:
+  - Barra de ferramentas com até 6 botões que dividem a largura (antes 13 = 936 px rolando; corte 14): edit = Editar,
+    Áudio, Texto, Efeitos, Transições, Mais; corte = Dividir, Velocidade, Efeito, Apagar, Mais (`FIRST` em
+    MobileEditor). O resto vai pra gaveta "Mais" (`more`, grade de 4 botões grandes). IA só no botão do topo.
+  - Toque: tudo fora da timeline com 44 px no `pointer: coarse` (botões pequenos, abas, seg, chips 36–40); botões do
+    topo continuam com 34 px na tela e área de toque invisível (::before) de 44+.
+  - Projetos: um aviso curto só (conta/navegador que apaga), os projetos aparecem sem rolar.
+  - Novo projeto no celular: sem o parágrafo longo, botão "Escolher vídeo" grande (não há arrastar no toque),
+    "Recriar edit" preso embaixo quando dá pra criar.
+  - Celular deitado (`orientation: landscape` e altura ≤ 520): player à esquerda, timeline e ferramentas à direita;
+    gaveta abre à direita na altura toda.

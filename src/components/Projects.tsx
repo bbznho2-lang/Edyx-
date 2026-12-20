@@ -67,18 +67,14 @@ export function Projects() {
           <h2>Projetos</h2>
           {used && <span className="hint">{used}</span>}
         </div>
-        {accountsOn() && !acc && (
-          <div className="callout" role="note">
-            <b>Guarde os seus edits na conta</b>
-            <span className="hint">Entrando, os projetos ficam salvos e abrem em qualquer aparelho, mesmo se o navegador apagar.</span>
-            <button className="btn primary small" onClick={openLogin}>Entrar ou criar conta</button>
+        {/* um aviso só, curto (antes eram dois cartões grandes que empurravam os projetos pra fora da tela) */}
+        {!acc && (risk || accountsOn()) && (
+          <div className={`callout compact${risk ? ' warn' : ''}`} role="note">
+            <span>{risk
+              ? <>Este navegador pode apagar os projetos ao fechar.{accountsOn() ? ' Entre na conta pra guardar de vez' : ' Abra no Chrome, Edge ou Safari normal'}.</>
+              : 'Entre na conta: os projetos abrem em qualquer aparelho.'}</span>
+            {accountsOn() && <button className="btn primary small" onClick={openLogin}>Entrar</button>}
           </div>
-        )}
-        {risk && !acc && (
-          <p className="callout warn" role="note">
-            Este navegador guarda os projetos só por enquanto (janela anônima ou navegador dentro de outro app): ao fechar,
-            eles podem sumir. Pra guardar de vez, abra o Edyx no Chrome, no Edge ou no Safari, numa janela normal.
-          </p>
         )}
         {!ok && <p className="hint">Este navegador não deixa salvar projetos aqui. Você pode editar normalmente, mas o edit some ao fechar a página.</p>}
         {error && <p className="error" role="alert">{error}</p>}

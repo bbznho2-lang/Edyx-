@@ -881,3 +881,86 @@ details.more[open] > summary { margin-bottom: 6px; }
 .tr-check { flex-direction: column; align-items: stretch; }
 .tr-frames { display: flex; gap: 2px; overflow-x: auto; padding: 4px 0; }
 .tr-frames img { width: 56px; height: auto; border-radius: 4px; flex: none; border: 1px solid var(--line); }
+
+/* ---------- Fase 3: celular primeiro ---------- */
+/* barra de ferramentas curta: até 6 botões dividem a largura (sem rolar); "Mais" abre o resto em grade */
+.m-tools { justify-content: space-around; mask-image: none; }
+.m-tool { flex: 1 1 0; min-width: 54px; max-width: 88px; width: auto; }
+.m-tool.back { flex: 0 0 auto; width: auto; min-width: 64px; padding: 0 6px; }
+.m-tool.back span:last-child { max-width: 64px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.more-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; padding: 12px 14px; }
+.more-tool { min-height: 76px; border: 1px solid var(--border); border-radius: 14px; background: var(--bg); color: var(--text);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; font-size: 12px; font-weight: 600; padding: 6px 4px; text-align: center; }
+.more-tool:active { background: var(--accent-soft); }
+.more-tool.danger { color: var(--danger); }
+.m-tool.danger { color: var(--danger); }
+
+/* dedo: alvo mínimo de 44 px (padrão Apple/Google) em tudo que se toca fora da timeline */
+@media (pointer: coarse) {
+  .btn.small, .icon-btn, .m-top .btn { min-height: 44px; min-width: 44px; }
+  .chip, .chips .chip { min-height: 36px; }
+  .sheet-bar { min-height: 48px; }
+  .sheet-bar .btn { top: 0; }
+}
+.m-editor:not(.wide) .m-tools { gap: 0; padding-left: max(4px, env(safe-area-inset-left)); padding-right: max(4px, env(safe-area-inset-right)); }
+.m-editor:not(.wide) .m-tool { flex: 1 1 0; min-width: 0; padding: 0 2px; }
+.m-editor:not(.wide) .m-tool span:last-child { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.m-editor:not(.wide) .m-tool.back { flex: 0 0 auto; min-width: 0; max-width: 72px; padding: 0 4px; }
+.m-editor:not(.wide) .m-tool { font-size: clamp(10.5px, 2.85vw, 12px); letter-spacing: -0.25px; }
+.m-editor:not(.wide) .m-tool.back { max-width: 48px; }
+.m-editor:not(.wide) .m-tool { padding: 0 1px; }
+.m-editor:not(.wide) .m-tool span:last-child { text-overflow: clip; }
+.callout.compact { flex-direction: row; align-items: center; gap: 10px; padding: 8px 10px 8px 12px; font-size: 13px; }
+.callout.compact > span { flex: 1; min-width: 0; }
+.callout.compact .btn { flex: none; }
+@media (pointer: coarse) { .proj-more { width: 44px; height: 44px; top: 2px; right: 2px; } }
+/* novo projeto no celular: menos texto em cima, botão de escolher grande (não existe arrastar arquivo no toque)
+   e o "Recriar edit" sempre à mão, preso embaixo */
+@media (max-width: 560px) {
+  .setup-intro .lead { display: none; }
+  .setup-intro h1 { font-size: 24px; line-height: 1.15; margin: 4px 0 0; }
+  .setup-intro .logo { transform: scale(0.75); }
+}
+@media (pointer: coarse) {
+  .drop strong { display: none; }
+  .drop { padding: 10px; border-style: solid; }
+  .drop .btn { width: 100%; min-height: 52px; font-size: 15px; }
+}
+.setup > .btn.primary.big { position: sticky; bottom: calc(10px + env(safe-area-inset-bottom)); z-index: 5;
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--bg) 80%, transparent); }
+.setup > .btn.primary.big:disabled { position: static; box-shadow: none; }
+/* celular deitado: player à esquerda; timeline e ferramentas à direita; gaveta abre do lado direito */
+@media (orientation: landscape) and (max-height: 520px) {
+  .m-top { height: calc(40px + env(safe-area-inset-top)); }
+  .m-editor:not(.wide) .m-work { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
+  .m-editor:not(.wide) .m-stage { grid-column: 1; grid-row: 1 / span 2; min-height: 0; }
+  .m-editor:not(.wide) .timeline { grid-column: 2; grid-row: 1; max-height: none; min-height: 0; border-left: 1px solid var(--border); }
+  .m-editor:not(.wide) .m-tools { grid-column: 2; grid-row: 2; border-left: 1px solid var(--border); }
+  .m-editor:not(.wide) .m-tool { min-height: 48px; }
+  .m-editor.with-sheet:not(.wide) .stage { height: auto; flex: 1; }
+  .sheet-back:has(.sheet.half) { top: 0; bottom: 0; left: auto; right: 0; height: 100dvh; width: min(52vw, 460px); align-items: stretch; }
+  .sheet.half { height: 100dvh; max-height: 100dvh; border-radius: 16px 0 0 16px; border-bottom: 1px solid var(--border); }
+}
+@media (orientation: landscape) and (max-height: 520px) {
+  /* gaveta à direita na altura toda; player continua inteiro à esquerda (sem espaço reservado embaixo) */
+  .m-editor.with-sheet:not(.wide) { padding-bottom: 0; padding-right: min(52vw, 460px); }
+  .m-editor:not(.wide) .sheet-back:has(.sheet.half) { height: 100dvh; }
+  .m-editor.with-sheet:not(.wide) .sheet { height: 100dvh; max-height: 100dvh; }
+  .m-editor.with-sheet:not(.wide) .m-work { grid-template-columns: minmax(0, 1fr); }
+  .m-editor.with-sheet:not(.wide) .timeline, .m-editor.with-sheet:not(.wide) .m-tools { display: none; }
+}
+/* dedo (de novo, no fim: regras mais antigas acima fixavam 30–34 px) */
+@media (pointer: coarse) {
+  .m-editor .m-top .btn, .m-editor .m-top .icon-btn { height: 44px; min-height: 44px; min-width: 44px; }
+  .seg button { min-height: 44px; }
+  .m-editor:not(.wide) .cmp-fab { min-height: 40px; padding: 0 12px; }
+  input[type='range'] { min-height: 40px; }
+  .sheet .chip { min-height: 40px; }
+}
+@media (pointer: coarse) {
+  /* topo: o botão continua com 34 px na tela, mas o toque pega 44+ (área invisível em volta) */
+  .m-editor:not(.wide) .m-top .btn.small { height: 34px; min-height: 34px; min-width: 44px; position: relative; }
+  .m-editor:not(.wide) .m-top .btn.small::before { content: ''; position: absolute; inset: -6px -3px; }
+  .m-editor:not(.wide) .cmp-fab::before { content: ''; position: absolute; inset: -6px; }
+}
+@media (pointer: coarse) { .tabs [role='tab'], .tabs button { min-height: 44px; } }

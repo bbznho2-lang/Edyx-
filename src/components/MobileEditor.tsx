@@ -42,9 +42,10 @@ async function centerAll() {
   }
 }
 
-type SheetId = 'ai' | 'scenes' | 'audio' | 'text' | 'overlays' | 'effects' | 'transitions' | 'filters' | 'adjust' | 'speed' | 'overlay-adjust' | 'clip' | 'keys' | 'layer' | 'format';
+type SheetId = 'more' | 'ai' | 'scenes' | 'audio' | 'text' | 'overlays' | 'effects' | 'transitions' | 'filters' | 'adjust' | 'speed' | 'overlay-adjust' | 'clip' | 'keys' | 'layer' | 'format';
 
 const SHEETS: Record<SheetId, { title: string; body: () => ReactNode }> = {
+  more: { title: 'Mais ferramentas', body: () => <MoreTools /> },
   ai: { title: 'IA', body: () => <AiPanel /> },
   scenes: { title: 'Clipes e cenas', body: () => <ScenesPanel /> },
   audio: { title: 'Áudio', body: () => <AudioPanel /> },
@@ -204,7 +205,19 @@ export function MobileEditor() {
     { id: 'ly-dup', name: 'Duplicar', Icon: IconCopy, run: () => { const id = layerId(); if (id) duplicateLayer(id); } },
     { id: 'ly-del', name: 'Apagar', Icon: IconTrash, danger: true, run: () => { const id = layerId(); if (id) deleteLayer(id); } },
   ];
-  const tools = selLy ? ly : selTx ? txt : selOv ? ov : selSlot ? cut : main;
+  // barra curta (cabe na tela do celular sem rolar): os mais usados na barra, o resto na gaveta "Mais" em grade.
+  // A IA fica só no topo (estava nos dois lugares).
+  const FIRST: Record<string, string[]> = {
+    main: ['edit', 'audio', 'text', 'effects', 'transitions'],
+    cut: ['split', 'speed', 'fx', 'del'],
+  };
+  const all = (selLy ? ly : selTx ? txt : selOv ? ov : selSlot ? cut : main).filter((t) => t.id !== 'ai');
+  const group = selLy || selTx || selOv ? '' : selSlot ? 'cut' : 'main';
+  const first = group ? all.filter((t) => FIRST[group].includes(t.id)).sort((a, b) => FIRST[group].indexOf(a.id) - FIRST[group].indexOf(b.id)) : all;
+  const rest = group ? all.filter((t) => !FIRST[group].includes(t.id)) : [];
+  moreTools.list = rest;
+  moreTools.run = (t) => { setSheet(undefined); t.run(); };
+  const tools: Tool[] = rest.length ? [...first, { id: 'more', name: 'Mais', Icon: IconMore, run: open('more') }] : first;
   const mode = selLy ? 'Sobreposição' : selTx ? 'Texto' : selOv ? 'Overlay' : selSlot ? `Corte ${useStore.getState().recipe.slots.findIndex((s) => s.id === selSlot) + 1}` : '';
   const side = !mobile && !!sheet;
 
@@ -273,6 +286,26 @@ export function MobileEditor() {
   );
 }
 
+const IconMore = ({ size = 22 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="3" y="3" width="7.5" height="7.5" rx="2" /><rect x="13.5" y="3" width="7.5" height="7.5" rx="2" /><rect x="3" y="13.5" width="7.5" height="7.5" rx="2" /><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2" /></svg>
+);
+
+/** O que não coube na barra (preenchido a cada render do editor). */
+const moreTools: { list: Tool[]; run: (t: Tool) => void } = { list: [], run: () => {} };
+
+/** Gaveta "Mais": as outras ferramentas numa grade de botões grandes. */
+function MoreTools() {
+  return (
+    <div className="more-grid">
+      {moreTools.list.map((t) => (
+        <button key={t.id} className={`more-tool${t.danger ? ' danger' : ''}`} onClick={() => moreTools.run(t)}>
+          <span className="m-ico"><t.Icon size={24} /></span><span>{t.name}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 /** Formato do quadro (proporção), como o "Formato" do CapCut. */
 function FormatPanel() {
   const aspect = useStore((s) => s.recipe.aspect);
@@ -291,6 +324,7 @@ function FormatPanel() {
 }
 
 const SHEET_OF: Record<string, SheetId> = {
+  more: 'more',
   ai: 'ai', scenes: 'scenes', scene: 'scenes', text: 'text', 'tx-edit': 'text', effects: 'effects', fx: 'effects', transitions: 'transitions', tr: 'transitions',
   overlays: 'overlays', 'ov-swap': 'overlays', audio: 'audio', filters: 'filters', adjust: 'adjust', speed: 'speed', open: 'clip', 'ov-adjust': 'overlay-adjust',
   keys: 'keys', 'ly-adjust': 'layer', format: 'format',
