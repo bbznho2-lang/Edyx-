@@ -6,6 +6,11 @@ import { Interp } from './interp';
 import { renderTrack, soundIsPlain, soundOf } from './sound';
 import { keyValues } from './userKeys';
 import { DIR, NEEDS_SNAP, TRANS_DUR, clamp, easeIn, easeInOut, easeOut } from './fx';
+import { OVERLAP, drawOverlap, drawPixelTr } from './trx';
+
+/** pêndulo (amortecido) e quique (passa e volta) */
+const elastic = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : Math.pow(2, -10 * x) * Math.sin(((x * 10 - 0.75) * 2 * Math.PI) / 3) + 1);
+const back = (x: number) => 1 + 2.7 * Math.pow(x - 1, 3) + 1.7 * Math.pow(x - 1, 2);
 
 
 const GRADE: Record<ColorGrade, string> = {
@@ -498,7 +503,7 @@ export class Engine {
     for (const b of recipe.beats) { if (b <= t && b >= slot.start - 0.01) lastBeat = b; if (b > t) break; }
     const sinceBeat = lastBeat < 0 ? 9 : t - lastBeat;
 
-    let scale = 1, dx = 0, dy = 0, rot = 0, flip = 1, blur = 0, tile = false;
+    let scale = 1, dx = 0, dy = 0, rot = 0, flip = 1, blur = 0, tile = false, sx = 1, sy = 1, invert = false;
     // movimento de câmera copiado da referência (corte não achado: a cena anda, aproxima e gira no ritmo dela)
     let camZ = 1;
     if (slot.cam && slot.cam.length > 1 && slot.camOn === true && !(slot.keys && slot.keys.length > 1 && slot.keysOn !== false)) {
@@ -572,6 +577,16 @@ export class Engine {
       if (outT === 'blur_dark') { blur = Math.max(blur, 14 * outP); bright *= 1 - 0.8 * outP; }
       if (outT === 'exposure') bright *= 1 + 2.2 * outP * outP;
       if (outT === 'shake') { dx += Math.sin(t * 67) * 6 * k * outP; dy += Math.cos(t * 53) * 6 * k * outP; }
+      // catálogo estilo After Effects (a imagem que sai)
+      if (d && outT.startsWith('roll')) { dx += d[0] * e * W; dy += d[1] * e * H; mblur = [d[0] * 1.5 * outP, d[1] * 1.5 * outP]; tile = true; }
+      if (outT === 'spin_ccw') { rot -= e * 0.5; scale *= 1 + 0.15 * outP; zblur = Math.max(zblur, outP * 0.5); tile = true; }
+      if (outT === 'spinzoom_cw' || outT === 'spinzoom_ccw') { rot += (outT === 'spinzoom_cw' ? 1 : -1) * e * Math.PI * 0.5; scale *= Math.exp(1.3 * e); zblur = Math.max(zblur, outP * 0.7); tile = true; }
+      if (d && outT.startsWith('stretch')) { const z = 1 + 5 * e; if (d[0]) { sx = z; dx += d[0] * (z - 1) * W / 2; } else { sy = z; dy += d[1] * (z - 1) * H / 2; } tile = true; }
+      if (outT === 'flip_x') sx = Math.max(0.02, Math.cos((Math.PI / 2) * Math.min(0.985, e)));
+      if (outT === 'flip_y') sy = Math.max(0.02, Math.cos((Math.PI / 2) * Math.min(0.985, e)));
+      if (outT === 'tv') { sy = Math.max(0.004, 1 - e); bright *= 1 + 2 * outP * outP; }
+      if (outT === 'radial') zblur = Math.max(zblur, 1.4 * outP * outP);
+      if (outT === 'invert' && outP > 0.35) invert = true;
     }
     // entrada
     if (inP >= 0) {
@@ -589,6 +604,18 @@ export class Engine {
         const a = 18 * k * (1 - inP) * (1 - inP);
         dx += Math.sin(t * 67) * a; dy += Math.cos(t * 53) * a; rot += 0.02 * (1 - inP) * Math.sin(t * 41); scale *= 1.05;
       }
+      // catálogo estilo After Effects (a imagem que entra)
+      if (d && inT.startsWith('roll')) { dx -= d[0] * r * W; dy -= d[1] * r * H; mblur = [d[0] * 1.5 * (1 - inP), d[1] * 1.5 * (1 - inP)]; tile = true; }
+      if (inT === 'spin_ccw') { rot += r * 0.5; scale *= 1 + 0.15 * (1 - inP); zblur = Math.max(zblur, (1 - inP) * 0.5); tile = true; }
+      if (inT === 'spinzoom_cw' || inT === 'spinzoom_ccw') { rot -= (inT === 'spinzoom_cw' ? 1 : -1) * r * Math.PI * 0.5; scale *= Math.exp(1.3 * r); zblur = Math.max(zblur, (1 - inP) * 0.7); tile = true; }
+      if (inT === 'swing_cw' || inT === 'swing_ccw') { const a = (inT === 'swing_cw' ? 1 : -1) * 0.7 * (1 - elastic(inP)); rot -= a; scale *= 1 + Math.abs(a) * 0.6; tile = true; }
+      if (inT === 'bounce') { scale *= 0.7 + 0.3 * back(inP); tile = true; }
+      if (d && inT.startsWith('stretch')) { const z = 1 + 5 * r; if (d[0]) { sx = z; dx -= d[0] * (z - 1) * W / 2; } else { sy = z; dy -= d[1] * (z - 1) * H / 2; } tile = true; }
+      if (inT === 'flip_x') sx = Math.max(0.02, Math.cos((Math.PI / 2) * Math.min(0.985, r)));
+      if (inT === 'flip_y') sy = Math.max(0.02, Math.cos((Math.PI / 2) * Math.min(0.985, r)));
+      if (inT === 'tv') { sy = Math.max(0.004, 1 - r); bright *= 1 + 2 * (1 - inP) * (1 - inP); }
+      if (inT === 'radial') zblur = Math.max(zblur, 1.4 * (1 - inP) * (1 - inP));
+      if (inT === 'invert' && inP < 0.65) invert = true;
     }
 
     const filters = [GRADE[recipe.colorGrade]];
@@ -614,6 +641,7 @@ export class Engine {
     if (bright !== 1) filters.push(`brightness(${bright.toFixed(3)})`);
     if (contrast !== 1) filters.push(`contrast(${contrast.toFixed(3)})`);
     if (sat !== 1) filters.push(`saturate(${sat.toFixed(3)})`);
+    if (invert) filters.push('invert(1)');
     ctx.filter = filters.join(' ').trim() || 'none';
 
     if (slot.flat) {
@@ -665,7 +693,7 @@ export class Engine {
           ctx.globalAlpha = alpha * ukA;
           ctx.translate(W / 2 + dx, H / 2 + dy);
           if (rot) ctx.rotate(rot);
-          ctx.scale(scale, scale);
+          ctx.scale(scale * sx, scale * sy);
           if (slot.frame?.flip) ctx.scale(-1, 1);
           if (kf.rot) ctx.rotate((kf.rot * Math.PI) / 180);
           // saída mais larga que a referência: mantém a largura (igual ao enquadramento simples)
@@ -681,7 +709,7 @@ export class Engine {
         ctx.globalAlpha = alpha * ukA;
         ctx.translate(W / 2 + dx + panX, H / 2 + dy + panY);
         if (rot || frot) ctx.rotate(rot + frot);
-        ctx.scale(scale * flip, scale);
+        ctx.scale(scale * flip * sx, scale * sy);
         // a imagem pode vir em outro tamanho que o vídeo (quadro guardado, mistura do slowed): recorte proporcional
         const iw = (img as HTMLVideoElement).videoWidth || (img as HTMLCanvasElement).width || clip.width;
         const ih = (img as HTMLVideoElement).videoHeight || (img as HTMLCanvasElement).height || clip.height;
@@ -759,6 +787,11 @@ export class Engine {
       ctx.drawImage(this.snap, 0, 0);
       ctx.restore();
     }
+    // catálogo: máscaras (cortina, íris, relógio, coração…), deslizar por cima, abrir/fechar ao meio, cubo, fusões
+    if (inP >= 0 && OVERLAP.has(inT) && prev && this.snapKey === prev.id) drawOverlap(ctx, inT, easeInOut(inP), inP, this.snap, prev.id, W, H);
+    // efeitos de pixel no corte (pixelado, pisca-pisca, luz passando, VHS)
+    if (outP >= 0) drawPixelTr(ctx, outT, outP, outP * 0.5, W, H);
+    if (inP >= 0) drawPixelTr(ctx, inT, 1 - inP, 0.5 + inP * 0.5, W, H);
 
     // keyframe: luz somada (flash branco, exposição estourando) ou escurecida
     if (kf && Math.abs(kf.off) > 0.01) {
@@ -788,17 +821,18 @@ export class Engine {
     }
 
     // efeitos de pós sobre o quadro
-    const glitchNow = !!fxI('glitch') || (outT === 'glitch' && outP >= 0) || (inT === 'glitch' && inP >= 0);
+    const glitchNow = !!fxI('glitch') || ((outT === 'glitch' || outT === 'vhs') && outP >= 0) || ((inT === 'glitch' || inT === 'vhs') && inP >= 0);
+    const chroma = outT === 'chroma' && outP >= 0 ? outP * outP : inT === 'chroma' && inP >= 0 ? (1 - inP) * (1 - inP) : 0;
     // RGB split medido em fração da largura da referência → pixels da saída (mesma altura de imagem)
     const rgbKey = kf?.rgb && Math.abs(kf.rgb) > 0.0015 ? -(kf.rgb * (recipe.refAr ?? W / H) * H) / 2 : 0;
     const rgbI = fxI('rgb_split');
     // RGB borrado (transição): canais se afastam e a imagem escurece até o corte, e volta depois
     const rb = outT === 'rgb_blur' && outP >= 0 ? outP : inT === 'rgb_blur' && inP >= 0 ? 1 - inP : 0;
-    if (rgbI || glitchNow || rgbKey || rb) {
+    if (rgbI || glitchNow || rgbKey || rb || chroma) {
       this.tmp.width = W; this.tmp.height = H;
       const tctx = this.tmp.getContext('2d')!;
       tctx.drawImage(this.canvas, 0, 0);
-      const off = rb ? rb * 0.05 * W : rgbKey && !rgbI && !glitchNow ? rgbKey
+      const off = chroma ? chroma * 0.06 * W : rb ? rb * 0.05 * W : rgbKey && !rgbI && !glitchNow ? rgbKey
         : (rgbI && !glitchNow ? 3.5 : 6) * (rgbI || fxI('glitch') || 1) * k * (glitchNow ? 1 + Math.sin(t * 70) : 1);
       // aberração cromática de verdade: separa os canais vermelho, verde e azul e desloca vermelho e azul
       const chan = (i: number, color: string) => {

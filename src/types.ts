@@ -8,7 +8,9 @@ export type TransitionId =
   | 'cut' | 'flash_white' | 'flash_black' | 'double_flash' | 'exposure'
   | 'whip_left' | 'whip_right' | 'whip_up' | 'whip_down'
   | 'push_left' | 'push_right' | 'push_up' | 'push_down'
-  | 'zoom_thru' | 'zoom_back' | 'spin' | 'shake' | 'blur' | 'glitch' | 'glitch_color' | 'rgb_blur' | 'blur_dark' | 'dissolve';
+  | 'zoom_thru' | 'zoom_back' | 'spin' | 'shake' | 'blur' | 'glitch' | 'glitch_color' | 'rgb_blur' | 'blur_dark' | 'dissolve'
+  // catálogo estilo After Effects (src/render/trx.ts e engine)
+  | 'whip_upleft' | 'whip_upright' | 'whip_downleft' | 'whip_downright' | 'roll_left' | 'roll_right' | 'roll_up' | 'roll_down' | 'spin_ccw' | 'spinzoom_cw' | 'spinzoom_ccw' | 'swing_cw' | 'swing_ccw' | 'bounce' | 'stretch_left' | 'stretch_right' | 'stretch_up' | 'stretch_down' | 'flip_x' | 'flip_y' | 'tv' | 'radial' | 'invert' | 'strobe' | 'chroma' | 'leak' | 'vhs' | 'pixelate' | 'glitchmix' | 'wipe_left' | 'wipe_right' | 'wipe_up' | 'wipe_down' | 'wipe_diag' | 'barn_h' | 'barn_v' | 'iris_open' | 'iris_close' | 'clock' | 'blinds' | 'diamond' | 'heart' | 'star' | 'blocks' | 'burn' | 'ink' | 'lumafade_bright' | 'lumafade_dark' | 'add' | 'crosszoom' | 'slide_left' | 'slide_right' | 'slide_up' | 'slide_down' | 'split_h' | 'split_v' | 'door_h' | 'door_v' | 'slices_h' | 'slices_v' | 'cube_left' | 'cube_right';
 
 /** Um quadro do glitch colorido: faixa de cima até y (0–1) e a de baixo; ganho por canal [r,g,b] de cada faixa
  * (null = imagem limpa), se a faixa usa a imagem do corte anterior (snap) e o deslocamento (fração da largura). */

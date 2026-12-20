@@ -4,3 +4,25 @@ dist-single
 videos/
 .env.local
 .env*.local
+
+# vídeos (nunca no GitHub: o repositório é público)
+*.mp4
+*.mov
+*.mkv
+*.webm
+# clipes de teste e saídas da análise
+edyx_teste_transicoes/
+clipes_teste/
+analise.json
+__pycache__/
+# chaves e segredos
+.env
+.env.*
+!.env.production
+!.env.example
+*.pem
+*.key
+*secret*
+*credentials*.json
+*api_key*
+*apikey*

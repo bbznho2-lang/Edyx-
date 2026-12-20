@@ -116,7 +116,21 @@ export async function matchTransition(ref: Blob, base: Recipe, cut: number, a: n
   const dOut = nOut * f, dIn = nIn * f;
   const errOf = (frames: HTMLCanvasElement[]) => frames.reduce((s, c, i) => s + diff(gray(c), R[i]), 0) / frames.length;
   const cutErr = errOf(synth(base, A, B, 'cut', dOut, dIn, span));
-  const ids = (only?.length ? only : TRANSITIONS.map((t) => t.id)).filter((id) => id !== 'cut');
+  let ids = (only?.length ? only : TRANSITIONS.map((t) => t.id)).filter((id) => id !== 'cut');
+  // Biblioteca grande (catálogo estilo After Effects): 1ª passada rápida com todas em imagem pequena e poucos quadros,
+  // 2ª completa só com as 10 melhores (como o identify.py da skill replicar-edit). Glitch colorido é medido à parte.
+  if (ids.length > 12) {
+    const small = (c: HTMLCanvasElement) => { const k = document.createElement('canvas'); k.width = 96; k.height = Math.max(2, Math.round((96 * c.height) / c.width)); k.getContext('2d')!.drawImage(c, 0, 0, k.width, k.height); return k; };
+    const As = small(A), Bs = small(B);
+    const step = Math.max(1, Math.ceil(span.length / 6));
+    const pick = span.map((r, i) => i).filter((i) => i % step === 0 || Math.abs(span[i]) <= 2 * f);
+    const spanS = pick.map((i) => span[i]), Rs = pick.map((i) => R[i]);
+    const errS = (frames: HTMLCanvasElement[]) => frames.reduce((s, c, i) => s + diff(gray(c), Rs[i]), 0) / frames.length;
+    const coarse = ids.map((id) => ({ id, e: errS(synth(base, As, Bs, id, dOut, dIn, spanS)) })).sort((x, y) => x.e - y.e);
+    const keep = new Set(coarse.slice(0, 10).map((x) => x.id));
+    if (ids.includes('glitch_color')) keep.add('glitch_color');
+    ids = ids.filter((id) => keep.has(id));
+  }
   const all: TrCandidate[] = [];
   for (const id of ids) {
     const e = errOf(synth(base, A, B, id, dOut, dIn, span));

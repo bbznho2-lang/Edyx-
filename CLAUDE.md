@@ -626,3 +626,15 @@ exatamente na dobra (top: 50%). Componente: src/components/Logo.tsx (`animate` =
   antes de montar e a tela de espera pergunta "Quem você quer no edit?" (rosto + uma cena dela + em quantas cenas;
   `feed.askCast`/`answerCast`; "Deixar o Edyx escolher" = a que mais aparece). Antes era sempre quem mais aparece:
   ref2 + honey2 saiu o de bigode (32 cenas) no lugar do sem bigode (31). Cancelar responde null.
+- Catálogo de transições estilo After Effects (da skill replicar-edit, reescrito pro canvas; 86 no total): diagonais do
+  whip, rolo de filme, esticar, giro anti-horário, giro com zoom, pêndulo, quique, carta virando, TV desligando, zoom
+  borrado, negativo, pisca-pisca, cores separadas, vazamento de luz, VHS, pixelado (no engine, saída/entrada) e as de
+  DUAS imagens em src/render/trx.ts (`OVERLAP`, usam o snap do corte anterior): máscaras (cortina, abre do meio,
+  círculo, relógio, persiana, losango, coração, estrela, blocos, filme queimando, tinta, some o claro/escuro; rampa
+  128 px guardada em cache, limiar m = (e(1+s)−R)/s), deslizar por cima, abrir ao meio, porta fechando, fatias, cubo,
+  dissolver somando, dissolver com zoom, glitch misturando. Grupos novos no painel: Câmera, Máscara, Fusão, Luz e cor,
+  Digital. Descrição de cada uma pra IA em `DESC` (transAI). Distorções (redemoinho, lente, ondas) ficaram de fora
+  (caras no canvas 2D; dá pra fazer depois em WebGL).
+- `matchTransition` em 2 passadas (como o identify.py): com > 12 candidatas, todas em 96 px e ~6 quadros, e só as 10
+  melhores (+ glitch colorido) na comparação completa. Teste de resposta conhecida (cada transição desenhada entre 2
+  quadros da ref2 e procurada entre todas): 62/62 novas e 20/20 antigas certas.
