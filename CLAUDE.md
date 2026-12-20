@@ -638,3 +638,11 @@ exatamente na dobra (top: 50%). Componente: src/components/Logo.tsx (`animate` =
 - `matchTransition` em 2 passadas (como o identify.py): com > 12 candidatas, todas em 96 px e ~6 quadros, e só as 10
   melhores (+ glitch colorido) na comparação completa. Teste de resposta conhecida (cada transição desenhada entre 2
   quadros da ref2 e procurada entre todas): 62/62 novas e 20/20 antigas certas.
+- Módulo Python à parte (analise_transicoes/, não mexe no app): `python analisar.py video.mp4` → analise.json com
+  cortes (PySceneDetect + ajuste pro quadro de maior mudança), 10 quadros em volta, optical flow (Lucas-Kanade em
+  pirâmide + RANSAC; Farneback se faltar ponto) → escala/giro/deslocamento por lado, brilho (pico contra as pontas) e
+  glitch (bordas vermelho×azul batendo melhor deslocadas, ruído fino). Tipos só de: zoom_in, zoom_out, whip_pan,
+  flash, glitch, corte_seco, desconhecido; modelo de visão só desempata e só com ANTHROPIC_API_KEY no ambiente.
+  teste_analise.py: 6 clipes do FFmpeg, 6/6. Python 3.12 em AppData/Local/Programs/Python (scenedetect --no-deps:
+  o pip queria trocar o OpenCV instalado). ref2: 2 escurecidos e 1 whip; glitch colorido (9,94 s) e escurecer
+  desfocando saem como corte_seco (fora do que essas medidas veem).
